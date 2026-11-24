@@ -157,6 +157,7 @@ float NetLayer(vec2 st, float n, float t) {
 void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
     vec2 uv = (fragCoord - iResolution.xy * 0.5) / iResolution.y;
+    uv.y = -uv.y; // the network layout and rotation were tuned with +uv.y pointing down the screen
 
     float t = iTime * iDriftSpeed;
     float s = sin(t);

@@ -145,10 +145,12 @@ mat3 getRotation(float currentTime) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 resolution = max(iResolution.xy, vec2(1.0));
-    vec2 uv = (fragCoord * 2.0 - resolution) / resolution.y;
+    // Top-left-origin pixel coordinate: the scene and its start jitter were tuned with +y down.
+    vec2 pixel = vec2(fragCoord.x, resolution.y - fragCoord.y);
+    vec2 uv = (pixel * 2.0 - resolution) / resolution.y;
     float currentTime = iTime * iBallSpeed;
 
-    float totalDistance = -START_NOISE_STRENGTH * randomNoise(fragCoord);
+    float totalDistance = -START_NOISE_STRENGTH * randomNoise(pixel);
     vec3 colorAccumulator = vec3(0.0);
 
     vec3 rayOrigin = vec3(0.0, 0.0, -4.5);

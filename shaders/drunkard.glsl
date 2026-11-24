@@ -91,17 +91,19 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     vec2 uv = fragCoord/iResolution.xy;
     float time = animate ? iTime * speed : 0.0;
  
-    vec2 noisePos = uv * noise_scale + vec2(time);
+    // Noise drifts toward the top-left; displacement pushes content down-right.
+    vec2 noisePos = vec2(uv.x, 1.0 - uv.y) * noise_scale + vec2(time);
     float noise = fbm(noisePos) * noise_intensity;
+    vec2 dir = vec2(1.0, -1.0);
 
     vec3 col;
 
     if (aberration) {
-        col.r = texture(iChannel4, uv + vec2(noise * (1.0 + aberration_delta))).r;
-        col.g = texture(iChannel4, uv + vec2(noise)).g;
-        col.b = texture(iChannel4, uv + vec2(noise * (1.0 - aberration_delta))).b;
+        col.r = texture(iChannel4, uv + dir * (noise * (1.0 + aberration_delta))).r;
+        col.g = texture(iChannel4, uv + dir * noise).g;
+        col.b = texture(iChannel4, uv + dir * (noise * (1.0 - aberration_delta))).b;
     } else {
-        vec2 distortedUV = uv + vec2(noise);
+        vec2 distortedUV = uv + dir * noise;
         col = texture(iChannel4, distortedUV).rgb;
     }
 

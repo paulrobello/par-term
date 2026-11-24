@@ -162,7 +162,8 @@ vec3 CrtsMask(vec2 pos, float dark, int mode) {
     return vec3(1.0, 1.0, 1.0);
   }
 
-  pos.x += pos.y * 3.0;
+  // Offset triads by row counted down from the top edge.
+  pos.x += (iResolution.y - pos.y) * 3.0;
   vec3 m = vec3(dark, dark, dark);
   float x = fract(pos.x * (1.0 / 6.0));
   if (x < (1.0 / 3.0)) m.r = 1.0;

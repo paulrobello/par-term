@@ -64,7 +64,6 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {
 	const mat3 p = mat3(13.323122,23.5112,21.71123,21.1212,28.7312,11.9312,21.8112,14.7212,61.3934);
 	vec2 uv = fragCoord.xy / iResolution.xy;
-	uv.y = 1.0 - uv.y; // flip Y to correct orientation
 	float aspect = iResolution.x / max(iResolution.y, 1.0);
 	vec2 snowUv = vec2((uv.x - 0.5) * aspect + 0.5, uv.y);
 

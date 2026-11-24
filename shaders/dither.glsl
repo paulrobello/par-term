@@ -66,10 +66,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
     vec3 color = applyColorMode(texture(iChannel4, uv).rgb);
 
-    // Get threshold from Bayer matrix
+    // Get threshold from Bayer matrix (rows anchored to the top edge)
     float patternScale = float(max(iPatternScale, 1));
     int x = int(floor(fragCoord.x / patternScale)) & 3;
-    int y = int(floor(fragCoord.y / patternScale)) & 3;
+    int y = int(floor((iResolution.y - fragCoord.y) / patternScale)) & 3;
     float threshold = (bayerMatrix[y][x] - 0.5) * iThresholdWeight + 0.5;
 
     // Apply ordered dithering

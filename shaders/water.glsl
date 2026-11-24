@@ -53,7 +53,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     float time = iTime * iFlowSpeed + 23.0;
 
     // Normalized coordinates
-    vec2 uv = fragCoord.xy / iResolution.xy;
+    // Top-left-origin uv (y grows downward): the caustic pattern was tuned to it.
+    vec2 uv = vec2(fragCoord.x, iResolution.y - fragCoord.y) / iResolution.xy;
 
     // Generate caustic pattern
     vec2 p = mod(uv * TAU * iPatternScale, TAU) - 250.0;

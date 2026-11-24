@@ -60,7 +60,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     float cursorHasColor = step(0.001, iCurrentCursorColor.a + dot(iCurrentCursorColor.rgb, vec3(1.0)));
     float effectAlpha = max(iCurrentCursorColor.a, 0.35) * cursorHasColor;
 
-    vec2 cursorPx = iCurrentCursor.xy + 0.5 * iCurrentCursor.zw;
+    // iCurrentCursor.xy is the cell's top-left corner in y-up pixels.
+    vec2 cursorPx = iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5;
     vec2 cursorUv = cursorPx / iResolution.xy;
 
     vec2 ringDelta = (uv - cursorUv) * vec2(iResolution.x / iResolution.y, 1.0);

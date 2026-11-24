@@ -19,8 +19,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
     vec2 uv = fragCoord.xy / iResolution.xy;
 
-    // Diagonal gradient factor with smooth curve
-    float gradientFactor = (uv.x + uv.y) * 0.5;
+    // Diagonal gradient factor with smooth curve: 0 at the top-left corner, 1 at the bottom-right
+    float gradientFactor = (uv.x + (1.0 - uv.y)) * 0.5;
     gradientFactor = gradientFactor * gradientFactor * (3.0 - 2.0 * gradientFactor); // inline smoothstep
 
     // Animated phase - compute sin/cos once and derive others

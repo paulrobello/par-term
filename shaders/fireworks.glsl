@@ -108,7 +108,8 @@ vec3 Rainbow(vec3 c) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
-    vec2 uv = fragCoord.xy / iResolution.xy;
+    // uv.y is 0 at the top edge and 1 at the bottom (the scene was tuned for this).
+    vec2 uv = vec2(fragCoord.x / iResolution.x, 1.0 - fragCoord.y / iResolution.y);
     uv.x -= .5;
     uv.x *= iResolution.x / iResolution.y;
 

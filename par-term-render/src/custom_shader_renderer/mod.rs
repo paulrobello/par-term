@@ -27,6 +27,8 @@ mod cubemap;
 mod cursor;
 mod hot_reload;
 pub mod pipeline;
+#[cfg(test)]
+mod snapshot_tests;
 mod state;
 pub mod textures;
 pub mod transpiler;

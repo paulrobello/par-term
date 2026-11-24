@@ -163,6 +163,7 @@ float layeredNoise1_2(in vec2 uv, in float sizeMod, in float alphaMod, in int la
     vec2 offset = vec2(0.0);
     for (int i = 0; i < MAX_LAYERS_COUNT; i++)
     {
+        if (i >= layers) break;
         float mask = activeLayerMask(i, layers);
         offset += hash2_2(vec2(alpha, size)) * 10.0 * mask;
         
@@ -254,6 +255,7 @@ vec3 layeredParticles(in vec2 uv, in float sizeMod, in float alphaMod, in int la
     
     for (int i = 0; i < MAX_LAYERS_COUNT; i++)
     {
+        if (i >= layers) break;
         float mask = activeLayerMask(i, layers);
         //Particle noise movement
         noiseOffset = (noise2_2(uv * size * 2.0 + 0.5) - 0.5) * 0.15;
@@ -275,7 +277,9 @@ vec3 layeredParticles(in vec2 uv, in float sizeMod, in float alphaMod, in int la
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-    vec2 uv = (2.0 * fragCoord - iResolution.xy) / iResolution.x;
+    // Top-left-origin coordinates (y grows downward): iMovementDirection, the smoke
+    // gradient and the spark appear/disappear curves are tuned to them.
+    vec2 uv = (2.0 * vec2(fragCoord.x, iResolution.y - fragCoord.y) - iResolution.xy) / iResolution.x;
     
     // float vignette = 1.1 - smoothstep(0.4, 1.4, length(uv + vec2(0.0, 0.3)));
     float vignette = mix(1.0, 1.3 - smoothstep(0.4, 1.4, length(uv + vec2(0.0, 0.3))), iVignette);

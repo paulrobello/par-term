@@ -402,7 +402,8 @@ vec3 drawGearsAndItems(vec2 p, vec3 col, float size){
 
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {
-    vec2 p = (fragCoord-0.5*iResolution.xy)/iResolution.y;
+    // Pattern space has +y pointing DOWN the screen, so increasing p.y over time scrolls the pattern up.
+    vec2 p = vec2(fragCoord.x - 0.5*iResolution.x, 0.5*iResolution.y - fragCoord.y)/iResolution.y;
     // set speed of upward visual motion
     if(upward_animation) p.y += iTime * upward_animation_speed;
     

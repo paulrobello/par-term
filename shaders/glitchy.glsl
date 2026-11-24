@@ -95,25 +95,27 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     vec2 eps = vec2(5. / iResolution.x, 0.);
     vec2 st = vec2(0.);
 
-    // analog distortion
-    float y = uv.y * iResolution.y;
+    // analog distortion (rows counted down from the top; bars roll upward)
+    float y = iResolution.y - fragCoord.y;
+    float yTop = y / iResolution.y;
     float distortion = gnoise(vec3(0., y * .01, t * 500.)) * (glitchAmount * 4. + .1);
     distortion *= gnoise(vec3(0., y * .02, t * 250.)) * (glitchAmount * 2. + .025);
 
     ++displayNoise;
-    distortion += smoothstep(.999, 1., sin((uv.y + t * 1.6) * 2.)) * .02;
-    distortion -= smoothstep(.999, 1., sin((uv.y + t) * 2.)) * .02;
+    distortion += smoothstep(.999, 1., sin((yTop + t * 1.6) * 2.)) * .02;
+    distortion -= smoothstep(.999, 1., sin((yTop + t) * 2.)) * .02;
     st = uv + vec2(distortion, 0.);
     // chromatic aberration
-    col.r += textureLod(iChannel0, st + eps + distortion, 0.).r;
+    vec2 diag = vec2(distortion, -distortion); // down-right in y-up uv
+    col.r += textureLod(iChannel0, st + eps + diag, 0.).r;
     col.g += textureLod(iChannel0, st, 0.).g;
-    col.b += textureLod(iChannel0, st - eps - distortion, 0.).b;
+    col.b += textureLod(iChannel0, st - eps - diag, 0.).b;
     
     // white noise + scanlines
     displayNoise = 0.2 * clamp(displayNoise, 0., 1.);
-    col += (.15 + .65 * glitchAmount) * (hash33(vec3(fragCoord, mod(float(iFrame),
+    col += (.15 + .65 * glitchAmount) * (hash33(vec3(fragCoord.x, y, mod(float(iFrame),
 					1000.))).r) * displayNoise;
-    col -= (.25 + .75 * glitchAmount) * (sin(4. * t + uv.y * iResolution.y * 1.75))
+    col -= (.25 + .75 * glitchAmount) * (sin(4. * t + y * 1.75))
 					* displayNoise;
     fragColor = vec4(col, 1.0);
 }

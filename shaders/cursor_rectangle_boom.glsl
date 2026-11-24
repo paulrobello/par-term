@@ -26,7 +26,8 @@ float easeOutExpo(float t) {
     return t == 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * t);
 }
 float easeOutCirc(float t) {
-    return sqrt(1.0 - pow(t - 1.0, 2.0));
+    float u = clamp(t, 0.0, 1.0) - 1.0;
+    return sqrt(max(1.0 - u * u, 0.0));
 }
 float easeOutSine(float t) {
     return sin((t * 3.1415916) / 2.0);
@@ -91,8 +92,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
 
     // Normalization & setup (-1 to 1 coords)
     vec2 vu = normalize(fragCoord, 1.);
-    // offsetFactor: x=-0.5 adds half width, y=-0.5 adds half height (y increases downward)
-    vec2 offsetFactor = vec2(-0.5, -0.5);
+    // offsetFactor: x=-0.5 adds half width, y=+0.5 subtracts half height
+    // (cursor xy is the cell's top-left corner and y increases upward)
+    vec2 offsetFactor = vec2(-0.5, 0.5);
 
     vec4 currentCursor = vec4(normalize(iCurrentCursor.xy, 1.), normalize(iCurrentCursor.zw, 0.));
     vec4 previousCursor = vec4(normalize(iPreviousCursor.xy, 1.), normalize(iPreviousCursor.zw, 0.));

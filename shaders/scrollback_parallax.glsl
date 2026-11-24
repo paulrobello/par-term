@@ -35,7 +35,8 @@ uniform float iBandDensity;
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
     float depth = clamp(iScroll.w, 0.0, 1.0);
-    float linePhase = (uv.y * iScroll.y + iScroll.x) / max(1.0, iBandDensity);
+    // Line index counted from the top row (uv.y is 1.0 at the top edge).
+    float linePhase = ((1.0 - uv.y) * iScroll.y + iScroll.x) / max(1.0, iBandDensity);
     float band = 1.0 - smoothstep(0.0, 0.10, abs(fract(linePhase) - 0.5));
     float drift = 0.5 + 0.5 * sin(iTime * 0.7 + depth * 9.0 + uv.x * 3.0);
     vec3 color = mix(iNearColor, iDeepColor, depth * iFogStrength);

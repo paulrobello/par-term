@@ -124,16 +124,16 @@ float antialising(float distance) {
 }
 
 float getTopVertexFlag(vec2 a, vec2 b) {
-    float condition1 = step(b.x, a.x) * step(a.y, b.y); // a.x < b.x && a.y > b.y
-    float condition2 = step(a.x, b.x) * step(b.y, a.y); // a.x > b.x && a.y < b.y
+    float condition1 = step(b.x, a.x) * step(b.y, a.y); // a.x >= b.x && a.y >= b.y
+    float condition2 = step(a.x, b.x) * step(a.y, b.y); // a.x <= b.x && a.y <= b.y
 
     // if neither condition is met, return 1 (else case)
     return 1.0 - max(condition1, condition2);
 }
 
 vec2 getRectangleCenter(vec4 rectangle) {
-    // y increases downward, so center = top + half_height
-    return vec2(rectangle.x + (rectangle.z / 2.), rectangle.y + (rectangle.w / 2.));
+    // y increases upward and xy is the top-left corner, so center = top - half_height
+    return vec2(rectangle.x + (rectangle.z / 2.), rectangle.y - (rectangle.w / 2.));
 }
 
 
@@ -144,8 +144,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
 
     // normalization & setup(-1, 1 coords)
     vec2 vu = normalize(fragCoord, 1.);
-    // offsetFactor: x=-0.5 adds half width, y=-0.5 adds half height (y increases downward)
-    vec2 offsetFactor = vec2(-0.5, -0.5);
+    // offsetFactor: x=-0.5 adds half width, y=+0.5 subtracts half height
+    // (cursor xy is the cell's top-left corner and y increases upward)
+    vec2 offsetFactor = vec2(-0.5, 0.5);
     
     vec4 currentCursor = vec4(normalize(iCurrentCursor.xy, 1.), normalize(iCurrentCursor.zw, 0.));
     vec4 previousCursor = vec4(normalize(iPreviousCursor.xy, 1.), normalize(iPreviousCursor.zw, 0.));
@@ -174,13 +175,13 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
         float isStraightMove = max(isHorizontal, isVertical);
 
         // -- Making parallelogram sdf (diagonal moves) ---
-        // Note: iCurrentCursor.xy is top-left corner, y increases downward in normalized coords
+        // Note: iCurrentCursor.xy is top-left corner, y increases upward in normalized coords
         float topVertexFlag = getTopVertexFlag(currentCursor.xy, previousCursor.xy);
         float bottomVertexFlag = 1.0 - topVertexFlag;
-        vec2 v0 = vec2(currentCursor.x + currentCursor.z * topVertexFlag, currentCursor.y + currentCursor.w);
+        vec2 v0 = vec2(currentCursor.x + currentCursor.z * topVertexFlag, currentCursor.y - currentCursor.w);
         vec2 v1 = vec2(currentCursor.x + currentCursor.z * bottomVertexFlag, currentCursor.y);
         vec2 v2_full = vec2(previousCursor.x + currentCursor.z * bottomVertexFlag, previousCursor.y);
-        vec2 v3_full = vec2(previousCursor.x + currentCursor.z * topVertexFlag, previousCursor.y + previousCursor.w);
+        vec2 v3_full = vec2(previousCursor.x + currentCursor.z * topVertexFlag, previousCursor.y - previousCursor.w);
 
         vec2 v2_start = mix(v1, v2_full, TRAIL_LENGTH);
         vec2 v3_start = mix(v0, v3_full, TRAIL_LENGTH);

@@ -146,7 +146,8 @@ vec2 Drops(vec2 uv, float t, float l0, float l1, float l2) {
 
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {
-    vec2 uv = (fragCoord.xy-.5*iResolution.xy) / iResolution.y;
+    // Drop space runs y-down: drops fall toward +y (see DropLayer2).
+    vec2 uv = vec2(fragCoord.x-.5*iResolution.x, .5*iResolution.y-fragCoord.y) / iResolution.y;
     vec2 UV = fragCoord.xy/iResolution.xy;
     float T = iTime * max(iRainSpeed, 0.0);
 
@@ -175,7 +176,8 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     #endif
 
     // Sample background
-    vec2 refractedUV = clamp(UV + n * clamp(iRefractionStrength, 0.0, 2.0), vec2(0.0), vec2(1.0));
+    // n is a drop-space (y-down) gradient; UV is y-up.
+    vec2 refractedUV = clamp(UV + vec2(n.x, -n.y) * clamp(iRefractionStrength, 0.0, 2.0), vec2(0.0), vec2(1.0));
     vec3 col = texture(iChannel0, refractedUV).rgb;
 
     // Apply fog effect - drops and trails clear the fog

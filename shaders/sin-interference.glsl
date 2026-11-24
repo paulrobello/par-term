@@ -61,7 +61,10 @@ uniform float iBluePhase;
 
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {
-    vec2 uv = fragCoord / iResolution.xy;
+    // Top-left-origin pixel and uv coordinates (y grows downward): the colour gradient,
+    // orbit and the iCenter control point are tuned to them.
+    vec2 pos = vec2(fragCoord.x, iResolution.y - fragCoord.y);
+    vec2 uv = pos / iResolution.xy;
     vec2 centered = uv - iCenter;
     float d = length(centered) * 2.0;
 
@@ -76,7 +79,7 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     float motionTime = iTime * iMotionSpeed;
     vec2 orbit = vec2(sin(motionTime), sin(motionTime * iMotionRatio));
     vec2 animUV = iCenter + orbit * iMotionAmount;
-    float dMSin = sin(length(fragCoord - animUV * iResolution.xy) * iWaveFrequency);
+    float dMSin = sin(length(pos - animUV * iResolution.xy) * iWaveFrequency);
 
     // Combined interference with vignette falloff
     float greycol = (dMSin * dCSin + 1.0) * iContrast * max(0.0, 1.0 - d * iVignette);

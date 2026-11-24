@@ -82,7 +82,8 @@ vec2 rotatePoint(vec2 p, float angle) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
-    vec2 uv = fragCoord.xy / iResolution.xy;
+    // uv has a top-left origin (y grows downward) so gradient_center and the angle keep their meaning.
+    vec2 uv = vec2(fragCoord.x / iResolution.x, 1.0 - fragCoord.y / iResolution.y);
     vec2 centered = uv - gradient_center;
     centered.x *= iResolution.x / iResolution.y;
 

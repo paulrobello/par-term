@@ -87,11 +87,13 @@ vec3 stars(vec2 uv, float offset, float layerCount) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
-    vec2 uv = fragCoord / iResolution.xy;
+    // Top-left-origin uv (y grows downward), the space the zoom-origin control point uses.
+    vec2 uv = vec2(fragCoord.x, iResolution.y - fragCoord.y) / iResolution.xy;
 
     vec3 col = vec3(0.0);
     float layerCount = float(iLayerCount);
     for (int i = 0; i < MAX_LAYERS; i++) {
+        if (i >= iLayerCount) break;
         float activeLayer = step(float(i), layerCount - 0.5);
         col += stars(uv, float(i), layerCount) * activeLayer;
     }

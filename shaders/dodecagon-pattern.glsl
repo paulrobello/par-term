@@ -100,14 +100,17 @@ float sdRegularPolygon(in vec2 p, in float r, in int n){
     return length(p)*sign(p.x);
 }
 
-// Optimized tri-planar: use dominant axis with single blend
+// Optimized tri-planar: use dominant axis with single blend.
+// v is negated because sampling takes y-up uvs; this keeps the texture's
+// orientation on the world planes.
 vec3 tex3D(in vec3 p, in vec3 n){
     vec3 an = abs(n);
     if(an.y > an.x && an.y > an.z) {
-        vec3 t = texture(iChannel0, p.xz).xyz;
+        vec3 t = texture(iChannel0, vec2(p.x, -p.z)).xyz;
         return t*t;
     }
-    vec3 tx = texture(iChannel0, an.x > an.z ? p.zy : p.xy).xyz;
+    vec2 tp = an.x > an.z ? p.zy : p.xy;
+    vec3 tx = texture(iChannel0, vec2(tp.x, -tp.y)).xyz;
     return tx*tx;
 }
 
@@ -413,7 +416,9 @@ float calcAO(in vec3 p, in vec3 n){
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord){
-    vec2 uv = (fragCoord - iResolution.xy*.5)/iResolution.y;
+    // Screen y runs down along the camera's up vector: the travel direction
+    // points down the screen.
+    vec2 uv = vec2(fragCoord.x - iResolution.x*.5, iResolution.y*.5 - fragCoord.y)/iResolution.y;
 
     vec3 lookAt = vec3(0, 0, iTime/2.);
     vec3 camPos = lookAt + vec3(0, 1, -.2);

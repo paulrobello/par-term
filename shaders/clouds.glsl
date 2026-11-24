@@ -81,7 +81,9 @@ float fbm(vec2 n) {
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-    vec2 p = fragCoord.xy / iResolution.xy;
+    // Top-left-origin uv (y grows downward): the noise field, drift and sky gradient are tuned to it,
+    // so clouds drift up-left and the upper sky colour sits at the top.
+    vec2 p = vec2(fragCoord.x, iResolution.y - fragCoord.y) / iResolution.xy;
     vec2 aspect = vec2(iResolution.x / iResolution.y, 1.0);
     vec2 uv = p * aspect;
     float time = iTime * iCloudSpeed;

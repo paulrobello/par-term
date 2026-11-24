@@ -52,11 +52,22 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Start with terminal content
     vec4 result = terminal;
 
+    // Calculate the inset rectangle for the orbit path
+    // (cursorPos is the cell's top-left corner in y-up pixels: the cell spans y-h..y,
+    // so innerMin is the bottom-left and innerMax the top-right inset corner)
+    vec2 innerMin = vec2(cursorPos.x, cursorPos.y - cursorSize.y) + vec2(EDGE_INSET);
+    vec2 innerMax = vec2(cursorPos.x + cursorSize.x, cursorPos.y) - vec2(EDGE_INSET);
+
+    // Ball and trail points stay on the inset rectangle and reach at most
+    // BALL_RADIUS + aa (3.5 px) from it, where every alpha is exactly 0; the margin
+    // adds slack for float rounding of the path positions.
+    const float REACH = BALL_RADIUS + 1.5 + 1.0;
+    vec2 reachMin = min(innerMin, innerMax) - REACH;
+    vec2 reachMax = max(innerMin, innerMax) + REACH;
+    bool nearOrbit = all(greaterThanEqual(fragCoord, reachMin)) && all(lessThanEqual(fragCoord, reachMax));
+
     // Only draw if cursor is visible
-    if (cursorOpacity > 0.01) {
-        // Calculate the inset rectangle for the orbit path
-        vec2 innerMin = cursorPos + vec2(EDGE_INSET);
-        vec2 innerMax = cursorPos + cursorSize - vec2(EDGE_INSET);
+    if (cursorOpacity > 0.01 && nearOrbit) {
         vec2 innerSize = innerMax - innerMin;
 
         // Calculate perimeter of the orbit path
@@ -79,25 +90,25 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
         if (dist < rightEdge) {
             // Right edge, going down
-            ballPos = vec2(innerMax.x, innerMin.y + dist);
+            ballPos = vec2(innerMax.x, innerMax.y - dist);
         } else if (dist < bottomEdge) {
             // Bottom edge, going left
-            ballPos = vec2(innerMax.x - (dist - rightEdge), innerMax.y);
+            ballPos = vec2(innerMax.x - (dist - rightEdge), innerMin.y);
         } else if (dist < leftEdge) {
             // Left edge, going up
-            ballPos = vec2(innerMin.x, innerMax.y - (dist - bottomEdge));
+            ballPos = vec2(innerMin.x, innerMin.y + (dist - bottomEdge));
         } else {
             // Top edge, going right
-            ballPos = vec2(innerMin.x + (dist - leftEdge), innerMin.y);
+            ballPos = vec2(innerMin.x + (dist - leftEdge), innerMax.y);
         }
 
         // Function to get position along path for a given t value
         // (inline calculation for trail points)
         #define GET_PATH_POS(tVal) ( \
-            (tVal * perimeter < rightEdge) ? vec2(innerMax.x, innerMin.y + tVal * perimeter) : \
-            (tVal * perimeter < bottomEdge) ? vec2(innerMax.x - (tVal * perimeter - rightEdge), innerMax.y) : \
-            (tVal * perimeter < leftEdge) ? vec2(innerMin.x, innerMax.y - (tVal * perimeter - bottomEdge)) : \
-            vec2(innerMin.x + (tVal * perimeter - leftEdge), innerMin.y) \
+            (tVal * perimeter < rightEdge) ? vec2(innerMax.x, innerMax.y - tVal * perimeter) : \
+            (tVal * perimeter < bottomEdge) ? vec2(innerMax.x - (tVal * perimeter - rightEdge), innerMin.y) : \
+            (tVal * perimeter < leftEdge) ? vec2(innerMin.x, innerMin.y + (tVal * perimeter - bottomEdge)) : \
+            vec2(innerMin.x + (tVal * perimeter - leftEdge), innerMax.y) \
         )
 
         // Calculate distance from current fragment to ball
@@ -120,13 +131,13 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             vec2 trailPos;
 
             if (trailDist < rightEdge) {
-                trailPos = vec2(innerMax.x, innerMin.y + trailDist);
+                trailPos = vec2(innerMax.x, innerMax.y - trailDist);
             } else if (trailDist < bottomEdge) {
-                trailPos = vec2(innerMax.x - (trailDist - rightEdge), innerMax.y);
+                trailPos = vec2(innerMax.x - (trailDist - rightEdge), innerMin.y);
             } else if (trailDist < leftEdge) {
-                trailPos = vec2(innerMin.x, innerMax.y - (trailDist - bottomEdge));
+                trailPos = vec2(innerMin.x, innerMin.y + (trailDist - bottomEdge));
             } else {
-                trailPos = vec2(innerMin.x + (trailDist - leftEdge), innerMin.y);
+                trailPos = vec2(innerMin.x + (trailDist - leftEdge), innerMax.y);
             }
 
             // Distance to this trail point

@@ -5,7 +5,7 @@ description: null
 version: 1.0.0
 defaults:
   animation_speed: 0.5
-  full_content: true
+  full_content: false
   channel0: ''
   channel1: null
   channel2: null
@@ -25,8 +25,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 ndc = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
 
     // Create ray direction from screen position
-    // Looking into -Z with slight perspective
-    vec3 rayDir = normalize(vec3(ndc.x, ndc.y, -1.0));
+    // Looking into -Z with slight perspective; ray y is negated because this
+    // cubemap's sky lies toward -Y, so screen-up maps to -Y
+    vec3 rayDir = normalize(vec3(ndc.x, -ndc.y, -1.0));
 
     // Rotate the view over time
     float angle = iTime * 0.3;

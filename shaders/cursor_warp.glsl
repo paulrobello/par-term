@@ -59,7 +59,8 @@ const float SPRING_DAMPING = 0.9;
 
 // EaseOutCirc
 float ease(float x) {
-    return sqrt(1.0 - pow(x - 1.0, 2.0));
+    float u = clamp(x, 0.0, 1.0) - 1.0;
+    return sqrt(max(1.0 - u * u, 0.0));
 }
 
 // // EaseOutBack
@@ -151,8 +152,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
 
     // normalization & setup(-1, 1 coords)
     vec2 vu = normalize(fragCoord, 1.);
-    // offsetFactor: x=-0.5 adds half width, y=-0.5 adds half height (y increases downward)
-    vec2 offsetFactor = vec2(-0.5, -0.5);
+    // offsetFactor: x=-0.5 adds half width, y=+0.5 subtracts half height
+    // (cursor xy is the cell's top-left corner and y increases upward)
+    vec2 offsetFactor = vec2(-0.5, 0.5);
 
     vec4 currentCursor = vec4(normalize(iCurrentCursor.xy, 1.), normalize(iCurrentCursor.zw, 0.));
     vec4 previousCursor = vec4(normalize(iPreviousCursor.xy, 1.), normalize(iPreviousCursor.zw, 0.));
@@ -175,12 +177,12 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
         // defining corners of cursors
 
         // Y (Height) with TRAIL_THICKNESS
-        // Note: y increases downward, so center = top + half_height
+        // Note: y increases upward, so center = top - half_height
         float cc_half_height = currentCursor.w * 0.5;
-        float cc_center_y = currentCursor.y + cc_half_height;
+        float cc_center_y = currentCursor.y - cc_half_height;
         float cc_new_half_height = cc_half_height * TRAIL_THICKNESS;
-        float cc_new_top_y = cc_center_y - cc_new_half_height;
-        float cc_new_bottom_y = cc_center_y + cc_new_half_height;
+        float cc_new_top_y = cc_center_y + cc_new_half_height;
+        float cc_new_bottom_y = cc_center_y - cc_new_half_height;
 
         // X (Width) with TRAIL_THICKNESS
         float cc_half_width = currentCursor.z * 0.5;
@@ -195,12 +197,12 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
         vec2 cc_br = vec2(cc_new_right_x, cc_new_bottom_y);
 
         // same thing for previous cursor
-        // Note: y increases downward, so center = top + half_height
+        // Note: y increases upward, so center = top - half_height
         float cp_half_height = previousCursor.w * 0.5;
-        float cp_center_y = previousCursor.y + cp_half_height;
+        float cp_center_y = previousCursor.y - cp_half_height;
         float cp_new_half_height = cp_half_height * TRAIL_THICKNESS;
-        float cp_new_top_y = cp_center_y - cp_new_half_height;
-        float cp_new_bottom_y = cp_center_y + cp_new_half_height;
+        float cp_new_top_y = cp_center_y + cp_new_half_height;
+        float cp_new_bottom_y = cp_center_y - cp_new_half_height;
 
         float cp_half_width = previousCursor.z * 0.5;
         float cp_center_x = previousCursor.x + cp_half_width;

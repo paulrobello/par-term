@@ -21,6 +21,7 @@ safety_badges:
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
     vec2 p = uv * 2.0 - 1.0;
+    p.y = -p.y; // +p.y points down the screen: the cubemap view and reflection normal are tuned to that
     p.x *= iResolution.x / max(iResolution.y, 1.0);
 
     float t = iTime * 0.025;
@@ -30,7 +31,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec3 env = texture(iCubemap, reflected).rgb;
 
     float vignette = smoothstep(1.35, 0.20, length(p));
-    float brushed = 0.025 * sin((uv.y + sin(uv.x * 5.0) * 0.01) * 95.0);
+    float brushed = 0.025 * sin(((1.0 - uv.y) + sin(uv.x * 5.0) * 0.01) * 95.0);
     vec3 base = mix(vec3(0.018, 0.019, 0.022), vec3(0.055, 0.057, 0.062), vignette);
     vec3 metal = env * vec3(0.16, 0.17, 0.18) + brushed;
     vec3 color = mix(base, metal, 0.34) * vignette;

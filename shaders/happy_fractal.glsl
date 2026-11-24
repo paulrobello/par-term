@@ -28,7 +28,21 @@ defaults:
 // Modified: Nyan Cat replaced with happy face, music replaced with wave pattern
 // Optimized for performance
 
-#define t iTime*.5
+// The animation repeats exactly every LOOP seconds of iTime (384*pi, about 20 minutes): every
+// time-driven frequency is a whole number of cycles per LOOP and the camera's z travel per LOOP
+// is a whole number of fractal periods (6), so iTime is folded into [0, LOOP) without a seam
+// and f32 precision no longer decays with uptime. 2*pi/LOOP is exactly 1/192 rad/s.
+const float LOOP = 1206.3715789784806;
+#define LOOPED(w) (floor((w) * 192.0 + 0.5) / 192.0)
+// Camera z travel per LOOP: 377 fractal periods (unfolded speed 1.875/s -> 2261.95).
+const float Z_SCALE = 2262.0 / (1.875 * LOOP);
+// Wave speed (unfolded 3 rad/s) chosen so the wave phase closes over LOOP after the z fold.
+const float WAVE_W = (936.0 * 6.2831853071795865 - 2262.0) / LOOP;
+const float SUN_W = 4524.0 * 0.4 / LOOP;   // unfolded 1.5, sun pattern period 0.4
+const float FACE_W = 101.0 * 6.0 / LOOP;   // unfolded 0.5, face sweep period 6
+float T = 0.0;          // mod(iTime, LOOP)
+float wavePhase = 0.0;  // wave phase in the camera-local, z-folded frame
+#define t (T*.5)
 
 // control checkbox label="Show Only Edges"
 uniform bool iShowOnlyEdges;
@@ -54,10 +68,11 @@ const float BRIGHTNESS = 1.2;
 float det=0.0;
 
 // Procedural wave pattern (simplified from 6 to 3 sine calls)
-float wavePattern(float time) {
-    float wave1 = sin(time * 3.14159) * 0.15 + 0.15;
-    float wave2 = sin(time * 5.77 + 1.618) * 0.1;
-    float wave3 = sin(time * 1.41 + 0.577) * 0.12 + 0.08;
+// time is the folded T; k scales every frequency, as the unfolded wavePattern(iTime * k) did.
+float wavePattern(float time, float k) {
+    float wave1 = sin(time * LOOPED(3.14159 * k)) * 0.15 + 0.15;
+    float wave2 = sin(time * LOOPED(5.77 * k) + 1.618) * 0.1;
+    float wave3 = sin(time * LOOPED(1.41 * k) + 0.577) * 0.12 + 0.08;
     return clamp(wave1 + wave2 + wave3, 0.0, 1.0);
 }
 
@@ -79,7 +94,7 @@ vec4 formula(vec4 p) {
 // Distance function
 float de(vec3 pos) {
     if (iWaves) {
-        pos.y+=sin(pos.z-t*6.)*.15; //waves!
+        pos.y+=sin(pos.z-wavePhase)*.15; //waves!
     }
     float hid=0.;
     vec3 tpos=pos;
@@ -99,7 +114,7 @@ float de(vec3 pos) {
 // Camera path
 vec3 path(float ti) {
     ti*=1.5;
-    vec3  p=vec3(sin(ti),(1.-sin(ti*2.))*.5,-ti*5.)*.5;
+    vec3  p=vec3(sin(ti),(1.-sin(ti*2.))*.5,-ti*5.*Z_SCALE)*.5;
     return p;
 }
 
@@ -160,7 +175,7 @@ vec4 happyFace(vec2 p)
     vec2 uv = p * 3.0;
 
     // Combined bounce + wobble animation
-    uv += vec2(sin(iTime * 6.0) * 0.03, -sin(iTime * 8.0) * 0.05);
+    uv += vec2(sin(T * 6.0) * 0.03, -sin(T * 8.0) * 0.05);
 
     vec4 color = vec4(0.0);
     float faceLen = length(uv);
@@ -197,7 +212,7 @@ vec4 happyFace(vec2 p)
 
     // Rosy cheeks (blush) - combined
     if (face < 0.0) {
-        float waveIntensity = wavePattern(iTime) * 0.3 + 0.5;
+        float waveIntensity = wavePattern(T, 1.0) * 0.3 + 0.5;
         vec2 cheekPos = abs(uv - vec2(0.0, -0.02)) - vec2(0.32, 0.0);
         float blush = length(uv - vec2(sign(uv.x) * 0.32, -0.02)) - 0.08;
         if (blush < 0.0) {
@@ -237,10 +252,10 @@ vec3 raymarch(in vec3 from, in vec3 dir)
     dir.y-=.02;
 
     // Use wave pattern instead of music texture for sun size
-    float waveValue = wavePattern(iTime * 0.5);
+    float waveValue = wavePattern(T, 0.5);
     float sunsize=7.-waveValue*5.; // responsive sun size based on waves
 
-    float an=atan(dir.x,dir.y)+iTime*1.5; // angle for drawing and rotating sun
+    float an=atan(dir.x,dir.y)+T*SUN_W; // angle for drawing and rotating sun
     float s=pow(clamp(1.0-length(dir.xy)*sunsize-abs(.2-mod(an,.4)),0.,1.),.1); // sun
     float sb=pow(clamp(1.0-length(dir.xy)*(sunsize-.2)-abs(.2-mod(an,.4)),0.,1.),.1); // sun border
     float sg=pow(clamp(1.0-length(dir.xy)*(sunsize-4.5)-.5*abs(.2-mod(an,.4)),0.,1.),3.); // sun rays
@@ -261,7 +276,7 @@ vec3 raymarch(in vec3 from, in vec3 dir)
         col*=vec3(1.,.9,.85);
         if (iHappyFace) {
             dir.yx*=rot(dir.x);
-            vec2 facePos=(dir.xy+vec2(-3.+mod(-t,6.),-.27));
+            vec2 facePos=(dir.xy+vec2(-3.+mod(-T*FACE_W,6.),-.27));
             vec4 face=happyFace(facePos*3. + vec2(0., -0.05));  // 50% bigger, shifted up relative to rainbow
             vec4 rain=rainbow(facePos*10.+vec2(.3,.25));  // moved closer to face
             if (totdist>8.) col=mix(col,max(vec3(.2),rain.xyz),rain.a*.9);
@@ -275,6 +290,11 @@ vec3 raymarch(in vec3 from, in vec3 dir)
 vec3 move(inout vec3 dir) {
     vec3 go=path(t);
     vec3 adv=path(t+.7);
+    // Fold the camera into one fractal z period; the wave phase absorbs the folded offset.
+    float zoff=6.*floor(go.z/6.);
+    go.z-=zoff;
+    adv.z-=zoff;
+    wavePhase=mod(WAVE_W*T-zoff,6.2831853);
     float hd=de(adv);
     vec3 advec=normalize(adv-go);
     float an=adv.x-go.x; an*=min(1.,abs(adv.z-go.z))*sign(adv.z-go.z)*.7;
@@ -288,8 +308,8 @@ vec3 move(inout vec3 dir) {
 
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {
+    T = mod(iTime, LOOP);
     vec2 uv = fragCoord.xy / iResolution.xy*2.-1.;
-    uv.y = -uv.y; // flip Y to correct orientation
     vec2 oriuv=uv;
     uv.y*=iResolution.y/iResolution.x;
     float fov=.9-max(0.,.7-iTime*.3);

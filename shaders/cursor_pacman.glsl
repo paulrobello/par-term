@@ -106,8 +106,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 cursorSize = iCurrentCursor.zw;
     vec2 prevCursorPos = iPreviousCursor.xy;
 
-    // Calculate cursor center (cursor pos is top-left corner)
-    vec2 cursorCenter = cursorPos + cursorSize * 0.5;
+    // Calculate cursor center (cursor pos is the top-left corner, y-up: the cell spans y-h..y)
+    vec2 cursorCenter = cursorPos + vec2(cursorSize.x, -cursorSize.y) * 0.5;
 
     // Determine facing direction based on movement
     float dx = cursorPos.x - prevCursorPos.x;
@@ -126,11 +126,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float mouthSpeed = 8.0;
     float mouthAngle = 0.15 + 0.35 * abs(sin(iTime * mouthSpeed));
 
-    // Position relative to cursor center
+    // Position relative to cursor center (y-up, matching the SDF's +y = up)
     vec2 p = fragCoord - cursorCenter;
-
-    // Flip Y because screen coordinates have Y going down
-    p.y = -p.y;
 
     // Stretch vertically to make Pac-Man taller (ellipse)
     float heightScale = 1.5;

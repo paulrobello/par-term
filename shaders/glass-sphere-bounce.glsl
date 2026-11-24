@@ -62,9 +62,10 @@ vec2 getSpherePosition(float time, float aspect) {
         float phase = (t - bouncePeriod * 0.5) / (bouncePeriod * 0.5);
         gravity = phase * phase;
     }
+    // Height above the bottom edge: lowest (0.15) when gravity is 1.
     float y = 0.15 + gravity * 0.7;
 
-    return vec2(x, y);
+    return vec2(x, 1.0 - y);
 }
 
 // Thin film interference - creates rainbow colors like soap bubbles
@@ -129,15 +130,15 @@ vec3 applyGlassSphere(vec2 uv, vec2 spherePos, float radius, float aspect, bool 
             float enhancedAberration = edgeFactor * (uIOR - 1.0) * 0.06 * uChromaticAberration;
 
             // Sample with different offsets for R, G, B channels
-            vec3 r = texture(iChannel0, refractUV + vec2(enhancedAberration, enhancedAberration * 0.5)).rgb;
+            vec3 r = texture(iChannel0, refractUV + vec2(enhancedAberration, -enhancedAberration * 0.5)).rgb;
             vec3 g = texture(iChannel0, refractUV).rgb;
-            vec3 b = texture(iChannel0, refractUV - vec2(enhancedAberration * 0.7, enhancedAberration)).rgb;
+            vec3 b = texture(iChannel0, refractUV - vec2(enhancedAberration * 0.7, -enhancedAberration)).rgb;
             refracted = vec3(r.r, g.g, b.b);
         } else {
             // Fallback: refract the gradient
             vec3 color1 = vec3(0.08, 0.1, 0.18);
             vec3 color2 = vec3(0.15, 0.08, 0.2);
-            float gradient = refractUV.y + sin(refractUV.x * 3.0 + iTime * 0.2) * 0.1;
+            float gradient = (1.0 - refractUV.y) + sin(refractUV.x * 3.0 + iTime * 0.2) * 0.1;
             refracted = mix(color1, color2, gradient);
         }
 
@@ -150,7 +151,7 @@ vec3 applyGlassSphere(vec2 uv, vec2 spherePos, float radius, float aspect, bool 
             vec3 iridescence = thinFilmInterference(cosTheta, filmThickness);
 
             // Alternative: rainbow based on position and time
-            float hue = fract(edgeFactor * 0.5 + atan(toSphere.y, toSphere.x) / 6.28318 + iTime * 0.1);
+            float hue = fract(edgeFactor * 0.5 + atan(-toSphere.y, toSphere.x) / 6.28318 + iTime * 0.1);
             vec3 rainbow = hsv2rgb(vec3(hue, 0.8, 1.0));
 
             // Blend interference and rainbow
@@ -172,8 +173,8 @@ vec3 applyGlassSphere(vec2 uv, vec2 spherePos, float radius, float aspect, bool 
         vec3 fresnelColor = mix(vec3(0.8, 0.9, 1.0), vec3(1.0), uThinFilm * edgeFactor);
         refracted = mix(refracted, fresnelColor, fresnel * fresnelBase);
 
-        // Specular highlight (top-left light source)
-        vec3 lightDir = normalize(vec3(-0.5, 0.5, 0.8));
+        // Specular highlight (bottom-left light source)
+        vec3 lightDir = normalize(vec3(-0.5, -0.5, 0.8));
         float spec = pow(max(0.0, dot(normal, lightDir)), 64.0);
         refracted += spec * 0.6;
 
@@ -199,7 +200,7 @@ vec3 applyGlassSphere(vec2 uv, vec2 spherePos, float radius, float aspect, bool 
     // Fallback gradient
     vec3 color1 = vec3(0.08, 0.1, 0.18);
     vec3 color2 = vec3(0.15, 0.08, 0.2);
-    float gradient = uv.y + sin(uv.x * 3.0 + iTime * 0.2) * 0.1;
+    float gradient = (1.0 - uv.y) + sin(uv.x * 3.0 + iTime * 0.2) * 0.1;
     return mix(color1, color2, gradient);
 }
 
@@ -222,12 +223,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Apply glass sphere refraction
     vec3 bgColor = applyGlassSphere(uv, spherePos, radius, aspect, hasTexture);
 
-    // Get terminal content
-    vec4 tex = texture(iChannel4, uv);
-
-    // Background only mode - composite terminal on top
-    float textAlpha = tex.a;
-    vec3 finalColor = mix(bgColor, tex.rgb, textAlpha);
-
-    fragColor = vec4(finalColor, 1.0);
+    fragColor = vec4(bgColor, 1.0);
 }

@@ -1,64 +1,64 @@
 {
-  "version": "0.30.12",
-  "generated": "2026-04-30T23:05:46.147886+00:00",
+  "version": "0.57.0",
+  "generated": "2026-11-24T19:41:06.451740+00:00",
   "files": [
     {
       "path": "animated-gradient-shader.glsl",
-      "sha256": "96c29eb98803dd88e0211dacc987eb71c69ec4e728bddb12e112b873e594e6ac",
+      "sha256": "1a4b14394f90adb32f44f061a65f99d2b7ac08a8be7472b115ebe04883fa9e55",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "arcane-portal.glsl",
-      "sha256": "6f1fd26c2082a836355df4f860c12f7006e0e12bc769282d22b9ad87eb66e63e",
+      "sha256": "824a08a7d59302e272e0fc29f5d51ae3a9c0d9062937320ab4296b95df4595b7",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "aurora_terminal.glsl",
-      "sha256": "7227b674a14271c430b3ee2c9aba20ce29f03c71c5a58ae037cbc8dc17ff4dd2",
+      "sha256": "9c9a1323dde885d8f7b952b0a03a1211c526579fe22ac6d20581b549e8a1dd63",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "bloom.glsl",
-      "sha256": "c9aa171dd510cbba3a283b02334b26e74e126c65cd20347918b19cd5fc5c5a25",
+      "sha256": "ab6eecaf73fbf8daf9192b18036fcb9d4cb4092fd3308742a24450731c95fda5",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "blueprint_grid.glsl",
-      "sha256": "a26d8429a828d5c246e8297cf7330d4ed577c00e290efeab00efb74d462c6f6e",
+      "sha256": "902b188e11a7272b4e8276e49a77bffc737323932d72cc8f7d5c61f96d5cd1a8",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "build_reactor.glsl",
-      "sha256": "7b7c5088bbaa57917951bd7557783f36aaa66fa1899afadddfcb5fa2102a26eb",
+      "sha256": "72744dd6444bd24150df823cbedd50ed426d98503ae6f52923be6781b0d25ac1",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "bumped_sinusoidal_warp.glsl",
-      "sha256": "fc2479121f91d7cedc6628aeb1464c125a8e4486e9199c0300b6595ba2aa240a",
+      "sha256": "1dbcfc654f5915bec3d0367243687d7b960406a04587c82482aedf9c44bc21e1",
       "type": "shader",
       "category": "abstract"
     },
     {
       "path": "cineShader-Lava.glsl",
-      "sha256": "6fdb5fdd98e659ac06db5d763252684d8fc9c9263ece138d42e7fd0b2be9c3a4",
+      "sha256": "c6ce1537f65e3c35fa4b630cab3cec39e9174ee2e234231661bf2d448d8a84f3",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "circuit-3d.glsl",
-      "sha256": "a029a9e168eec74d13e3cbbdf7bfcfda23e28e082bd6f142199d9a3099c75e3b",
+      "sha256": "526e01d9784f01497375de534a1588a79be5bdb478b1f5115a7a7284e2b33846",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "clouds.glsl",
-      "sha256": "4567de8cc1f415cfd8f9072ee050c929cce75619a9a2be9d1ec9f6cb4cd6f19d",
+      "sha256": "977a1e9c23ef0930a4211b2f1e7f7d65d3391575523517bde3a99ac795397218",
       "type": "shader",
       "category": "nature"
     },
@@ -70,355 +70,355 @@
     },
     {
       "path": "convergence.glsl",
-      "sha256": "e465b94f2ccefcd105a354045a2361cf1af6f3684bec7d690fce11a762a5038f",
+      "sha256": "8855742f0d4aee25267e9478cef002e5bb62166fd9c518a7bf06cc49ccd2c8a8",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "crt.glsl",
-      "sha256": "c70d2c9e6e023affc28eca536bc8c416279a761f93e5a24c2bf33ccb20ac275d",
+      "sha256": "402ccdb815c87a40f1a75c49507d6e6e327018cc400e7f25fc00813897b9ed24",
       "type": "shader",
       "category": "retro"
     },
     {
       "path": "cubemap-atmospheric-sky.glsl",
-      "sha256": "b1ca254b14c27d9b38ebbee1e1c26ee49caa07df34c633fef8c47695ba1883c0",
+      "sha256": "26801acf79e7a437452fbc08ec3ba2f667f0fe187df6280251065912d0157796",
       "type": "shader",
       "category": "cubemap"
     },
     {
       "path": "cubemap-metallic-ambience.glsl",
-      "sha256": "b3aef81490cc188fc1ae5a86334deb39f2b2fa849877b69c6332ad35d3c8b60e",
+      "sha256": "8435304e2f699d7878d8f0462ab31a251c24a61a32f969d3e09ed7a1615aef44",
       "type": "shader",
       "category": "cubemap"
     },
     {
       "path": "cubemap-neon-room.glsl",
-      "sha256": "883655d8f212a6ffb1cdbe267e59f1c61c7d95dc5ad99dc6ed7dff9f50022618",
+      "sha256": "603e59fc4616f40b3b69d6995433535cc8a557895e488a5580dcc6a965f8fd11",
       "type": "shader",
       "category": "cubemap"
     },
     {
       "path": "cubemap-skybox.glsl",
-      "sha256": "9d422b2367a129010fc9a87a5cbca541bb1bceeeeb009a4477c3eee046fb452e",
+      "sha256": "37f168ff3a0864b255d035103223c2ff113e9947a0c99025a9a6d22a2d292c80",
       "type": "shader",
       "category": "cubemap"
     },
     {
       "path": "cubemap-test.glsl",
-      "sha256": "c63188b0526a070e7aa73d5e44c618c7c34576d92b8815ab7006a6b197743d67",
+      "sha256": "0be914110745bb91aaf9cb99ea452c90963ca902754bd494ff2d48f8cb507f17",
       "type": "shader",
       "category": "cubemap"
     },
     {
       "path": "cubes.glsl",
-      "sha256": "292ef9ba9fefc4e034f1a4f199b9d99bcc60b0b65dbbcfa476898376381f7c50",
+      "sha256": "287abe158c4f1ba88a45bdec68ac074316c1e89a7491c7e7363f2e3811ad6126",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "cursor_blaze.glsl",
-      "sha256": "f00623d94f15149f6af56ad20e9b6a205b45cf4520a45fda9bfb2cc5da9cec37",
+      "sha256": "1ddd0463ee57dfd7643bdb1adeae8e76f70562b648db52aa45ccc01c6b623214",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_glow.glsl",
-      "sha256": "85872cb6e88a17aea0053acbc3ee843934a7b0c29324a72755294a08545e6ce8",
+      "sha256": "00cb70362c5a55245848d5b751b090fef67a2aa01f647329d4e5a86e3e0a1425",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_orbit.glsl",
-      "sha256": "d7118fda30e8ef753e79c24234a542cce7d82ede56c93d253fec13acd51a2013",
+      "sha256": "5b6fbd4dbb5d236a83c78c32bfd741e00dd0ce48bd24d2c6190837dbaad5d90c",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_pacman.glsl",
-      "sha256": "d4f3fdf1d1713daf89cd49cf3f123e75799d85fdccd74d3bfc91daa96e6aa198",
+      "sha256": "31cdff8a47e93496588500d9479c89ab0af27fef49fbe2c029c06dea970216ea",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_rectangle_boom.glsl",
-      "sha256": "4cc8f3e16d4245bd4f6e5c3f9e618eb2379fd55d8029bb3ba4a36ec34cbd42ae",
+      "sha256": "68b4de49451899fee7c6f1824eb2bf3cc62d284e285cae992c76764615f473f8",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_ripple.glsl",
-      "sha256": "ad43d9939510d17ba02e37b7d5ef9f46bcd5d7343c73ee2b2ad3c311053293a0",
+      "sha256": "6e0790f5299e5255b89d1a71a74618229fb5d37d003e6560390fe603f9261a6e",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_ripple_rectangle.glsl",
-      "sha256": "411644cda8423ea1454adaab7693894206089be4ba1102dc9a8f9d09d559afd7",
+      "sha256": "ded428bd21de2f17331aba8da73dc5c5490f73c4c2f4b1c79ad419c48073bc27",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_sonic_boom.glsl",
-      "sha256": "40b0d6779b9973c4319499061bddc6a7208afa11dea26edd9493a54bc21324b0",
+      "sha256": "48bf4a58604248ae8fb1921a17c3d78a6a7ee799da8d5efa5f227cc502513f4c",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_sweep.glsl",
-      "sha256": "98e4f82e644ccca840aec293161068d219758a44bf0c21c0099545573a1436e4",
+      "sha256": "3b9cf6e47bad924f879c33292ff37d2e1e0a49b69d73c3ab407368eb7ef98f61",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_trail.glsl",
-      "sha256": "8281f1056b6b4ced6b943208dcce5384484c225eacab1810cc73a9aaa0dc0295",
+      "sha256": "63257edd6a398da2132d0ce2d9b3d7a09eb115211b60602775b2c56a83b538f6",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_warp.glsl",
-      "sha256": "5eeb2e5a5af1b5d0946d6908528cdda4e8424c82d790366422ee4fe5d5ac3c43",
+      "sha256": "b292ec9731efcf5b55506aa6fd4ade6ce7b4c3157031b4a2016f44538d648c8d",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_water_tank.glsl",
-      "sha256": "6e8531b45520130eb008b0287887427c752523b5d27937c8c34c521db98d605f",
+      "sha256": "99c4f4ad63803e1e5062c27f0fff9c297314ff53d8b074908459e256ae4374d9",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "debug-coords.glsl",
-      "sha256": "c61a67c7b9fcede5a5ca3acad6b2b7bdd66dc2327f0bc3ac341f825282c55fab",
+      "sha256": "478524b68bd0c9ec85905909169aeecc3f679e7dd89e4b969ce90dae4d7b2037",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "dither.glsl",
-      "sha256": "e2a0fbd658f69178eca3f69098a31c543e4369c938f66ecd9790d0c426c58e60",
+      "sha256": "934eb1d8c3fae8ce65f9d0ab8eebd081a987c58ca7d40f1ce0ee141799c3b6fa",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "dodecagon-pattern.glsl",
-      "sha256": "7c6d5c08ea8deb6e3322fd8fd4b6bdcdc3911715ccb32dff074699e3f81bdbaa",
+      "sha256": "6ad59d9249a92e813a6f8fab4a583b4e3ebde8209f3539f4fd36b2ebfdb58961",
       "type": "shader",
       "category": "abstract"
     },
     {
       "path": "drunkard.glsl",
-      "sha256": "0f227e0f3b758235983cf7df173254601ea2a4ede56fe5b2fdeb27e4606e3203",
+      "sha256": "e106c501708c99b93cd57d99a6acc0086373234f00cc617b43204a4ed62945cd",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "fireworks-rockets.glsl",
-      "sha256": "ec7c00c02fc8d42e45bafd974ccc01434d247ba49d4075ab96aeaa807e985024",
+      "sha256": "82296914c94b9638da8a018b593c147314095695dfebcccb61453f51d7958d9d",
       "type": "shader",
       "category": "nature"
     },
     {
       "path": "fireworks.glsl",
-      "sha256": "1b3ddb986571e4c8c8f91b1bf931b3cc3d6e04a81683d2265be42d40a9c88fd8",
+      "sha256": "8f4b6ee93e1719f6e570c1a38c19d0630bf3ba1a8dbbffe87f7159ae75304b53",
       "type": "shader",
       "category": "nature"
     },
     {
       "path": "galaxy.glsl",
-      "sha256": "7f3c76dc97ad98cb53d1af674e6d821cf90f0e36adb769e87bf51e85e3d73e3e",
+      "sha256": "581d94bcf65cae9faa4c11c95f618b68717623b41e7f4b2605652b08a893deb7",
       "type": "shader",
       "category": "space"
     },
     {
       "path": "gears-and-belts.glsl",
-      "sha256": "8c9606dd69a9ccba06004f774dd468d0ffdd964192ad392c792f28dab9a8a4ae",
+      "sha256": "e202b576fb24737952a019182883b091b09cce10d254060d02c4c4f3a3c0fb5e",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "glass-sphere-bounce.glsl",
-      "sha256": "2b0675dbb8609d0245879c835b2e9516f045b4d4417fb62d4e1d73ec0dbfd1fd",
+      "sha256": "31ec3ac10f0fe6ff801c518d12a605c05409eda0ab9f79e37303d319289852d2",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "glitchy.glsl",
-      "sha256": "02cc246dffb33fe2726651006e1cc1a2a25507084af11246e01323185c4ea55f",
+      "sha256": "b905c6e2de6fbc3d5f1272f285db9ac46f1638797d6e9473825ded4c3aaa7cb2",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "glow-rgbsplit-twitchy.glsl",
-      "sha256": "07bf4a9dca2004465ce510ee7cb2431c63efc8d88d307ee43036ea4a67db0328",
+      "sha256": "c4cdfffe3b2d15ec09a836944675696656c0c84f4088539917bf960016e1747a",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "gradient-background.glsl",
-      "sha256": "25328b6c6e0e5dbf710e863f3b1d6fd2784a9b2ae2829617fc5dce476c41b466",
+      "sha256": "c91b7ff7635d925c21752feb9a273c990b54bdd86d39bffe25c4ad1935e3cb91",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "gyroid.glsl",
-      "sha256": "11c81f67d549ee46387f1043a899fad6a224bac0e1931a7a1e821da51326ab33",
+      "sha256": "064b32cb0e8ad074b5deb0b1a5cff77cb573fe806fef995e3c475bce5751aa56",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "happy_fractal.glsl",
-      "sha256": "ee8ebb2a47b580c7295a2951740dba40c70b132e2b3970bc35edf4d90ce8c9ae",
+      "sha256": "e5f73aa4c57a9c1bccafa865d230cac466009b39d989c8c944cc97e4b65f9699",
       "type": "shader",
       "category": "abstract"
     },
     {
       "path": "industrial1.glsl",
-      "sha256": "129f749afa84e01019265b088db215c9067704127b6fc1a36448498e4780673d",
+      "sha256": "979ff9875ba85d11a3d49faf059eb05ecaccb8157c332ab242c113ddd28fe244",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "infinite-zoom-1.glsl",
-      "sha256": "b762d78b627c9f73b61e435c3c61e24ee108f04f8ad9f27fd62af6cd54835442",
+      "sha256": "3319201d9d3194505d94a6339981fc4b36206ff21719f1fda4073b41b468c9c3",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "infinite-zoom-2.glsl",
-      "sha256": "bded073060c891a3c74634895a838aca129fe29e816e962d1b4816c327c5a499",
+      "sha256": "fae2d85365013a3bd9a5dcf2a0ca292b840b4407e26a9bb747a1150f6bc05e23",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "infinite-zoom-3.glsl",
-      "sha256": "6a079f24f6c41e8379d64fab9a5716f842c6aaca43005d93019f0342b9a77d4d",
+      "sha256": "7fbcd9a2312e2a9e69915eedfdf1b6ba33e8c2b7e6bf37cbc197ebf1bcea6589",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "ink_wash.glsl",
-      "sha256": "077463661c3015d8197b450bc97d199d455970ae59ebf7d963d6f107e9f72446",
+      "sha256": "c8955cc132afc44b5140a1eed858da77daaa1f41707ef970034d3efd0ca4d352",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "inside-the-matrix.glsl",
-      "sha256": "b7ff5d107ff8f44f7aefbf2a68f2d4192bd7ea981d7a32d82ec7b19ec184465a",
+      "sha256": "f16c5142bf44b60474fb63894e89e0791240af35ac597177019d16b943bf270d",
       "type": "shader",
       "category": "matrix"
     },
     {
       "path": "jellyfish.glsl",
-      "sha256": "79f5907ba1a7e9303ef0439427fd8377c877317ae2a70d8e02c750a3bd945813",
+      "sha256": "9c8f3dbb9e8b7806534423664f35a252c70a5a7198a3b191b45456b7ce36e410",
       "type": "shader",
       "category": "nature"
     },
     {
       "path": "just-snow.glsl",
-      "sha256": "8cbb919d3c509ef7f29aa7d86d551470087881a9dad237d68e1ac92c22091127",
+      "sha256": "b1cbf3f89a10c107cec353d521fd9bc256158947fdd78da613b6c7031a3f8717",
       "type": "shader",
       "category": "nature"
     },
     {
       "path": "keypress_ring_fullcontent.glsl",
-      "sha256": "76df4d0c69b5ec66144e1afbff3c15bd6b7538f61e9a1ad25e32df24aefbca17",
+      "sha256": "a39915db5bcbb027ebbf1bf714754da691b9fc6d2eef3c30f53b4b8b1b10c951",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "low_power_ambience.glsl",
-      "sha256": "a6a8473667932655e9a11ffbc1e687fd017d18dd502d4b38a386cf9a1880d6c2",
+      "sha256": "8a3de610ccdbdc1b0dde6a75dae0c6e27bcbbf21996c38eb40fc4857f276b405",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "magic-ball.glsl",
-      "sha256": "69eebad88d03f2a45119750e3a3971b0ba0559eafc23c0371f2db20d748e9867",
+      "sha256": "13e3466669c1cbf2278de9e16baee2986712c152e0927c7459ef38972f6a5b31",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "matrix_rain_2.glsl",
-      "sha256": "4f7a9ba642680ea9fedfadfa7b0cba0f8e2e19c93d2b919c91c7891e165a2c06",
+      "sha256": "b66486b68ecd378c839948af953a8623c45f6aefaaccd3e1adfd65e220607ce0",
       "type": "shader",
       "category": "nature"
     },
     {
       "path": "pane_focus_regions.glsl",
-      "sha256": "a022b31a70f0d112da7cceb3ed0a9ebcdfee207f773dfeafa0e1af02d9534ccf",
+      "sha256": "b15ae4705c3f5644f8579821a6988b61f58067d1484c2190ace8ae7b56fb7340",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "progress_reactive_theme.glsl",
-      "sha256": "8a308517d65c471cf191c8dae3318362f5e31a101f5982147d2a5d065c5165f9",
+      "sha256": "307ae15713d49d3f8f7941fe0f32a96d0318a8185d4c14572ea7fc1a59c41105",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "rain-glass.glsl",
-      "sha256": "8bd8a83a5c580c9ff3ea1291d26c5cdb065130b53941d22a5d516e9366a446cd",
+      "sha256": "1e158c1e38a4eb506475f4ce4c0e49707827de42f4e7601899871eb6d0f25d6e",
       "type": "shader",
       "category": "nature"
     },
     {
       "path": "rain.glsl",
-      "sha256": "0097d32af95ce0e851a88e311693b383b00679420eeeb02ca080ae5a08cacafe",
+      "sha256": "794e308dbb070007d4a35b2bf5db623ae0cede5c955f933041d471c7bb4add41",
       "type": "shader",
       "category": "nature"
     },
     {
       "path": "retro-terminal.glsl",
-      "sha256": "95bcc49dff4f52bd0200f6e5515e2dafe196b314b7c8d4fd3dfb765765ab1118",
+      "sha256": "e1a1d284fcf42ee5ecfac74d1c776b450b3c9bb31ac6b3679910f8a0708aad3e",
       "type": "shader",
       "category": "retro"
     },
     {
       "path": "scrollback_parallax.glsl",
-      "sha256": "79e95386143c62ee106625a860de5dbd8d4dd907ae261fc2e98794eeff01fbd1",
+      "sha256": "08ad73effc1730405525da6fc3ecdbc80f7cb890d43e0b575d0bb1c0df2b89f5",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "sin-interference.glsl",
-      "sha256": "264ab47576df572c56e261167f1931e2a623699d6ae49defc7f6403ba388eff9",
+      "sha256": "5b3e64dc9cc7460b40f1e1b8c50eeaae3d700c8882107410fcecafa64fcc4e1d",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "singularity.glsl",
-      "sha256": "d6cd9f7a248dfe9d31f11d58335643792d0470c89e1907ed7cb50eeb73fdf636",
+      "sha256": "653d6bf3b4d3bdbfb91181529b2733a3e6127d8bf94a3ed8a91b50731f84601b",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "solarized_nebula.glsl",
-      "sha256": "98e6d0fa0f977fa4e68f15f4a73a43efc5a9233e1c339e9a20b34eccd459f754",
+      "sha256": "a637f7605c4a0ba74aaef196ecff3036d39a643fb69977da2cb396a141557bee",
       "type": "shader",
       "category": "space"
     },
     {
       "path": "sparks-from-fire.glsl",
-      "sha256": "ac7524b5f86d22ff3f3995b1d1af0cb17adc91409ba29dd475477f841e9fcf4e",
+      "sha256": "091286527959f02c8f49685f40b926264574a6f6a3ee5e0ea5d1d7cbe263e012",
       "type": "shader",
       "category": "nature"
     },
     {
       "path": "spotlight.glsl",
-      "sha256": "ec0967e84bacde73d321c38f7a180f1f841684ba59f23128e02d9b1b3f34aeb7",
+      "sha256": "62f8358630964616b6b52dbd3421e58371a64f6e6c47df70d9489ec33b47af27",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "starfield-colors.glsl",
-      "sha256": "a9d40dbafded5f70d00edd0b2c4c3ad72d669481bc74a2f1c71049195c02bba0",
+      "sha256": "506eb0e8932d6a2994605602ea6d1e7d737f9a3807ac7077c845e2539b5664c3",
       "type": "shader",
       "category": "space"
     },
     {
       "path": "starfield.glsl",
-      "sha256": "a01e5bf3ec89340ba4dc13b25799f721016a2bba3b07e131df346a1afa3df7d6",
+      "sha256": "7c7d8796bbd322b15079eebda00998924b5958b35140b6d357379c4cbd01e39c",
       "type": "shader",
       "category": "space"
     },
@@ -592,19 +592,19 @@
     },
     {
       "path": "underwater.glsl",
-      "sha256": "2ca2b20b2d41039e3ae679eadc0a52e82effeba6ce990f221ce6c9efff96ddbf",
+      "sha256": "466449a916342cf697cc783fe674299a03013df5298e814d9beb97a89ce1443a",
       "type": "shader",
       "category": "nature"
     },
     {
       "path": "universe-within.glsl",
-      "sha256": "e995410c998a438d339e193ee71ffc2dd6be43fa05f3e202d28f107ce69eadf9",
+      "sha256": "4234b60389289299cf5e441bb4bfbaa4c041326b7444e12154323230836efbf1",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "water.glsl",
-      "sha256": "329c8dce17d028ce6fdc4b59ac340dbe10ce2f86a0bb7f23c90f310148dad4db",
+      "sha256": "872c9c11d9ae520d5b46d6768c7ac28f63b33a6896648aefeb6f809b350bfc16",
       "type": "shader",
       "category": "nature"
     }

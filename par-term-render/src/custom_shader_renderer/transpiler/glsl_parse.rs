@@ -17,15 +17,17 @@ fn format_glsl_float_literal(value: f32) -> String {
     literal
 }
 
-/// Pre-process GLSL to make Shadertoy `fragCoord` use the flipped Y convention **inside**
-/// `mainImage`, avoiding cross-function `var<private>` writes that Metal is dropping.
+/// Pre-process GLSL for Shadertoy conventions **inside** `mainImage`, avoiding
+/// cross-function `var<private>` writes that Metal is dropping.
 ///
 /// Steps:
-/// 1) Rename the `in vec2 <name>` parameter to `_fc_raw` (raw @builtin(position) coords).
-/// 2) Inject at the start of `mainImage` a flipped local `vec2 fragCoord` and set
-///    `gl_FragCoord_st` to that flipped value so shaders that read the global also see it.
+/// 1) Rename the `in vec2 <name>` parameter to `_fc_raw` (the y-up position `main()` passes).
+/// 2) Inject at the start of `mainImage` a local `vec2 fragCoord` and set
+///    `gl_FragCoord_st` to it so shaders that read the global also see it.
+/// 3) Route `texture`/`textureLod` calls on `iChannel0`-`iChannel4` through wrapper helpers
+///    that flip v, so y-up uvs sample images and terminal content upright (Shadertoy VFlip).
 pub(crate) fn preprocess_glsl_for_shadertoy(glsl_source: &str) -> String {
-    let mut source = glsl_source.to_string();
+    let mut source = rewrite_channel_sampling(glsl_source);
 
     if let Some(main_pos) = source.find("void mainImage") {
         // Locate parameter list boundaries.
@@ -62,14 +64,104 @@ pub(crate) fn preprocess_glsl_for_shadertoy(glsl_source: &str) -> String {
         // Find the first '{' after the mainImage declaration to inject our prologue.
         if let Some(rel_brace) = source[main_pos..].find('{') {
             let inject_pos = main_pos + rel_brace + 1; // after '{'
-            // `main()` in the wrapper already flipped the raw position to y-up, so this second
-            // flip makes `fragCoord` top-left origin (y=0 at top). Bundled shaders depend on it.
-            let inject = "\n    vec2 fragCoord = vec2(_fc_raw.x, iResolution.y - _fc_raw.y);\n    gl_FragCoord_st = fragCoord;\n";
+            // `main()` already flipped the raw position, so `fragCoord` is y-up (Shadertoy).
+            let inject = "\n    vec2 fragCoord = _fc_raw;\n    gl_FragCoord_st = fragCoord;\n";
             source.insert_str(inject_pos, inject);
         }
     }
 
     source
+}
+
+/// Rewrite `texture(iChannelN, ...)` / `textureLod(iChannelN, ...)` (N = 0..=4) to the
+/// v-flipping `_pt_texture_chN` / `_pt_textureLod_chN` helpers defined by the wrapper.
+/// Any other use of a channel sampler is left as is and logged, because it would sample
+/// upside down.
+pub(crate) fn rewrite_channel_sampling(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    let mut copied = 0;
+    while i < bytes.len() {
+        let is_ident_start = (bytes[i].is_ascii_alphabetic() || bytes[i] == b'_')
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'));
+        if !is_ident_start {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        let func = &source[start..i];
+        if func != "texture" && func != "textureLod" {
+            continue;
+        }
+        let skip_ws = |mut k: usize| {
+            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            k
+        };
+        let mut j = skip_ws(i);
+        if j >= bytes.len() || bytes[j] != b'(' {
+            continue;
+        }
+        j = skip_ws(j + 1);
+        let Some(rest) = source.get(j..) else {
+            continue;
+        };
+        if !rest.starts_with("iChannel") {
+            continue;
+        }
+        let digit_pos = j + "iChannel".len();
+        let Some(&digit) = bytes.get(digit_pos) else {
+            continue;
+        };
+        if !(b'0'..=b'4').contains(&digit)
+            || bytes
+                .get(digit_pos + 1)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            continue;
+        }
+        let k = skip_ws(digit_pos + 1);
+        if bytes.get(k) != Some(&b',') {
+            continue;
+        }
+        out.push_str(&source[copied..start]);
+        out.push_str(&format!("_pt_{func}_ch{}(", digit as char));
+        copied = k + 1;
+        i = k + 1;
+    }
+    out.push_str(&source[copied..]);
+    warn_unrewritten_channel_uses(&out);
+    out
+}
+
+fn warn_unrewritten_channel_uses(source: &str) {
+    for n in 0..=4 {
+        let name = format!("iChannel{n}");
+        let mut from = 0;
+        while let Some(pos) = source[from..].find(&name) {
+            let at = from + pos;
+            from = at + name.len();
+            let before_ok = at == 0
+                || !source.as_bytes()[at - 1].is_ascii_alphanumeric()
+                    && source.as_bytes()[at - 1] != b'_';
+            let after_ok = source
+                .as_bytes()
+                .get(from)
+                .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_');
+            if before_ok && after_ok {
+                log::warn!(
+                    "custom shader uses {name} outside texture()/textureLod(); it is not v-flipped \
+                     and will sample upside down relative to y-up fragCoord"
+                );
+                break;
+            }
+        }
+    }
 }
 
 // ---- Custom control uniform types and helpers ----

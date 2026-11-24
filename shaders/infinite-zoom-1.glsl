@@ -59,7 +59,10 @@ vec3 palette(float t) {
 
 // Render Burning Ship fractal at a given zoom level
 vec3 burningShip(vec2 fragCoord, float zoom, float timeOffset) {
-    vec2 p = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
+    // Imaginary axis points down the screen (the classic Burning Ship
+    // orientation, and the one iFractalCenter was tuned for).
+    vec2 p = vec2(fragCoord.x - 0.5 * iResolution.x, 0.5 * iResolution.y - fragCoord.y)
+           / min(iResolution.x, iResolution.y);
 
     vec2 c = iFractalCenter + p / zoom;
 

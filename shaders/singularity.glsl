@@ -89,6 +89,7 @@ void mainImage(out vec4 O, in vec2 fragCoord)
     // Resolution and centered coordinates
     vec2 r = iResolution.xy;
     vec2 p = (fragCoord * 2.0 - r) / (r.y * max(iZoom, 0.001));
+    p.y = -p.y; // the disk tilt and center offset were tuned with +p.y pointing down the screen
 
     // Diagonal vector and blackhole center
     vec2 d = vec2(-1.0, 1.0);

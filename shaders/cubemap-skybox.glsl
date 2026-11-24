@@ -23,8 +23,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
 
     // Create a ray direction from the camera
-    // We're looking down -Z, with Y up
-    vec3 rayDir = normalize(vec3(uv.x, uv.y, -1.0));
+    // We're looking down -Z; screen-up maps to world -Y because the cubemap
+    // loader swaps the py/ny faces (cubemap.rs FACE_SUFFIXES), putting the sky at -Y
+    vec3 rayDir = normalize(vec3(uv.x, -uv.y, -1.0));
 
     // Rotate the view over time for animation
     float angle = iTime * 0.2; // Slow rotation
@@ -47,15 +48,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Optional: Apply gamma correction if needed
     // tonemapped = pow(tonemapped, vec3(1.0 / 2.2));
 
-    // Blend with terminal content
-    // Sample terminal from iChannel4
-    vec2 termUV = fragCoord / iResolution.xy;
-    vec4 terminal = texture(iChannel4, vec2(termUV.x, 1.0 - termUV.y));
-
-    // If there's terminal content (alpha > 0), show it over the skybox
-    if (terminal.a > 0.01) {
-        fragColor = vec4(terminal.rgb, 1.0);
-    } else {
-        fragColor = vec4(tonemapped, 1.0);
-    }
+    fragColor = vec4(tonemapped, 1.0);
 }

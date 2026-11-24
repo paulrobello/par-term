@@ -213,7 +213,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     vec4 accumColor = vec4(0);
 
     vec2 uv = (fragCoord - .5 * iResolution.xy) / iResolution.y;
-    vec2 uv3 = (fragCoord - iResolution.xy * 0.5) / iResolution.y;
+    // The scene is authored with +y pointing down the screen.
+    vec2 uv3 = (fragCoord - iResolution.xy * 0.5) / iResolution.y * vec2(1., -1.);
 
     vec3 from = vec3(uv3, -6.);
     vec3 dir = normalize(vec3(0., 0., 1.));
@@ -223,7 +224,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
 
     vec3 n1;
     vec2 r = iResolution.xy;
-    vec3 d = normalize(vec3((fragCoord * 2. - r) / r.y, 1));
+    vec3 d = normalize(vec3((fragCoord * 2. - r) / r.y * vec2(1., -1.), 1));
     float g = 0.0;
     float e = 1.0;
     for (int i = 1; i < 70; i++) {

@@ -26,7 +26,6 @@ defaults:
     - -0.117
     - 0.76
     iGlowTint: '#4d1a0d'
-    iTerminalBlend: 1.0
     iZoomRange: 1000.0
     iZoomSpeed: 0.04
 */
@@ -42,8 +41,6 @@ uniform float iColorSpeed;
 uniform float iEdgeGlow;
 // control color label="Glow Tint"
 uniform vec3 iGlowTint;
-// control slider min=0 max=1 step=0.01 label="Terminal Blend"
-uniform float iTerminalBlend;
 
 vec3 palette(float t) {
     vec3 a = vec3(0.08, 0.02, 0.03);
@@ -60,7 +57,10 @@ vec2 cmul(vec2 a, vec2 b) {
 
 // Render Multibrot z^3 fractal at a given zoom level
 vec3 multibrot3(vec2 fragCoord, float zoom, float timeOffset) {
-    vec2 p = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
+    // Imaginary axis points down the screen (the orientation iFractalCenter
+    // was tuned for).
+    vec2 p = vec2(fragCoord.x - 0.5 * iResolution.x, 0.5 * iResolution.y - fragCoord.y)
+           / min(iResolution.x, iResolution.y);
 
     vec2 c = iFractalCenter + p / zoom;
 
@@ -115,8 +115,6 @@ vec3 multibrot3(vec2 fragCoord, float zoom, float timeOffset) {
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-    vec2 uv = fragCoord / iResolution.xy;
-    vec4 termTex = texture(iChannel4, uv);
 
     // Cycle duration: ln(zoomRange) / zoomSpeed
     // zoomRange of 1000x keeps us within float precision
@@ -145,8 +143,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float totalWeight = fade1 + fade2;
     vec3 col = (col1 * fade1 + col2 * fade2) / max(totalWeight, 0.001);
 
-    // Blend with terminal content
-    float termAlpha = max(max(termTex.r, termTex.g), termTex.b);
-    termAlpha = smoothstep(0.02, 0.15, termAlpha) * iTerminalBlend;
-    fragColor = vec4(mix(col, termTex.rgb, termAlpha), 1.0);
+    fragColor = vec4(col, 1.0);
 }

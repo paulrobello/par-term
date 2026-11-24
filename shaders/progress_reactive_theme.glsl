@@ -48,7 +48,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
     vec2 p = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
 
-    float n = noise(uv * 4.0 + vec2(iTime * 0.025, -iTime * 0.015));
+    float n = noise(uv * 4.0 + vec2(iTime * 0.025, iTime * 0.015));
     float radial = 1.0 - smoothstep(0.0, 0.95, length(p));
     vec3 base = iAmbientColor * (0.22 + 0.20 * n) + iAmbientColor * radial * 0.35;
 
@@ -59,6 +59,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     progressColor = mix(progressColor, iErrorColor, step(1.5, state) * (1.0 - step(2.5, state)));
     progressColor = mix(progressColor, iWarningColor, step(3.5, state));
 
+    // uv.y is 1.0 at the top edge.
     float topEdge = 1.0 - smoothstep(0.0, 0.30, 1.0 - uv.y);
     float sideEdge = max(1.0 - smoothstep(0.0, 0.08, uv.x), 1.0 - smoothstep(0.0, 0.08, 1.0 - uv.x));
     float pulse = 0.65 + 0.35 * sin(iTime * 5.0);
@@ -70,7 +71,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     base += iWarningColor * active * warn * topEdge * pulse * 0.25 * iIntensity;
 
     float indeterminate = step(2.5, state) * (1.0 - step(3.5, state));
-    float stripes = smoothstep(0.46, 0.50, fract((fragCoord.x + fragCoord.y + iTime * 240.0) / iStripeScale));
+    float stripes = smoothstep(0.46, 0.50, fract((fragCoord.x - fragCoord.y + iTime * 240.0) / iStripeScale));
     base += progressColor * active * indeterminate * stripes * 0.18 * iIntensity;
 
     fragColor = vec4(clamp(base, 0.0, 1.0), 1.0);

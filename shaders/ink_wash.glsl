@@ -36,12 +36,14 @@ float noise(vec2 p) {
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-    vec2 uv = fragCoord / iResolution.xy;
+    // Top-left-origin pixel coordinate: keeps the wash and grain pattern at their tuned positions.
+    vec2 pixel = vec2(fragCoord.x, iResolution.y - fragCoord.y);
+    vec2 uv = pixel / iResolution.xy;
     float n1 = noise(uv * 5.0 + iTime * 0.02);
     float n2 = noise(uv * 18.0 - iTime * 0.01);
     float wash = smoothstep(0.28, 0.82, n1 + 0.35 * n2);
     vec3 color = mix(iPaperColor, iInkColor, wash * iWashStrength);
-    float fiber = hash(fragCoord) - 0.5;
+    float fiber = hash(pixel) - 0.5;
     color += fiber * iGrain * 0.08;
     color *= 0.78;
     fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);

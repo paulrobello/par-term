@@ -152,8 +152,8 @@ pub fn build_shader_context(config: &Config) -> String {
     ctx.push_str("  - `iFocusedPane` (vec4) - focused pane bounds [bottomLeftX, bottomLeftY, width, height]\n");
     ctx.push_str("  - `iScroll` (vec4) - scrollback [offset, visibleLines, scrollbackLines, normalizedDepth]\n");
     ctx.push_str("Cursor shader extras:\n");
-    ctx.push_str("  - `iCurrentCursor` (vec4) - current cursor (xy=top-left px, zw=size px)\n");
-    ctx.push_str("  - `iPreviousCursor` (vec4) - previous cursor (xy=top-left px, zw=size px)\n");
+    ctx.push_str("  - `iCurrentCursor` (vec4) - current cursor (xy=cell top-left corner, y-up px; zw=size px)\n");
+    ctx.push_str("  - `iPreviousCursor` (vec4) - previous cursor (xy=cell top-left corner, y-up px; zw=size px)\n");
     ctx.push_str(
         "  - `iCurrentCursorColor` (vec4) - current cursor RGBA (alpha includes blink opacity)\n",
     );
@@ -259,6 +259,9 @@ When to use controls:
     );
     ctx.push_str("- Coordinate-space contract:\n");
     ctx.push_str("  - `fragCoord` and cursor uniforms are pixel-space values.\n");
+    ctx.push_str(
+        "  - Coordinates match Shadertoy: `fragCoord`, `iMouse`, `iFocusedPane` and cursor uniforms are bottom-left origin (y-up); `texture(iChannelN, uv)` samples upright with y-up uvs. Cursor centre = `iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5`.\n",
+    );
     ctx.push_str(
         "  - Texture sampling is UV-space. Convert once with `uv = fragCoord / iResolution.xy`.\n",
     );

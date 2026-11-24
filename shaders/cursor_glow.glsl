@@ -10,8 +10,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Sample the terminal content
     vec4 terminalColor = texture(iChannel4, uv);
 
-    // Get cursor center position (add half cell size to center it)
-    vec2 cursorCenter = iCurrentCursor.xy + iCurrentCursor.zw * 0.5;
+    // Get cursor center position (xy is the cell's top-left corner, y-up:
+    // step half a cell right and half a cell down)
+    vec2 cursorCenter = iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5;
 
     // Calculate distance from cursor
     float dist = distance(fragCoord, cursorCenter);

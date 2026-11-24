@@ -50,8 +50,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
         fragColor = vec4(0.0, 0.0, 0.0, 1.0);
     } else {
-        // scanline: cheap triangle wave, darker on even rows
-        float scanline = abs(fract(fragCoord.y * 0.5) - 0.5) * 2.0 * clamp(iScanlineIntensity, 0.0, 0.8);
+        // scanline: darker on even pixel rows
+        float scanline = (1.0 - mod(floor(fragCoord.y), 2.0)) * clamp(iScanlineIntensity, 0.0, 0.8);
 
         // sample terminal and apply tint with scanline darkening
         vec3 tint = mix(vec3(1.0), iTint, clamp(iTintStrength, 0.0, 1.0));

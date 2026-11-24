@@ -153,16 +153,18 @@ vec4 calcBufferB(vec2 fragCoord, vec2 r) {
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 r = iResolution.xy;
     float splitPos = divider_position;
+    // The swirl and lightning noise are tuned to a top-left origin (y grows downward).
+    vec2 fc = vec2(fragCoord.x, r.y - fragCoord.y);
 
     // Lightning displacement
-    vec2 noiseUV = (fragCoord - 0.5 * r) / r.y;
+    vec2 noiseUV = (fc - 0.5 * r) / r.y;
     float noiseTime = iTime * noise_speed;
     float displacement = fbm(noiseUV * noise_scale + vec2(noiseTime, noiseTime * 0.5));
     displacement = (displacement - 0.5) * 2.0;
-    float dist = (fragCoord.x / r.x) - splitPos + displacement * split_intesity;
+    float dist = (fc.x / r.x) - splitPos + displacement * split_intesity;
 
     // KEY OPTIMIZATION: Only calculate the buffer we actually need
-    vec4 color = (dist < 0.0) ? calcBufferA(fragCoord, r) : calcBufferB(fragCoord, r);
+    vec4 color = (dist < 0.0) ? calcBufferA(fc, r) : calcBufferB(fc, r);
 
     // Lightning glow
     float glow = glow_width / abs(dist);

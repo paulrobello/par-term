@@ -51,11 +51,14 @@ impl CustomShaderRenderer {
         // Calculate iDate uniform
         let date = Self::calculate_date();
 
-        // Calculate cursor pixel positions
-        let (curr_x, curr_y) =
+        // Cursor positions: xy is the cell's top-left corner in y-up pixels (Ghostty
+        // convention), so the cell spans y-h..y and its centre is xy + (w, -h) * 0.5.
+        let (curr_x, curr_y_down) =
             self.cursor_to_pixels(self.current_cursor_pos.0, self.current_cursor_pos.1);
-        let (prev_x, prev_y) =
+        let (prev_x, prev_y_down) =
             self.cursor_to_pixels(self.previous_cursor_pos.0, self.previous_cursor_pos.1);
+        let curr_y = height - curr_y_down;
+        let prev_y = height - prev_y_down;
 
         // When rendering to intermediate texture (for further shader processing),
         // use 0.0 to signal "chain mode" to the shader. This tells the shader to:

@@ -46,10 +46,11 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float innerDist = min(min(p.x - pane.x, pane.x + pane.z - p.x), min(p.y - pane.y, pane.y + pane.w - p.y));
     float border = (1.0 - smoothstep(0.0, 22.0, abs(innerDist))) * inside;
     float outerGlow = (1.0 - smoothstep(0.0, 50.0, dist)) * (1.0 - inside);
-    float sweep = 0.5 + 0.5 * sin(iTime * 1.2 + uv.x * 5.0 + uv.y * 3.0);
+    float yTop = 1.0 - uv.y;
+    float sweep = 0.5 + 0.5 * sin(iTime * 1.2 + uv.x * 5.0 + yTop * 3.0);
 
     float dimFactor = mix(1.0 - iInactiveDim, 1.0, inside);
-    vec3 background = iBaseColor * (0.32 + 0.08 * uv.y);
+    vec3 background = iBaseColor * (0.32 + 0.08 * yTop);
     background *= dimFactor;
     background += iFocusColor * (border * (0.35 + 0.20 * sweep) + outerGlow * 0.16) * iBorderStrength;
 

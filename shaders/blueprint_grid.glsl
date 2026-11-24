@@ -47,10 +47,12 @@ float gridLine(vec2 p, float spacing, float width) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
+    // Grid is anchored to the terminal's top-left corner so it lines up with the text rows.
+    vec2 gridCoord = vec2(fragCoord.x, iResolution.y - fragCoord.y);
     float lineThickness = clamp(iLineThickness, 0.25, 4.0);
-    float major = gridLine(fragCoord + vec2(iTime * 3.0, 0.0), iGridSpacing, 1.1 * lineThickness);
-    float minor = gridLine(fragCoord, iGridSpacing / 4.0, 0.55 * lineThickness);
-    vec2 cursorCenter = iCurrentCursor.xy + iCurrentCursor.zw * 0.5;
+    float major = gridLine(gridCoord + vec2(iTime * 3.0, 0.0), iGridSpacing, 1.1 * lineThickness);
+    float minor = gridLine(gridCoord, iGridSpacing / 4.0, 0.55 * lineThickness);
+    vec2 cursorCenter = iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5;
     float cursorDist = length(fragCoord - cursorCenter);
     float cursorGlow = exp(-cursorDist / max(iBlueprintCursorRadius, 1.0)) * iCursorGlow;
     float progressGlow = iProgress.z * (1.0 - smoothstep(0.0, 0.22, 1.0 - uv.y)) * (0.15 + iProgress.y);

@@ -80,7 +80,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
   for (int i = 0; i < 24; i++) {
     vec3 s = samples[i];
-    vec2 sampleUv = clamp(uv + s.xy * sampleStep, vec2(0.0), vec2(1.0));
+    // The spiral table is authored y-down; mirror it into y-up uv space.
+    vec2 sampleUv = clamp(uv + vec2(s.x, -s.y) * sampleStep, vec2(0.0), vec2(1.0));
     vec4 c = texture(iChannel4, sampleUv);
     float l = dot(c.rgb, LUM_WEIGHTS);
     float knee = max(iBloomKnee, 0.0001);

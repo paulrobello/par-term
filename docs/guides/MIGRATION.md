@@ -4,6 +4,7 @@ Upgrade notes for par-term covering breaking configuration changes, renamed fiel
 
 ## Table of Contents
 
+- [Unreleased — Custom Shaders Use Shadertoy Coordinates](#unreleased--custom-shaders-use-shadertoy-coordinates)
 - [v0.56.0 — New Tabs Default to Local Shells](#v0560--new-tabs-default-to-local-shells)
 - [v0.49.0 — par-mux Owns the Agent Hooks and Skill](#v0490--par-mux-owns-the-agent-hooks-and-skill)
 - [v0.48.0 — Leader Key](#v0480--leader-key)
@@ -33,6 +34,17 @@ Upgrade notes for par-term covering breaking configuration changes, renamed fiel
 - [Related Documentation](#related-documentation)
 
 ---
+
+## Unreleased — Custom Shaders Use Shadertoy Coordinates
+
+- **`fragCoord` is now bottom-left origin (y-up), as in Shadertoy and Ghostty.** It used to be top-left inside `mainImage`. `iMouse` and `iFocusedPane` were already y-up and are unchanged, so they now agree with `fragCoord`.
+- **Channel sampling flips v.** `texture()` and `textureLod()` on `iChannel0`-`iChannel4` take y-up uvs and return the image or terminal upright, so `texture(iChannel4, fragCoord / iResolution.xy)` still shows the terminal the right way up.
+- **Cursor uniforms are y-up.** `iCurrentCursor.xy` and `iPreviousCursor.xy` are the cell's top-left corner in y-up pixels; the centre is `xy + vec2(z, -w) * 0.5`. Ghostty cursor shaders now work unmodified.
+- **Upgrade impact:** bundled shaders are migrated. A shader you wrote for the old top-left convention renders upside down or misplaces cursor effects. Port it to y-up, or restore the old coordinates at the top of `mainImage`:
+  1. `fragCoord.y = iResolution.y - fragCoord.y;`
+  2. Sample channels with a flipped uv: `texture(iChannel4, vec2(uv.x, 1.0 - uv.y))`.
+  3. Convert cursors: `vec2 cur = vec2(iCurrentCursor.x, iResolution.y - iCurrentCursor.y);` (top-left corner, y-down).
+  4. Remove any y-flip you added to `iMouse` or `iFocusedPane`.
 
 ## v0.56.0 — New Tabs Default to Local Shells
 

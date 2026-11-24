@@ -40,8 +40,13 @@ mat3 lookAt(vec3 dir) {
 float gyroid(vec3 p) { return dot(cos(p), sin(p.zxy)) + 1.; }
 
 float map(vec3 p) {
-    float d1 = gyroid(p);
-    float d2 = gyroid(p - vec3(0, 0, PI));
+    // gyroid(p) and gyroid(p - vec3(0, 0, PI)) share cos(p.xy) and sin(p.xy) (p.x and
+    // p.y are unshifted), so only the shifted z terms are evaluated again.
+    vec3 c = cos(p);
+    vec3 s = sin(p.zxy);
+    float d1 = dot(c, s) + 1.;
+    float qz = p.z - PI;
+    float d2 = dot(vec3(c.xy, cos(qz)), vec3(sin(qz), s.yz)) + 1.;
     m = d1 < d2 ? 1 : 2;
     return min(d1, d2);
 }
@@ -111,6 +116,7 @@ vec3 trace(vec3 ro, vec3 rd) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = (fragCoord.xy - iResolution.xy * .5) / iResolution.y;
+    uv.y = -uv.y; // the camera rig was tuned with +uv.y pointing down the screen
 
     vec3 ro = vec3(PI / 2., 0, -iTime * .5);
     vec3 rd = normalize(vec3(uv, -.5));

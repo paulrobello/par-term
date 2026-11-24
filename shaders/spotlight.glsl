@@ -55,7 +55,7 @@ vec2 animatedCenter(void) {
     float t = iTime * iMotionSpeed;
     return iSpotlightCenter + iMotionAmount * vec2(
         sin(t),
-        sin(t * 1.3 + PI)
+        sin(t * 1.3)
     );
 }
 

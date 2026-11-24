@@ -11,9 +11,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Sample the terminal content
     vec4 terminalColor = texture(iChannel4, uv);
 
-    // Get cursor positions
-    vec2 currentPos = iCurrentCursor.xy + iCurrentCursor.zw * 0.5;
-    vec2 previousPos = iPreviousCursor.xy + iPreviousCursor.zw * 0.5;
+    // Get cursor centres (xy is the cell's top-left corner, y-up: the cell spans y-h..y)
+    vec2 currentPos = iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5;
+    vec2 previousPos = iPreviousCursor.xy + vec2(iPreviousCursor.z, -iPreviousCursor.w) * 0.5;
     vec2 cursorSize = iCurrentCursor.zw;
 
     // Calculate time since cursor moved

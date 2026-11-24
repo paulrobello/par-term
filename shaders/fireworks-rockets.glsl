@@ -130,7 +130,8 @@ vec3 drawFireworks(float time, vec2 uv, vec3 particolor, float seed) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
-    vec2 uv = 1.0 - 2.0 * fragCoord.xy / iResolution.xy;
+    // x is mirrored (+1 at the left edge); y runs -1 (bottom) to +1 (top).
+    vec2 uv = vec2(1.0 - 2.0 * fragCoord.x / iResolution.x, 2.0 * fragCoord.y / iResolution.y - 1.0);
     uv.x *= iResolution.x / iResolution.y;
     vec3 col = vec3(0.1, 0.1, 0.2);
 

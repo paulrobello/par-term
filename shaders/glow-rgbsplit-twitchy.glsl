@@ -136,7 +136,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         for (int i = 0; i < 16; i++) {
             vec3 s = samples[i];
             float weight = s.z;
-            vec4 c = toOklab(texture(iChannel4, uv + s.xy * step));
+            // The spiral table is authored y-down; mirror it into y-up uv space.
+            vec4 c = toOklab(texture(iChannel4, uv + vec2(s.x, -s.y) * step));
             if (c.x > dim_cutoff) {
                 glow.yz += c.yz * weight * 0.3;
                 if (c.x <= bright_cutoff) {

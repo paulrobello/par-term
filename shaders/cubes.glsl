@@ -68,15 +68,19 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     mat3 cubeRot = rotationMatrix(rotAxis, rotAngle);
 
     // Camera setup
-    vec2 screenPos = -1.0 + 2.0 * fragCoord.xy / iResolution.xy;
+    // Top-left-origin screen position (y grows downward): the camera basis below is tuned to it.
+    vec2 screenPos = -1.0 + 2.0 * vec2(fragCoord.x, iResolution.y - fragCoord.y) / iResolution.xy;
     screenPos.x *= iResolution.x / iResolution.y;
 
     vec3 cameraOrigin = vec3(ts, 0.0, 0.0);
-    vec3 cameraTarget = vec3(t * 20.0, 0.0, 0.0) * rotationMatrix(vec3(0.0, 0.0, 1.0), ts * camera_rotation_speed);
+    vec3 cameraTarget = vec3(20.0, 0.0, 0.0) * rotationMatrix(vec3(0.0, 0.0, 1.0), ts * camera_rotation_speed);
 
     vec3 upDirection = vec3(0.5, 1.0, 0.6);
-    vec3 cameraDir = normalize(cameraTarget - cameraOrigin);
-    vec3 cameraRight = normalize(cross(upDirection, cameraOrigin));
+    // The target and origin both scale with t, so the view and right directions do not depend
+    // on t; the unscaled forms keep them defined at t == 0 and speed == 0.
+    vec3 cameraFwd = cameraTarget * t - cameraOrigin;
+    vec3 cameraDir = t > 0.0 ? normalize(cameraFwd) : normalize(cameraTarget - vec3(speed, 0.0, 0.0));
+    vec3 cameraRight = normalize(cross(upDirection, vec3(1.0, 0.0, 0.0)));
     vec3 cameraUp = cross(cameraDir, cameraRight);
     vec3 rayDir = normalize(cameraRight * screenPos.x + cameraUp * screenPos.y + cameraDir);
 
@@ -109,7 +113,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         float specular = pow(diffuse, 32.0);
         vec3 color = vec3(diffuse + specular);
         float fade = 1.0 - (totalDist / MAX_DIST);
-        cubes = vec4(color * fade * iBrightness, 0.1);
+        cubes = vec4(color * fade, 0.1);
     } else {
         cubes = vec4(0.0);
     }

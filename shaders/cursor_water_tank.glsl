@@ -51,13 +51,16 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 cursorSize = iCurrentCursor.zw;
     vec2 prevPos = iPreviousCursor.xy;
 
-    // Tank matches cursor width, reduced height anchored at bottom
+    // Tank matches cursor width, reduced height anchored at bottom.
+    // cursorPos is the cell's top-left corner in y-up pixels (the cell spans y-h..y),
+    // so the tank's top edge sits (1 - TANK_HEIGHT) of a cell below it.
     vec2 tankSize = vec2(cursorSize.x, cursorSize.y * TANK_HEIGHT);
-    vec2 tankPos = vec2(cursorPos.x, cursorPos.y + cursorSize.y * (1.0 - TANK_HEIGHT));
+    vec2 tankPos = vec2(cursorPos.x, cursorPos.y - cursorSize.y * (1.0 - TANK_HEIGHT)); // tank top-left corner
 
-    // Local coordinates within tank (0-1 range, flip Y so 0 is at bottom)
+    // Local coordinates within tank (0-1 range, y-up so 0 is at bottom):
+    // measured from the top edge (y in -1..0), then shifted up one tank height
     vec2 localPos = (fragCoord - tankPos) / tankSize;
-    localPos.y = 1.0 - localPos.y;
+    localPos.y += 1.0;
 
     // Check if we're in the tank area (with some margin for walls)
     float margin = WALL_THICKNESS / min(tankSize.x, tankSize.y);
@@ -105,7 +108,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Final water surface level
     float waterSurface = WATER_LEVEL + tiltOffset + surfaceWave;
 
-    // Check if point is underwater (remember Y is flipped - 0 at bottom in tank coords)
+    // Check if point is underwater (0 is at the bottom in tank coords)
     bool underwater = localPos.y < waterSurface;
 
     // Check if point is in tank walls

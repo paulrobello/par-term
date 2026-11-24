@@ -108,7 +108,9 @@ vec2 W(vec2 p){
 }
 
 void mainImage( out vec4 fragColor, in vec2 fragCoord ){
-    vec2 uv = (fragCoord - iResolution.xy*.5)/iResolution.y;
+    // Surface space runs y-down (+y toward the bottom of the screen), the
+    // orientation the warp, light orbit and texture were tuned for.
+    vec2 uv = vec2(fragCoord.x - iResolution.x*.5, iResolution.y*.5 - fragCoord.y)/iResolution.y;
 
     // Surface, ray direction, light position, normal
     vec3 sp = vec3(uv, 0);
@@ -142,7 +144,9 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord ){
     float spec = pow(max(dot(reflect(-ld, sn), -rd), 0.), iSpecularPower);
 
     // Texture color with cached warp
-    vec3 texCol = texture(iChannel0, sp.xy + warpCenter*iTextureWarp).xyz;
+    // Negate v: sampling takes y-up uvs and surface space is y-down.
+    vec2 texUV = sp.xy + warpCenter*iTextureWarp;
+    vec3 texCol = texture(iChannel0, vec2(texUV.x, -texUV.y)).xyz;
     texCol *= texCol; // sRGB to linear
     texCol = smoothstep(.05, .75, pow(texCol, vec3(.75, .8, .85)));
 

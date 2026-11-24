@@ -218,8 +218,8 @@ vec3 drawJelly(vec2 p, float seed, float depth) {
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv  = fragCoord / iResolution.xy;
     float asp = iResolution.x / iResolution.y;
-    // Flip Y: uv.y=0 is top in par-term
-    vec2 p   = vec2((uv.x - 0.5) * asp, 0.5 - uv.y);
+    // Centred, y-up scene space
+    vec2 p   = vec2((uv.x - 0.5) * asp, uv.y - 0.5);
 
     float t = iTime * iSwimSpeed;
     float jellyScale = max(iJellyScale, 0.01);
@@ -237,19 +237,20 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         // Procedural deep water
         vec3 deep    = vec3(0.003, 0.007, 0.045);
         vec3 surface = vec3(0.008, 0.022, 0.090);
-        // uv.y=0 is top (surface), uv.y=1 is bottom (deep)
-        bg = mix(surface, deep, pow(uv.y, 0.70));
+        // uv.y=1 is top (surface), uv.y=0 is bottom (deep)
+        float waterDepth = 1.0 - uv.y;
+        bg = mix(surface, deep, pow(waterDepth, 0.70));
 
         // Caustic light shimmer from above (water-specific, skip with image bg)
         float caust = 0.0;
         for (int i = 0; i < 3; i++) {
             float fi = float(i);
-            vec2 cn = uv * (2.5 + fi * 1.3)
+            vec2 cn = vec2(uv.x, waterDepth) * (2.5 + fi * 1.3)
                     + vec2(sin(t * 0.18 + fi * 2.3), cos(t * 0.13 + fi * 1.7)) * 0.35;
             caust += abs(noise(cn) - 0.5);
         }
-        // Caustic strongest near surface (top = uv.y near 0)
-        bg += vec3(0.003, 0.007, 0.026) * (caust / 3.0) * (1.0 - uv.y) * 1.6 * iCausticStrength;
+        // Caustic strongest near surface (top = uv.y near 1)
+        bg += vec3(0.003, 0.007, 0.026) * (caust / 3.0) * uv.y * 1.6 * iCausticStrength;
     }
 
     // Bioluminescent floating particles rising slowly
@@ -311,10 +312,6 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Radial vignette
     float vd = dot(p / vec2(asp, 1.0), p / vec2(asp, 1.0));
     scene *= 1.0 - clamp(vd * 0.75 * iVignetteStrength, 0.0, 0.65);
-
-    // Terminal text overlay
-    vec4 term = texture(iChannel4, uv);
-    scene = mix(scene, term.rgb, term.a);
 
     fragColor = vec4(clamp(scene, 0.0, 1.0), 1.0);
 }

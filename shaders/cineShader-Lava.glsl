@@ -58,39 +58,39 @@ float opSmoothUnion(float d1, float d2, float k) {
     return mix(d2, d1, h) - k * h * (1.0 - h);
 }
 
-float map(vec3 p) {
-    float d = 2.0;
+// The sphere offsets and radii depend only on iTime, so mainImage computes them once per
+// pixel into local arrays; LAVA_MAP expands the distance field inline there because
+// passing the arrays as function parameters copies them on every call.
+#define LAVA_MAP(P, D) { \
+    D = 2.0; \
+    for (int si = 0; si < MAX_NUM_SPHERES; si++) { \
+        if (si >= sphereCount) { \
+            break; \
+        } \
+        D = opSmoothUnion(length((P) + offsets[si]) - radii[si], D, 0.4); \
+    } \
+}
+
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    // Top-left-origin uv (y grows downward): the blob field and light are tuned with world +y down the screen.
+    vec2 uv = vec2(fragCoord.x, iResolution.y - fragCoord.y) / iResolution.xy;
+
+    float aspect = iResolution.x / iResolution.y;
+    vec3 rayOri = vec3((uv - 0.5) * vec2(aspect, 1.0) * 6.0, 3.0);
+    vec3 rayDir = vec3(0.0, 0.0, -1.0);
+
     int sphereCount = int(clamp(floor(iNumSpheres + 0.5), 1.0, float(MAX_NUM_SPHERES)));
+    vec3 offsets[MAX_NUM_SPHERES];
+    float radii[MAX_NUM_SPHERES];
     for (int i = 0; i < MAX_NUM_SPHERES; i++) {
         if (i >= sphereCount) {
             break;
         }
         float fi = float(i);
         float time = iTime * (fract(fi * 412.531 + 0.513) - 0.5) * 2.0;
-        vec3 offset = sin(time + fi * vec3(52.5126, 64.62744, 632.25)) * vec3(2.0, 2.0, 0.8);
-        float radius = mix(0.5, 1.0, fract(fi * 412.531 + 0.5124));
-        d = opSmoothUnion(length(p + offset) - radius, d, 0.4);
+        offsets[i] = sin(time + fi * vec3(52.5126, 64.62744, 632.25)) * vec3(2.0, 2.0, 0.8);
+        radii[i] = mix(0.5, 1.0, fract(fi * 412.531 + 0.5124));
     }
-    return d;
-}
-
-vec3 calcNormal(vec3 p) {
-    const float h = 1e-5;
-    const vec2 k = vec2(1, -1);
-    return normalize(
-        k.xyy * map(p + k.xyy * h) +
-        k.yyx * map(p + k.yyx * h) +
-        k.yxy * map(p + k.yxy * h) +
-        k.xxx * map(p + k.xxx * h)
-    );
-}
-
-void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-    vec2 uv = fragCoord / iResolution.xy;
-
-    float aspect = iResolution.x / iResolution.y;
-    vec3 rayOri = vec3((uv - 0.5) * vec2(aspect, 1.0) * 6.0, 3.0);
-    vec3 rayDir = vec3(0.0, 0.0, -1.0);
 
     float depth = 0.0;
     vec3 p;
@@ -101,13 +101,27 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             break;
         }
         p = rayOri + rayDir * depth;
-        float dist = map(p);
+        float dist;
+        LAVA_MAP(p, dist);
         depth += dist;
         if (dist < 1e-6 || depth > 6.0) break;
     }
 
     depth = min(6.0, depth);
-    vec3 n = calcNormal(p);
+    // smoothstep(5.5, 4.0, depth) below is exactly 0 from depth 5.5 on, so the shaded
+    // colour is black and the normal is never needed.
+    if (depth >= 5.5) {
+        fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+    const float h = 1e-5;
+    const vec2 k = vec2(1, -1);
+    float n0, n1, n2, n3;
+    LAVA_MAP(p + k.xyy * h, n0);
+    LAVA_MAP(p + k.yyx * h, n1);
+    LAVA_MAP(p + k.yxy * h, n2);
+    LAVA_MAP(p + k.xxx * h, n3);
+    vec3 n = normalize(k.xyy * n0 + k.yyx * n1 + k.yxy * n2 + k.xxx * n3);
     vec3 lightDir = normalize(vec3(
         cos(iLightElevation) * cos(iLightAzimuth),
         sin(iLightElevation),

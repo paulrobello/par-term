@@ -131,6 +131,24 @@ layout(location = 0) out vec4 outColor;
 // Global fragCoord for Shadertoy compatibility (avoids WGSL parameter passing issues)
 vec2 gl_FragCoord_st;
 
+// Channel textures are stored top row first; user code samples them with y-up uvs
+// (Shadertoy convention), so the transpiler routes its texture() calls through these.
+vec4 _pt_texture_ch0(vec2 uv) {{ return texture(iChannel0, vec2(uv.x, 1.0 - uv.y)); }}
+vec4 _pt_texture_ch0(vec2 uv, float bias) {{ return texture(iChannel0, vec2(uv.x, 1.0 - uv.y), bias); }}
+vec4 _pt_textureLod_ch0(vec2 uv, float lod) {{ return textureLod(iChannel0, vec2(uv.x, 1.0 - uv.y), lod); }}
+vec4 _pt_texture_ch1(vec2 uv) {{ return texture(iChannel1, vec2(uv.x, 1.0 - uv.y)); }}
+vec4 _pt_texture_ch1(vec2 uv, float bias) {{ return texture(iChannel1, vec2(uv.x, 1.0 - uv.y), bias); }}
+vec4 _pt_textureLod_ch1(vec2 uv, float lod) {{ return textureLod(iChannel1, vec2(uv.x, 1.0 - uv.y), lod); }}
+vec4 _pt_texture_ch2(vec2 uv) {{ return texture(iChannel2, vec2(uv.x, 1.0 - uv.y)); }}
+vec4 _pt_texture_ch2(vec2 uv, float bias) {{ return texture(iChannel2, vec2(uv.x, 1.0 - uv.y), bias); }}
+vec4 _pt_textureLod_ch2(vec2 uv, float lod) {{ return textureLod(iChannel2, vec2(uv.x, 1.0 - uv.y), lod); }}
+vec4 _pt_texture_ch3(vec2 uv) {{ return texture(iChannel3, vec2(uv.x, 1.0 - uv.y)); }}
+vec4 _pt_texture_ch3(vec2 uv, float bias) {{ return texture(iChannel3, vec2(uv.x, 1.0 - uv.y), bias); }}
+vec4 _pt_textureLod_ch3(vec2 uv, float lod) {{ return textureLod(iChannel3, vec2(uv.x, 1.0 - uv.y), lod); }}
+vec4 _pt_texture_ch4(vec2 uv) {{ return texture(iChannel4, vec2(uv.x, 1.0 - uv.y)); }}
+vec4 _pt_texture_ch4(vec2 uv, float bias) {{ return texture(iChannel4, vec2(uv.x, 1.0 - uv.y), bias); }}
+vec4 _pt_textureLod_ch4(vec2 uv, float lod) {{ return textureLod(iChannel4, vec2(uv.x, 1.0 - uv.y), lod); }}
+
 // ============ User shader code begins ============
 
 {glsl_source}
@@ -492,6 +510,31 @@ pub(crate) fn transpile_glsl_to_wgsl_source(glsl_source: &str, name: &str) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channel_sampling_routes_through_v_flip_helpers() {
+        let rewritten = super::super::glsl_parse::rewrite_channel_sampling(
+            "a = texture(iChannel4, uv); b = textureLod( iChannel0 , uv, 0.); c = texture(iCubemap, d); e = mytexture(iChannel1, uv); f = texture(iChannel12, uv);",
+        );
+        assert_eq!(
+            rewritten,
+            "a = _pt_texture_ch4( uv); b = _pt_textureLod_ch0( uv, 0.); c = texture(iCubemap, d); e = mytexture(iChannel1, uv); f = texture(iChannel12, uv);"
+        );
+    }
+
+    #[test]
+    fn fragcoord_is_y_up_and_channel_helpers_transpile() {
+        let source = r#"
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution.xy;
+    fragColor = texture(iChannel4, uv) + texture(iChannel0, uv, 0.5) + textureLod(iChannel1, uv, 0.0);
+}
+"#;
+        let glsl = super::super::glsl_parse::preprocess_glsl_for_shadertoy(source);
+        assert!(glsl.contains("vec2 fragCoord = _fc_raw;"), "{glsl}");
+        transpile_glsl_to_wgsl_source(source, "channel_flip_test")
+            .expect("transpile should succeed");
+    }
 
     #[test]
     fn wrapper_exposes_background_blend_mode_uniform_and_constants() {

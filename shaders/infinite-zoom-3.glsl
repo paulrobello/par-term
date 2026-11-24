@@ -61,7 +61,8 @@ vec2 cmul(vec2 a, vec2 b) {
 
 // Render Julia set at a given zoom level
 vec3 julia(vec2 fragCoord, float zoom, float timeOffset) {
-    vec2 p = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
+    // The imaginary axis points DOWN the screen; iFractalCenter/iJuliaC defaults were tuned for this.
+    vec2 p = vec2(fragCoord.x - 0.5 * iResolution.x, 0.5 * iResolution.y - fragCoord.y) / min(iResolution.x, iResolution.y);
 
     vec2 z = iFractalCenter + p / zoom;
 

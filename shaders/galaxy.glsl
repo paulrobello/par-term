@@ -71,7 +71,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   const float darkMatter = 0.2;
   const float distanceFading = 0.56;
 
-  vec2 normalizedCoordinates = 2.0 * fragCoord.xy / iResolution.xy - 1.0;
+  // y is +1 at the bottom edge and -1 at the top (the camera was tuned for this).
+  vec2 normalizedCoordinates = vec2(2.0 * fragCoord.x / iResolution.x - 1.0, 1.0 - 2.0 * fragCoord.y / iResolution.y);
   vec2 scaledCoordinates = normalizedCoordinates;
 
   float timeElapsed = iTime;               

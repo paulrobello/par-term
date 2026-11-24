@@ -21,6 +21,7 @@ safety_badges:
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
     vec2 p = uv * 2.0 - 1.0;
+    p.y = -p.y; // +p.y points down the screen: the cubemap view and haze gradient are tuned to that
     p.x *= iResolution.x / max(iResolution.y, 1.0);
 
     float t = iTime * 0.03;

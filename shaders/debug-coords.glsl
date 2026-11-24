@@ -15,7 +15,7 @@ defaults:
 */
 
 // Debug Y-axis - tests Shadertoy compatibility
-// fragCoord should be flipped automatically by the transpiler
+// fragCoord has Shadertoy's bottom-left origin (y-up): y = 0 at the bottom edge
 // Expected: BRIGHT at top (high Y), DARK at bottom (low Y)
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)

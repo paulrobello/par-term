@@ -184,9 +184,8 @@ vec3 marchIndustrial(vec3 rayOrigin, vec3 rayDir) {
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-    vec2 flippedCoord = vec2(fragCoord.x, iResolution.y - fragCoord.y);
-    vec2 uv = (flippedCoord - iResolution.xy * 0.5) / iResolution.y;
-    vec2 screenUv = flippedCoord / iResolution.xy;
+    vec2 uv = (fragCoord - iResolution.xy * 0.5) / iResolution.y;
+    vec2 screenUv = fragCoord / iResolution.xy;
 
     vec3 rayOrigin = vec3(uv, -6.0);
     vec3 rayDir = vec3(0.0, 0.0, 1.0);

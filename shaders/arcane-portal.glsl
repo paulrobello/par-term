@@ -134,8 +134,7 @@ vec3 triwave(vec3 x)
 void mainImage( out vec4 o, in vec2 fragCoord )
 {
     vec2 r = iResolution.xy;
-    vec2 fc = vec2(fragCoord.x, r.y - fragCoord.y); // Flip Y
-    vec2 uv = (fc*2.-r) / r.y;
+    vec2 uv = (fragCoord*2.-r) / r.y;
     float t = iTime, d, i, z = 0.;
 
     o = vec4(0,0,0,1);

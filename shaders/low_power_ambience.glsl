@@ -35,12 +35,14 @@ uniform float iGrain;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(101.7, 47.3))) * 43758.5453); }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-    vec2 uv = fragCoord / iResolution.xy;
+    // Top-left-origin pixel coordinate: iColorA sits at the top, iColorB toward the bottom.
+    vec2 pixel = vec2(fragCoord.x, iResolution.y - fragCoord.y);
+    vec2 uv = pixel / iResolution.xy;
     vec2 p = uv - 0.5;
     float drift = sin((p.x * 2.0 + p.y * 1.3) + iTime * iMotion) * 0.5 + 0.5;
     float blob = 1.0 - smoothstep(0.0, 0.8, length(p + vec2(0.12 * sin(iTime * iMotion), 0.08 * cos(iTime * iMotion * 0.7))));
     vec3 color = mix(iColorA, iColorB, uv.y * 0.65 + drift * 0.15);
     color += iAccent * blob * 0.12;
-    color += (hash(fragCoord) - 0.5) * iGrain * 0.04;
+    color += (hash(pixel) - 0.5) * iGrain * 0.04;
     fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }

@@ -69,7 +69,9 @@ float rayStrength(vec2 raySource, vec2 rayRefDirection, vec2 coord, float seedA,
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
-    vec2 coord = fragCoord.xy;
+    // Top-left-origin pixel coordinates (y grows downward), as in the upstream Shadertoy:
+    // iLightOrigin and the ray directions are expressed in them.
+    vec2 coord = vec2(fragCoord.x, iResolution.y - fragCoord.y);
 
     // Sun ray parameters
     vec2 rayPos1 = iResolution.xy * iLightOrigin;
