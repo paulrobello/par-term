@@ -96,5 +96,5 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
 	float dither = iDitherAmount * (hash12(fragCoord + fract(iTime)) - 0.5) / 255.0;
 	acc += dither;
 
-	fragColor = vec4(max(iSnowTint, vec3(0.0)) * acc, 1.0);
+	fragColor = vec4(clamp(max(iSnowTint, vec3(0.0)) * acc, 0.0, 1.0 / max(iBrightness, 1e-4)), 1.0);
 }

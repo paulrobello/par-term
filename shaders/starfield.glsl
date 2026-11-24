@@ -59,8 +59,10 @@ vec3 stars(vec2 uv, float offset, float layerCount) {
     float newRnd = floor(timeScale);
     vec3 col = vec3(0.0);
 
-    // Translate uv then scale from the selected origin.
+    // Zoom about the selected origin in y-up uv.
     uv = (uv - iZoomOrigin) * trans + iZoomOrigin;
+    // The star lattice is laid out top-down (y grows downward).
+    uv.y = 1.0 - uv.y;
 
     // Create square aspect ratio.
     uv.x *= iResolution.x / iResolution.y;
@@ -79,7 +81,7 @@ vec3 stars(vec2 uv, float offset, float layerCount) {
     float rndSize = (N21(ipos) * 100.0 + 200.0) * max(iStarScale, 0.001);
 
     vec2 j = (rndXY - uv) * rndSize;
-    float sparkle = 1.0 / dot(j, j);
+    float sparkle = 1.0 / max(dot(j, j), 1e-4);
 
     col += sparkle * smoothstep(1.0, 0.8, trans) * iStarBrightness * iStarTint;
     return col;
@@ -87,8 +89,8 @@ vec3 stars(vec2 uv, float offset, float layerCount) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
-    // Top-left-origin uv (y grows downward), the space the zoom-origin control point uses.
-    vec2 uv = vec2(fragCoord.x, iResolution.y - fragCoord.y) / iResolution.xy;
+    // y-up uv (0,0 = bottom-left), the space the iZoomOrigin control point uses.
+    vec2 uv = fragCoord / iResolution.xy;
 
     vec3 col = vec3(0.0);
     float layerCount = float(iLayerCount);

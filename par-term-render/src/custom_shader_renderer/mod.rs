@@ -110,6 +110,10 @@ fn animation_start_after_enabled_update(
     }
 }
 
+/// Event stamp used while animation is disabled: iTime is 0 then, so every transient
+/// effect keyed on `iTime - stamp` reads as long finished instead of frozen mid-flight.
+const DISABLED_EVENT_TIME: f32 = -1.0e4;
+
 /// Custom shader renderer that applies post-processing effects
 pub struct CustomShaderRenderer {
     /// The render pipeline for the custom shader
@@ -124,8 +128,11 @@ pub struct CustomShaderRenderer {
     pub(crate) intermediate_texture: Texture,
     /// View of the intermediate texture
     pub(crate) intermediate_texture_view: TextureView,
-    /// Start time for animation
+    /// Instant from which `time_base` advances at `animation_speed`
     pub(crate) start_time: Instant,
+    /// Shader time already accumulated at `start_time`; rebased on speed changes so iTime
+    /// never jumps backwards and stays in one timebase with the event stamps
+    pub(crate) time_base: f32,
     /// Whether animation is enabled
     pub(crate) animation_enabled: bool,
     /// Animation speed multiplier
@@ -163,6 +170,10 @@ pub struct CustomShaderRenderer {
     pub(crate) mouse_click_position: [f32; 2],
     /// Whether mouse button is currently pressed (affects sign of zw)
     pub(crate) mouse_button_down: bool,
+    /// Whether a position / click has been reported yet; until then iMouse xy / zw stay
+    /// (0, 0) as in Shadertoy instead of flipping to (0, height)
+    pub(crate) mouse_position_seen: bool,
+    pub(crate) mouse_click_seen: bool,
     /// Frame rate tracking: time accumulator for averaging
     pub(crate) frame_time_accumulator: f32,
     /// Frame rate tracking: frames in current second
@@ -428,6 +439,7 @@ impl CustomShaderRenderer {
             intermediate_texture,
             intermediate_texture_view,
             start_time: now,
+            time_base: 0.0,
             animation_enabled,
             animation_speed,
             texture_width: width,
@@ -447,6 +459,8 @@ impl CustomShaderRenderer {
             mouse_position: [0.0, 0.0],
             mouse_click_position: [0.0, 0.0],
             mouse_button_down: false,
+            mouse_position_seen: false,
+            mouse_click_seen: false,
             frame_time_accumulator: 0.0,
             frames_in_second: 0,
             current_frame_rate: 60.0,
@@ -527,12 +541,7 @@ impl CustomShaderRenderer {
     ) -> Result<()> {
         let now = Instant::now();
 
-        // Calculate time value
-        let time = if self.animation_enabled {
-            self.start_time.elapsed().as_secs_f32() * self.animation_speed.max(0.0)
-        } else {
-            0.0
-        };
+        let time = self.shader_time();
 
         // Calculate time delta
         let time_delta = now.duration_since(self.last_frame_time).as_secs_f32();

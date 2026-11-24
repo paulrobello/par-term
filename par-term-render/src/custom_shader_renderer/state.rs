@@ -24,18 +24,42 @@ impl CustomShaderRenderer {
     /// Set animation enabled state
     pub fn set_animation_enabled(&mut self, enabled: bool) {
         let now = Instant::now();
-        self.start_time = super::animation_start_after_enabled_update(
+        let start = super::animation_start_after_enabled_update(
             self.animation_enabled,
             enabled,
             self.start_time,
             now,
         );
+        if start != self.start_time {
+            self.time_base = 0.0;
+        }
+        self.start_time = start;
         self.animation_enabled = enabled;
     }
 
-    /// Update animation speed multiplier
+    /// Update animation speed multiplier, keeping iTime continuous across the change
     pub fn set_animation_speed(&mut self, speed: f32) {
+        self.time_base = self.shader_time();
+        self.start_time = Instant::now();
         self.animation_speed = speed.max(0.0);
+    }
+
+    /// Current shader time (iTime): 0 while animation is disabled
+    pub(crate) fn shader_time(&self) -> f32 {
+        if self.animation_enabled {
+            self.time_base + self.start_time.elapsed().as_secs_f32() * self.animation_speed.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Stamp for an event (cursor move, key press, command change) in the iTime timebase
+    pub(crate) fn event_time(&self) -> f32 {
+        if self.animation_enabled {
+            self.shader_time()
+        } else {
+            super::DISABLED_EVENT_TIME
+        }
     }
 
     // ---- Window / display ----
@@ -77,6 +101,7 @@ impl CustomShaderRenderer {
     /// Update mouse position in pixel coordinates
     pub fn set_mouse_position(&mut self, x: f32, y: f32) {
         self.mouse_position = [x, y];
+        self.mouse_position_seen = true;
     }
 
     /// Update mouse button state and click position
@@ -84,6 +109,7 @@ impl CustomShaderRenderer {
         self.mouse_button_down = pressed;
         if pressed {
             self.mouse_click_position = [x, y];
+            self.mouse_click_seen = true;
         }
     }
 
@@ -94,11 +120,7 @@ impl CustomShaderRenderer {
     /// Call this when a key is pressed to enable key-press-based shader effects
     /// like screen pulses or typing animations.
     pub fn update_key_press(&mut self) {
-        self.key_press_time = if self.animation_enabled {
-            self.start_time.elapsed().as_secs_f32() * self.animation_speed.max(0.0)
-        } else {
-            0.0
-        };
+        self.key_press_time = self.event_time();
         log::trace!("Key pressed at shader time={:.3}", self.key_press_time);
     }
 
@@ -269,11 +291,7 @@ impl CustomShaderRenderer {
             || (self.command_data[3] - running).abs() > f32::EPSILON;
 
         if changed {
-            let event_time = if self.animation_enabled {
-                self.start_time.elapsed().as_secs_f32() * self.animation_speed.max(0.0)
-            } else {
-                0.0
-            };
+            let event_time = self.event_time();
             self.command_data = [state, exit_code, event_time, running];
         }
     }

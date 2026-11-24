@@ -89,26 +89,21 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float time = iTime * iCloudSpeed;
     float q = fbm(uv * iCloudScale * 0.5);
 
-    // ridged noise shape
+    // ridged noise shape (r) and noise shape (f) walk the same uv sequence, so each octave's
+    // noise value is shared between them
     float r = 0.0;
+    float f = 0.0;
     uv *= iCloudScale;
     uv -= q - time;
     float weight = 0.8;
+    float fWeight = 0.7;
     for (int i = 0; i < 6; i++) {
-        r += abs(weight * noise(uv));
+        float n = noise(uv);
+        r += abs(weight * n);
+        f += fWeight * n;
         uv = m * uv + time;
         weight *= 0.7;
-    }
-
-    // noise shape
-    float f = 0.0;
-    uv = p * aspect * iCloudScale;
-    uv -= q - time;
-    weight = 0.7;
-    for (int i = 0; i < 6; i++) {
-        f += weight * noise(uv);
-        uv = m * uv + time;
-        weight *= 0.6;
+        fWeight *= 0.6;
     }
 
     f *= r + f;

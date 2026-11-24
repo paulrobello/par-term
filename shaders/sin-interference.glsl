@@ -61,23 +61,25 @@ uniform float iBluePhase;
 
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {
-    // Top-left-origin pixel and uv coordinates (y grows downward): the colour gradient,
-    // orbit and the iCenter control point are tuned to them.
-    vec2 pos = vec2(fragCoord.x, iResolution.y - fragCoord.y);
-    vec2 uv = pos / iResolution.xy;
-    vec2 centered = uv - iCenter;
-    float d = length(centered) * 2.0;
+    // y-up pixel and uv coordinates (0,0 = bottom-left), the space iCenter uses.
+    vec2 pos = fragCoord;
+    vec2 uv = fragCoord / iResolution.xy;
+    // All distances are measured in pixels, so the rings stay circular at any aspect ratio.
+    // d is normalised by half the geometric-mean side (1.0 at the edge of a square window).
+    vec2 centeredPx = pos - iCenter * iResolution.xy;
+    float d = length(centeredPx) / (0.5 * sqrt(iResolution.x * iResolution.y));
 
-    // Color gradient based on distance and time
+    // Color gradient based on distance and time; its vertical term runs top-down.
     float t = d * d * iColorSpread - iTime * iColorSpeed;
-    vec3 col = 0.5 + 0.5 * cos(t + uv.xyx + vec3(iColorPhase, iBluePhase));
+    vec3 col = 0.5 + 0.5 * cos(t + vec3(uv.x, 1.0 - uv.y, uv.x) + vec3(iColorPhase, iBluePhase));
 
-    // Interference from center (reuse centered vector)
-    float dCSin = sin(length(centered) * iResolution.x * iWaveFrequency);
+    // Interference from center
+    float dCSin = sin(length(centeredPx) * iWaveFrequency);
 
     // Animated interference point - map [-1,1] to [0,1], then scale around center
     float motionTime = iTime * iMotionSpeed;
-    vec2 orbit = vec2(sin(motionTime), sin(motionTime * iMotionRatio));
+    // The vertical orbit starts moving down the screen.
+    vec2 orbit = vec2(sin(motionTime), -sin(motionTime * iMotionRatio));
     vec2 animUV = iCenter + orbit * iMotionAmount;
     float dMSin = sin(length(pos - animUV * iResolution.xy) * iWaveFrequency);
 

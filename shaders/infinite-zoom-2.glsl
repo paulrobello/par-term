@@ -31,7 +31,9 @@ defaults:
 */
 // control slider min=0.02 max=0.8 step=0.01 scale=log label="Zoom Speed"
 uniform float iZoomSpeed;
-// control slider min=10 max=10000 step=10 scale=log label="Zoom Range"
+// Max zoom 2900: past it a pixel step at a 2880-px-high display drops below 2 fp32 ulps
+// of the centre (|c| ~ 0.76, ulp 5.96e-8) and the fractal pixelates.
+// control slider min=10 max=2900 step=10 scale=log label="Zoom Range"
 uniform float iZoomRange;
 // control vec2 min=-2 max=2 step=0.001 label="Fractal Center"
 uniform vec2 iFractalCenter;
@@ -119,7 +121,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Cycle duration: ln(zoomRange) / zoomSpeed
     // zoomRange of 1000x keeps us within float precision
     float zoomSpeed = max(iZoomSpeed, 0.001);
-    float zoomRange = max(iZoomRange, 1.01);
+    float zoomRange = clamp(iZoomRange, 1.01, 2900.0);
     float cycleDuration = log(zoomRange) / zoomSpeed;
 
     // Two layers offset by half a cycle

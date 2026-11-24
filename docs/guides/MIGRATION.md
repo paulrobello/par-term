@@ -40,6 +40,10 @@ Upgrade notes for par-term covering breaking configuration changes, renamed fiel
 - **`fragCoord` is now bottom-left origin (y-up), as in Shadertoy and Ghostty.** It used to be top-left inside `mainImage`. `iMouse` and `iFocusedPane` were already y-up and are unchanged, so they now agree with `fragCoord`.
 - **Channel sampling flips v.** `texture()` and `textureLod()` on `iChannel0`-`iChannel4` take y-up uvs and return the image or terminal upright, so `texture(iChannel4, fragCoord / iResolution.xy)` still shows the terminal the right way up.
 - **Cursor uniforms are y-up.** `iCurrentCursor.xy` and `iPreviousCursor.xy` are the cell's top-left corner in y-up pixels; the centre is `xy + vec2(z, -w) * 0.5`. Ghostty cursor shaders now work unmodified.
+- **Textures are sampled raw.** Channel images and LDR cubemap faces are no longer sRGB-decoded on sampling, so they render at the source file's brightness (they used to come out darker). Cubemap faces load in the standard layout with `py` up; shaders that negated ray y to find the sky must drop the negation.
+- **`point` controls are y-up uv** (`[0, 0]` is the bottom-left corner). A non-default point you set for a bundled shader in `config.yaml` mirrors vertically; set its y to `1 - y`.
+- **`iMouse` is `(0, 0, 0, 0)` until the mouse has been reported**, as in Shadertoy (it used to read `(0, height)`).
+- **Animation timing:** changing the animation speed no longer makes `iTime` jump, and with animations disabled, cursor and key-press effects read as finished instead of freezing on screen.
 - **Upgrade impact:** bundled shaders are migrated. A shader you wrote for the old top-left convention renders upside down or misplaces cursor effects. Port it to y-up, or restore the old coordinates at the top of `mainImage`:
   1. `fragCoord.y = iResolution.y - fragCoord.y;`
   2. Sample channels with a flipped uv: `texture(iChannel4, vec2(uv.x, 1.0 - uv.y))`.

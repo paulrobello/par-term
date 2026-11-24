@@ -101,8 +101,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float wave1 = sin(localPos.x * WAVE_FREQUENCY * 2.0 + wavePhase) * WAVE_AMPLITUDE;
     float wave2 = sin(localPos.x * WAVE_FREQUENCY * 3.14 - wavePhase * 1.3) * WAVE_AMPLITUDE * 0.5;
 
-    // Waves are more prominent during sloshing
-    float waveIntensity = 0.3 + sloshMagnitude * 0.7 + dampFactor * 0.5;
+    // Waves are more prominent during sloshing and settle back to the resting ripple
+    float waveIntensity = 0.3 + (sloshMagnitude * 0.7 + 0.5) * dampFactor;
     float surfaceWave = (wave1 + wave2) * waveIntensity;
 
     // Final water surface level
@@ -158,5 +158,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         }
     }
 
-    fragColor = effectColor;
+    fragColor = clamp(effectColor, 0.0, 1.0);
 }

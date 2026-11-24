@@ -49,23 +49,17 @@ vec2 getSpherePosition(float time, float aspect) {
     float xRange = max(0.1, 0.5 - uSphereSize / aspect);
     float x = 0.5 + sin(time * speed * 0.7) * xRange;
 
-    // Vertical bouncing with gravity feel
-    float bouncePeriod = 2.5 / speed;
-    float t = mod(time * speed, bouncePeriod);
+    // Vertical bouncing under gravity: one bounce every 2.5 / speed seconds.
+    // phase 0 is the floor contact, 0.5 the apex; a parabola in time gives the
+    // ball its fastest speed at the floor and a slow turn-around at the top.
+    float phase = fract(time * speed / 2.5);
+    float arc = 2.0 * phase - 1.0;
+    float height = 1.0 - arc * arc;
 
-    // Parabolic bounce motion
-    float gravity = 0.0;
-    if (t < bouncePeriod * 0.5) {
-        float phase = t / (bouncePeriod * 0.5);
-        gravity = 1.0 - phase * phase;
-    } else {
-        float phase = (t - bouncePeriod * 0.5) / (bouncePeriod * 0.5);
-        gravity = phase * phase;
-    }
-    // Height above the bottom edge: lowest (0.15) when gravity is 1.
-    float y = 0.15 + gravity * 0.7;
+    // uv is y-up: the floor sits at 0.15, the apex at 0.85.
+    float y = 0.15 + height * 0.7;
 
-    return vec2(x, 1.0 - y);
+    return vec2(x, y);
 }
 
 // Thin film interference - creates rainbow colors like soap bubbles

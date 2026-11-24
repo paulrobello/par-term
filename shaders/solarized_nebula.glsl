@@ -49,7 +49,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
     vec2 p = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
     p.y = -p.y; // the nebula field and its drift were tuned with +p.y pointing down the screen
-    vec3 themeBase = (iBackgroundColor.a > 0.0) ? iBackgroundColor.rgb : vec3(0.0, 0.17, 0.21);
+    // iBackgroundColor.a is always 0 for background shaders; .rgb carries the configured
+    // background colour, and black means none was supplied.
+    float bgLuma = dot(iBackgroundColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+    vec3 themeBase = (bgLuma > 0.0) ? iBackgroundColor.rgb : vec3(0.0, 0.17, 0.21);
     float n = fbm(p * 2.4 + vec2(iTime * 0.04, -iTime * 0.02));
     float swirl = fbm(p * 4.0 + n + iTime * 0.03);
     vec3 neb = mix(iAccentA, iAccentB, n);

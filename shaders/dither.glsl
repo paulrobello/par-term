@@ -77,5 +77,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec3 dithered = floor(color * levels + threshold) / levels;
     vec3 mixedColor = mix(color, dithered, clamp(iDitherStrength, 0.0, 1.0));
 
-    fragColor = vec4(mixedColor, 1.0);
+    fragColor = vec4(clamp(mixedColor, 0.0, 1.0 / max(iBrightness, 1e-4)), 1.0);
 }

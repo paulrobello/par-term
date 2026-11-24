@@ -233,20 +233,24 @@ vec3 raymarch(in vec3 from, in vec3 dir)
     float totdist=0.;
     for (int i=0; i<MAX_RAY_STEPS; i++) {
         if (i >= iRaySteps) break;
-        if (d>det && totdist<25.0) {
-            p=from+totdist*dir;
-            d=de(p);
-            det=iDetail*exp(.13*totdist);
-            totdist+=d;
-        }
+        // Once a step misses this test nothing changes, so the remaining steps are no-ops.
+        if (!(d>det && totdist<25.0)) break;
+        p=from+totdist*dir;
+        d=de(p);
+        det=iDetail*exp(.13*totdist);
+        totdist+=d;
     }
     vec3 col=vec3(0.);
-    p-=(det-d)*dir;
-    norm=normal(p);
-    if (iShowOnlyEdges) {
-        col=1.-vec3(edge); // show wireframe version
-    } else {
-        col=(1.-abs(norm))*max(0.,1.-edge*.8); // set normal as color with dark edges
+    // Background pixels are overwritten with the sky below, so they skip the normal.
+    bool hitSky = totdist>25.;
+    if (!hitSky) {
+        p-=(det-d)*dir;
+        norm=normal(p);
+        if (iShowOnlyEdges) {
+            col=1.-vec3(edge); // show wireframe version
+        } else {
+            col=(1.-abs(norm))*max(0.,1.-edge*.8); // set normal as color with dark edges
+        }
     }
     totdist=clamp(totdist,0.,26.);
     dir.y-=.02;

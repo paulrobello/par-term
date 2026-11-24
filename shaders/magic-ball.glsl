@@ -161,6 +161,11 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float fadeOuter = clamp(max(iFadeBand.x, iFadeBand.y), 0.5, 8.0);
     fadeInner = min(fadeInner, fadeOuter - 0.01);
 
+    float vignetteEffect = max(length(uv), 0.2);
+    // customTanh clamps its input at 20, so once every channel reaches the accumulator value
+    // that maps to 20 the output is fixed and the remaining steps cannot change it.
+    float saturatedAccumulator = 20.0 * 8000.0 * vignetteEffect / max(iGlow, 1e-6);
+
     for (int stepIndex = 0; stepIndex < rayStepCount; stepIndex++) {
         vec3 currentPos = rayOrigin + rayDir * totalDistance;
 
@@ -187,15 +192,14 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         colorAccumulator += (baseColor / stepSize) * radialFade;
 
         if (
-            colorAccumulator.x > 25000.0 &&
-            colorAccumulator.y > 25000.0 &&
-            colorAccumulator.z > 25000.0
+            colorAccumulator.x > saturatedAccumulator &&
+            colorAccumulator.y > saturatedAccumulator &&
+            colorAccumulator.z > saturatedAccumulator
         ) {
             break;
         }
     }
 
-    float vignetteEffect = max(length(uv), 0.2);
     colorAccumulator = colorAccumulator * iGlow / (8000.0 * vignetteEffect);
 
     vec3 color = customTanh(colorAccumulator);

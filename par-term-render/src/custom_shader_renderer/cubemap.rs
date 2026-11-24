@@ -8,9 +8,10 @@ use image::{DynamicImage, GenericImageView};
 use std::path::{Path, PathBuf};
 use wgpu::*;
 
-/// Cubemap face suffixes for wgpu (order: +X, -X, +Y, -Y, +Z, -Z)
-/// Note: py/ny files are swapped to correct for wgpu's Y-axis convention
-const FACE_SUFFIXES: [&str; 6] = ["px", "nx", "ny", "py", "pz", "nz"];
+/// Cubemap face suffixes in layer order (+X, -X, +Y, -Y, +Z, -Z). Faces are uploaded top
+/// row first, the standard cube-map layout, so `texture(iCubemap, vec3(0, 1, 0))` hits `py`
+/// as in Shadertoy.
+const FACE_SUFFIXES: [&str; 6] = ["px", "nx", "py", "ny", "pz", "nz"];
 const SUPPORTED_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "hdr"];
 
 /// A cubemap texture that can be bound to a custom shader
@@ -43,7 +44,7 @@ impl CubemapTexture {
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
-            format: TextureFormat::Rgba8UnormSrgb,
+            format: TextureFormat::Rgba8Unorm,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -124,7 +125,7 @@ impl CubemapTexture {
         let (format, bytes_per_pixel) = if is_hdr {
             (TextureFormat::Rgba16Float, 8u32) // 4 channels * 2 bytes
         } else {
-            (TextureFormat::Rgba8UnormSrgb, 4u32)
+            (TextureFormat::Rgba8Unorm, 4u32)
         };
 
         // Create 6-layer texture
@@ -244,10 +245,6 @@ impl CubemapTexture {
         bytes_per_pixel: u32,
         is_hdr: bool,
     ) -> Result<()> {
-        // Flip image vertically - cubemap textures expect Y=0 at bottom,
-        // but image files store Y=0 at top
-        let img = img.flipv();
-
         let data: Vec<u8> = if is_hdr {
             // Convert to Rgba16Float (half precision)
             let rgb32f = img.to_rgb32f();

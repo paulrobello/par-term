@@ -42,11 +42,7 @@ impl CustomShaderRenderer {
             self.current_cursor_style = style;
 
             // Record time of change (same timebase as iTime)
-            self.cursor_change_time = if self.animation_enabled {
-                self.start_time.elapsed().as_secs_f32() * self.animation_speed.max(0.0)
-            } else {
-                0.0
-            };
+            self.cursor_change_time = self.event_time();
 
             if pos_changed {
                 log::trace!(
@@ -75,11 +71,7 @@ impl CustomShaderRenderer {
         self.previous_cursor_style = self.current_cursor_style;
         self.current_cursor_opacity = 0.0;
         self.current_cursor_color = [0.0, 0.0, 0.0, 0.0];
-        self.cursor_change_time = if self.animation_enabled {
-            self.start_time.elapsed().as_secs_f32() * self.animation_speed.max(0.0)
-        } else {
-            0.0
-        };
+        self.cursor_change_time = self.event_time();
     }
 
     /// Update cell dimensions for cursor pixel position calculation
@@ -154,8 +146,7 @@ impl CustomShaderRenderer {
     /// (within 1 second of the last cursor movement).
     pub fn cursor_needs_animation(&self) -> bool {
         if self.animation_enabled {
-            let current_time =
-                self.start_time.elapsed().as_secs_f32() * self.animation_speed.max(0.0);
+            let current_time = self.shader_time();
             // Allow 1 second for cursor trail animations to complete
             (current_time - self.cursor_change_time) < 1.0
         } else {

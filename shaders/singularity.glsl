@@ -80,10 +80,6 @@ uniform vec2 iColorGradientRG;
 // control slider min=-2 max=2 step=0.01 label="Color Gradient B"
 uniform float iColorGradientB;
 
-float activeWaveMask(int index, int count) {
-    return step(float(index) + 0.5, float(count));
-}
-
 void mainImage(out vec4 O, in vec2 fragCoord)
 {
     // Resolution and centered coordinates
@@ -112,12 +108,12 @@ void mainImage(out vec4 O, in vec2 fragCoord)
     vec4 w = vec4(0.0);
     int waveCount = clamp(iWaveCount, 1, MAX_WAVE_COUNT);
     for (int i = 0; i < MAX_WAVE_COUNT; i++) {
-        float mask = activeWaveMask(i, waveCount);
+        if (i >= waveCount) break;
         float j = float(i + 1);
         float invJ = 1.0 / j;
-        v += (iTurbulence * sin(v.yx * j + iTime) * invJ + iWaveDrift) * mask;
+        v += iTurbulence * sin(v.yx * j + iTime) * invJ + iWaveDrift;
         vec2 sv = sin(v);
-        w += (1.0 + sv.xyxy) * mask;
+        w += 1.0 + sv.xyxy;
     }
 
     // Accretion disk

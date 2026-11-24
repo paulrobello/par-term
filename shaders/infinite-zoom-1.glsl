@@ -36,7 +36,10 @@ defaults:
 */
 // control slider min=0.02 max=0.8 step=0.01 scale=log label="Zoom Speed"
 uniform float iZoomSpeed;
-// control slider min=10 max=10000 step=10 scale=log label="Zoom Range"
+// Max 9000: a layer is fully faded out past 80% of its cycle, so the deepest zoom shown is
+// Zoom Range^0.8 (~1460 at 9000). Deeper, a pixel step at a 2880-px-high display drops below
+// 2 fp32 ulps of the centre (|c| ~ 1.76, ulp 1.19e-7) and the fractal pixelates.
+// control slider min=10 max=9000 step=10 scale=log label="Zoom Range"
 uniform float iZoomRange;
 // control vec2 min=-2.5 max=1.5 step=0.001 label="Fractal Center"
 uniform vec2 iFractalCenter;
@@ -121,7 +124,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // We use ln(zoomRange)/zoomSpeed so that exp(zoomSpeed * cycleDuration) = zoomRange.
     // zoomRange of ~1000x keeps us well within float precision.
     float zoomSpeed = max(iZoomSpeed, 0.001);
-    float zoomRange = max(iZoomRange, 1.01);
+    float zoomRange = clamp(iZoomRange, 1.01, 9000.0);
     float cycleDuration = log(zoomRange) / zoomSpeed;  // ~46 seconds per cycle
 
     // Two layers offset by half a cycle
@@ -131,12 +134,13 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float zoom1 = exp(t1 * zoomSpeed);
     float zoom2 = exp(t2 * zoomSpeed);
 
-    // Crossfade: each layer fades in during first quarter, full during middle,
-    // fades out during last quarter
-    float fade1 = smoothstep(0.0, 0.15, t1 / cycleDuration)
-                * smoothstep(1.0, 0.85, t1 / cycleDuration);
-    float fade2 = smoothstep(0.0, 0.15, t2 / cycleDuration)
-                * smoothstep(1.0, 0.85, t2 / cycleDuration);
+    // Crossfade: each layer owns the middle half of its cycle and hands over to the other
+    // across a short window around the quarter points. The two weights are complementary
+    // (fade1 + fade2 == 1), so both layers are only mixed during the 2 x 10% handovers.
+    float fade1 = smoothstep(0.2, 0.3, t1 / cycleDuration)
+                * smoothstep(0.8, 0.7, t1 / cycleDuration);
+    float fade2 = smoothstep(0.2, 0.3, t2 / cycleDuration)
+                * smoothstep(0.8, 0.7, t2 / cycleDuration);
 
     // Render both layers
     vec3 col1 = burningShip(fragCoord, zoom1, iTime);

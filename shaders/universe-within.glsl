@@ -96,7 +96,8 @@ vec2 GetPos(vec2 id, vec2 offs, float t) {
 float df_line(in vec2 a, in vec2 b, in vec2 p)
 {
     vec2 pa = p - a, ba = b - a;
-    float h = clamp(dot(pa,ba) / dot(ba,ba), 0., 1.);
+    // a == b (the p[4] self-line) would be 0/0: the guard keeps h at 0, so d = |p - a|.
+    float h = clamp(dot(pa,ba) / max(dot(ba,ba), 1e-8), 0., 1.);
     return length(pa - ba * h);
 }
 
@@ -181,10 +182,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     vec3 baseCol = mix(iTint, iTint * animatedCol, iColorCycle);
     vec3 col = baseCol * m * iGlowStrength;
 
-    // Vignette and fade
+    // Vignette (the upstream 230 s music-sync fade to black is dropped: a background must not blank out)
     col *= mix(1.0, 1.0 - dot(uv, uv), iVignetteStrength);
-    float tMod = mod(iTime, 230.0);
-    col *= S(0.0, 20.0, tMod) * S(224.0, 200.0, tMod);
 
     fragColor = vec4(col, 1.0);
 }

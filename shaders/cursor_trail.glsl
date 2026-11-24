@@ -1,6 +1,6 @@
 // Cursor Trail Effect - Creates a fading trail from previous to current cursor position
 // CONFIGURATION - adjust these values to customize the effect
-const float DURATION = 0.3;               // Trail duration in seconds
+// Trail duration comes from the cursor_shader_trail_duration setting (iCursorTrailDuration)
 const float TRAIL_WIDTH_MULT = 1.5;       // Trail width multiplier (relative to cursor size)
 const float INTENSITY = 0.7;              // Trail intensity (0.0 - 1.0)
 // TRAIL_COLOR uses iCurrentCursorColor uniform - assigned in mainImage()
@@ -20,7 +20,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float timeSinceMove = iTime - iTimeCursorChange;
 
     // Trail fades out over duration
-    float trailFade = 1.0 - clamp(timeSinceMove / DURATION, 0.0, 1.0);
+    float trailFade = 1.0 - clamp(timeSinceMove / max(iCursorTrailDuration, 1e-3), 0.0, 1.0);
 
     // Calculate distance from the line between previous and current cursor
     vec2 lineDir = currentPos - previousPos;
@@ -53,5 +53,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Blend trail with terminal content
     vec3 finalColor = terminalColor.rgb + iCurrentCursorColor.rgb * trailEffect * INTENSITY;
 
-    fragColor = vec4(finalColor, terminalColor.a);
+    fragColor = vec4(clamp(finalColor, 0.0, 1.0), terminalColor.a);
 }

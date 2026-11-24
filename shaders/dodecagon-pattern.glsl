@@ -193,8 +193,25 @@ const vec3 oSc = vec3(2);
 // Polygon type ID.
 int polyID = -1;
 
-// Dodecahedron and polygon vertex containers.
-vec2[12] vDod;
+// Dodecagon vertices: rot2(-i*TAU/12 + TAU/24)*vec2(-apoth, 0), apoth = 1/cos(TAU/24),
+// stored as the exact f32 values the former runtime loop produced on the GPU (the
+// ray march is sensitive to their last bits, so keep them rather than the ideal values).
+const vec2 vDod[12] = vec2[12](
+    vec2(-1.0, -0.267949194),
+    vec2(-1.0, 0.267949194),
+    vec2(-0.732050776, 0.732050776),
+    vec2(-0.267949224, 1.0),
+    vec2(0.267949283, 0.99999994),
+    vec2(0.732050776, 0.732050776),
+    vec2(1.0, 0.267949075),
+    vec2(1.0, -0.267949224),
+    vec2(0.732050657, -0.732050896),
+    vec2(0.267949134, -1.0),
+    vec2(-0.267949134, -1.0),
+    vec2(-0.732051075, -0.732050538)
+);
+
+// Polygon vertex container.
 vec2[12] vP;
 
 // Surface ID.
@@ -208,14 +225,7 @@ int pID;
 
 const float apoth = oSc.x/2./cos(TAU/24.);
 
-// Precalculating the dodecagon vertices.
-void preCalDodecagon(){
-    for(int i = 0; i<12; i++){
-        vDod[i] = rot2(-float(i)*TAU/12. + TAU/24.)*vec2(-apoth, 0);
-    }
-}
-
-vec4 getGrid(vec2 p, inout vec2 sc){
+vec4 getGrid(vec2 p, inout vec2 sc, out int numV){
     vec2 ip = floor(p/sc) + .5;
     p -= ip*sc;
 
@@ -325,6 +335,7 @@ vec4 getGrid(vec2 p, inout vec2 sc){
 
     float d = sdPoly(p, vP, pID);
     gD2 = d;
+    numV = pID;
 
     return vec4(p, ip*sc);
 }
@@ -333,7 +344,8 @@ vec4 gVal;
 
 float map(vec3 p3){
     vec2 sc = oSc.xz;
-    vec4 p4 = getGrid(p3.xz, sc);
+    int numV;
+    vec4 p4 = getGrid(p3.xz, sc, numV);
     float d2 = gD2;
 
     if(frame_style==1) d2 = abs(d2 + .025) - .02;
@@ -354,11 +366,12 @@ float map(vec3 p3){
     if(beveled_frames) d += d2*.2;
 
     if(show_rivots){
-        // Optimize: check max 4 vertices (pID is typically 4 after subdivision)
+        // One rivet per polygon vertex (4 after subdivision, 8 or 12 without).
         float dV2 = length(p4.xy - vP[0]) - .035;
-        dV2 = min(dV2, length(p4.xy - vP[1]) - .035);
-        dV2 = min(dV2, length(p4.xy - vP[2]) - .035);
-        dV2 = min(dV2, length(p4.xy - vP[3]) - .035);
+        for(int i = 1; i<NV; i++){
+            if(i>=numV) break;
+            dV2 = min(dV2, length(p4.xy - vP[i]) - .035);
+        }
         float dV = opExtrusion(dV2, pY - h, th + .025, .01);
 
         dE = min(dE, dV - .015);
@@ -435,8 +448,6 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
 
     mat3 cam = mat3(right, up, forward);
     vec3 rd = cam*normalize(vec3(uv, 1./FOV));
-
-    preCalDodecagon();
 
     float t = trace(camPos, rd);
 
@@ -558,5 +569,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
         sceneCol *= atten*ao;
     }
 
-    fragColor = vec4(pow(max(sceneCol, 0.), vec3(1)/2.2), 1.0);
+    fragColor = vec4(clamp(pow(max(sceneCol, 0.), vec3(1)/2.2), 0., 1.), 1.0);
 }

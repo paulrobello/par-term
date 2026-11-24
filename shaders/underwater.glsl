@@ -69,9 +69,9 @@ float rayStrength(vec2 raySource, vec2 rayRefDirection, vec2 coord, float seedA,
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
-    // Top-left-origin pixel coordinates (y grows downward), as in the upstream Shadertoy:
-    // iLightOrigin and the ray directions are expressed in them.
-    vec2 coord = vec2(fragCoord.x, iResolution.y - fragCoord.y);
+    // y-up pixel coordinates: iLightOrigin (default y = 1.15, just above the top edge) and the
+    // ray directions are expressed in them, so the light enters from the surface at the top.
+    vec2 coord = fragCoord;
 
     // Sun ray parameters
     vec2 rayPos1 = iResolution.xy * iLightOrigin;
@@ -85,7 +85,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     float rays = (rays1 * 0.5 + rays2 * 0.4) * iRayIntensity;
 
     // Attenuate brightness towards bottom, add blue-green tinge
-    float brightness = 1.0 - coord.y / iResolution.y;
+    float brightness = coord.y / iResolution.y;
     vec3 waterTint = mix(iDeepTint, iShallowTint, brightness);
     vec3 col = rays * waterTint;
 

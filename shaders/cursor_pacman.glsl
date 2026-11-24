@@ -103,7 +103,11 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     // Get cursor info
     vec2 cursorPos = iCurrentCursor.xy;
+    // Bar and underline cursors are thin in one axis; size Pac-Man from their whole cell
+    // (cells are about twice as tall as wide; xy is the cell's top-left corner).
     vec2 cursorSize = iCurrentCursor.zw;
+    if (cursorSize.x < cursorSize.y * 0.25) cursorSize.x = cursorSize.y * 0.5;
+    if (cursorSize.y < cursorSize.x * 0.5) cursorSize.y = cursorSize.x * 2.0;
     vec2 prevCursorPos = iPreviousCursor.xy;
 
     // Calculate cursor center (cursor pos is the top-left corner, y-up: the cell spans y-h..y)
@@ -132,6 +136,14 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Stretch vertically to make Pac-Man taller (ellipse)
     float heightScale = 1.5;
     p.y /= heightScale;
+
+    // Body alpha is zero once d >= aa (2 px), and d >= length(p) - r there; the eye
+    // lies inside the body. 1 px of slack covers rounding.
+    float reach = pacmanRadius + 3.0;
+    if (dot(p, p) > reach * reach) {
+        fragColor = terminal;
+        return;
+    }
 
     // Calculate distance to Pac-Man
     float d = sdPacman(p, pacmanRadius, mouthAngle, facingRight);

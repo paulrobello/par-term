@@ -28,8 +28,6 @@ uniform vec3 iMaterialA;
 // control color label="Material B"
 uniform vec3 iMaterialB;
 
-int m = 0;
-
 mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 mat3 lookAt(vec3 dir) {
     vec3 up = vec3(0., 1., 0.);
@@ -39,7 +37,8 @@ mat3 lookAt(vec3 dir) {
 
 float gyroid(vec3 p) { return dot(cos(p), sin(p.zxy)) + 1.; }
 
-float map(vec3 p) {
+// Both gyroid distances: x is material A, y is material B.
+vec2 gyroids(vec3 p) {
     // gyroid(p) and gyroid(p - vec3(0, 0, PI)) share cos(p.xy) and sin(p.xy) (p.x and
     // p.y are unshifted), so only the shifted z terms are evaluated again.
     vec3 c = cos(p);
@@ -47,8 +46,12 @@ float map(vec3 p) {
     float d1 = dot(c, s) + 1.;
     float qz = p.z - PI;
     float d2 = dot(vec3(c.xy, cos(qz)), vec3(sin(qz), s.yz)) + 1.;
-    m = d1 < d2 ? 1 : 2;
-    return min(d1, d2);
+    return vec2(d1, d2);
+}
+
+float map(vec3 p) {
+    vec2 d = gyroids(p);
+    return min(d.x, d.y);
 }
 
 float raymarch(vec3 ro, vec3 rd) {
@@ -104,8 +107,9 @@ vec3 trace(vec3 ro, vec3 rd) {
     col += vec3(.3, .25, .25) * pow(spec, 4.) * 8.;
 
     // material colors
+    vec2 dm = gyroids(p);
     float freck = dot(cos(p * 23.), vec3(1));
-    vec3 alb = m == 1
+    vec3 alb = dm.x < dm.y
         ? iMaterialA * max(.6, step(2.5, freck))
         : iMaterialB * max(.8, step(-2.5, freck));
     col *= alb;
@@ -118,11 +122,15 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = (fragCoord.xy - iResolution.xy * .5) / iResolution.y;
     uv.y = -uv.y; // the camera rig was tuned with +uv.y pointing down the screen
 
-    vec3 ro = vec3(PI / 2., 0, -iTime * .5);
+    // The scene repeats every 20*pi seconds: the gyroid field and every lighting term are
+    // 2*pi-periodic in z (the camera travels 10*pi), sin(time * .2) has period 10*pi and
+    // cos/sin(time * .4) have period 5*pi. Folding keeps f32 precision at long uptimes.
+    float time = mod(iTime, 62.83185307);
+    vec3 ro = vec3(PI / 2., 0, -time * .5);
     vec3 rd = normalize(vec3(uv, -.5));
 
-    rd.xy = rot(sin(iTime * .2)) * rd.xy;
-    vec3 ta = vec3(cos(iTime * .4), sin(iTime * .4), 4.);
+    rd.xy = rot(sin(time * .2)) * rd.xy;
+    vec3 ta = vec3(cos(time * .4), sin(time * .4), 4.);
     rd = lookAt(normalize(ta)) * rd;
 
     vec3 col = trace(ro, rd);

@@ -129,14 +129,27 @@ vec3 drawJelly(vec2 p, float seed, float depth) {
     // Bell SDF
     float bd = bellSDF(p, br, bh);
 
+    float glowControl = max(iGlowStrength, 0.0);
+    float glow = exp(-max(0.0, bd) / (r * 0.65));
+
+    // Early out: outside the bell (fill/rim need bd < 0.01) and outside the
+    // skirt/tentacle band, only the halo is non-zero (tentacle glow beyond
+    // 0.2 units is below 1e-9).
+    float tentLen = (0.10 + hash(seed * 6.3) * 0.25) * depthScale;
+    float bandDepth = -(p.y + bh * 0.08);
+    bool inBand = bandDepth > -bh * 0.03
+               && bandDepth < max(tentLen * 1.25, br * 0.55) + 0.001
+               && abs(p.x) < br + 0.2;
+    if (bd >= 0.0101 && !inBand) {
+        return col * glow * 0.22 * glowControl * mix(0.80, 0.18, depth) * iJellyBrightness;
+    }
+
     // Glowing inner core
     float coreDist = length(p - vec2(0.0, bh * 0.25)) / (r * 0.40);
     float core = exp(-coreDist * coreDist * 2.5) * 0.85;
 
     // Variable tentacle count: 3–9 per jellyfish
     int   nTent   = 3 + int(hash(seed * 9.3) * 7.0);
-    // Per-jellyfish base tentacle length with wide variation, scaled by depth
-    float tentLen = (0.10 + hash(seed * 6.3) * 0.25) * depthScale;
 
     float tentD = 1e6;
     float tentXSigned = 0.0; // signed x-offset from nearest tentacle axis
@@ -161,10 +174,8 @@ vec3 drawJelly(vec2 p, float seed, float depth) {
 
     // --- Accumulate additive contributions ---
     vec3 result = vec3(0.0);
-    float glowControl = max(iGlowStrength, 0.0);
 
     // Outer glow halo
-    float glow = exp(-max(0.0, bd) / (r * 0.65));
     result += col * glow * 0.22 * glowControl;
 
     // Bell translucent fill

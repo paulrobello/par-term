@@ -260,7 +260,7 @@ When to use controls:
     ctx.push_str("- Coordinate-space contract:\n");
     ctx.push_str("  - `fragCoord` and cursor uniforms are pixel-space values.\n");
     ctx.push_str(
-        "  - Coordinates match Shadertoy: `fragCoord`, `iMouse`, `iFocusedPane` and cursor uniforms are bottom-left origin (y-up); `texture(iChannelN, uv)` samples upright with y-up uvs. Cursor centre = `iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5`.\n",
+        "  - Coordinates match Shadertoy: `fragCoord`, `iMouse`, `iFocusedPane` and cursor uniforms are bottom-left origin (y-up); `texture(iChannelN, uv)` samples upright with y-up uvs and returns raw texels (no sRGB decode). `point` controls are y-up uv. Cubemap +Y is up. Cursor centre = `iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5`.\n",
     );
     ctx.push_str(
         "  - Texture sampling is UV-space. Convert once with `uv = fragCoord / iResolution.xy`.\n",

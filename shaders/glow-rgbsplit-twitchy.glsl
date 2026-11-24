@@ -132,12 +132,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         dest.x *= 1.2;
     } else {
         vec2 step = vec2(1.414) / iResolution.xy;
+        // Oklab L <= 1.0041 * cbrt(brightest linear channel), so a tap whose
+        // brightest encoded channel is below tapCut cannot pass dim_cutoff.
+        float tapCut = f(pow(max(dim_cutoff, 0.0) / 1.01, 3.0));
         vec3 glow = vec3(0.0);
         for (int i = 0; i < 16; i++) {
             vec3 s = samples[i];
             float weight = s.z;
             // The spiral table is authored y-down; mirror it into y-up uv space.
-            vec4 c = toOklab(texture(iChannel4, uv + vec2(s.x, -s.y) * step));
+            vec4 tap = texture(iChannel4, uv + vec2(s.x, -s.y) * step);
+            if (max(max(tap.r, tap.g), tap.b) < tapCut) continue;
+            vec4 c = toOklab(tap);
             if (c.x > dim_cutoff) {
                 glow.yz += c.yz * weight * 0.3;
                 if (c.x <= bright_cutoff) {

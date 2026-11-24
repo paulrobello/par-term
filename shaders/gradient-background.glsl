@@ -68,7 +68,8 @@ vec3 gradientPalette(float t) {
 }
 
 float linearGradient(vec2 uv, float angle, vec2 center) {
-    vec2 dir = vec2(cos(angle), sin(angle));
+    // The angle turns clockwise on screen.
+    vec2 dir = vec2(cos(angle), -sin(angle));
     vec2 p = uv - center;
     float span = abs(dir.x) + abs(dir.y);
     return dot(p, dir) / max(span, 0.0001) + 0.5;
@@ -82,8 +83,8 @@ vec2 rotatePoint(vec2 p, float angle) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)
 {
-    // uv has a top-left origin (y grows downward) so gradient_center and the angle keep their meaning.
-    vec2 uv = vec2(fragCoord.x / iResolution.x, 1.0 - fragCoord.y / iResolution.y);
+    // y-up uv (0,0 = bottom-left), the space gradient_center uses.
+    vec2 uv = fragCoord / iResolution.xy;
     vec2 centered = uv - gradient_center;
     centered.x *= iResolution.x / iResolution.y;
 
@@ -98,9 +99,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     } else if (gradient_type == 1) {
         gradientFactor = length(centered) * 1.8;
     } else if (gradient_type == 2) {
-        gradientFactor = fract(atan(centered.y, centered.x) / 6.2831853 + 0.5);
+        // Clockwise sweep on screen.
+        gradientFactor = fract(0.5 - atan(centered.y, centered.x) / 6.2831853);
     } else if (gradient_type == 3) {
-        vec2 rotated = rotatePoint(centered, effectiveAngle);
+        vec2 rotated = rotatePoint(centered, -effectiveAngle);
         gradientFactor = (abs(rotated.x) + abs(rotated.y)) * 1.4;
     } else {
         float linear = linearGradient(uv, effectiveAngle, gradient_center);

@@ -121,6 +121,9 @@ float struc(vec3 p) {
 
 float h;
 
+// The rotations in de() are deliberately not folded mod 2*pi: the fold is exact only up to
+// float rounding, and re-rounded grazing hits flipped surface pixels (t=117.3). Prebuilt
+// matrices passed into de() measured ~6% slower on Metal, so they stay inline too.
 float de(vec3 p) {
     vec2 pzy = p.zy * rot2(iTime * 0.1);
     p.zy = pzy;
@@ -227,14 +230,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     vec3 d = normalize(vec3((fragCoord * 2. - r) / r.y * vec2(1., -1.), 1));
     float g = 0.0;
     float e = 1.0;
+    // The glow's time phases are folded to their exact periods so f32 precision holds at long
+    // uptimes: rotations mod 2*pi, and z travel mod 60 (the field repeats every 2a = 60 in z).
+    const float TAU = 6.28318530718;
     for (int i = 1; i < 70; i++) {
         if (i >= iGlowSteps) break;
         n1 = g * d * col3;
-        vec2 nxy = n1.xy * rot2(iTime * 0.1);
+        vec2 nxy = n1.xy * rot2(mod(iTime * 0.1, TAU));
         n1 = vec3(nxy.x, nxy.y, n1.z);
-        vec2 nzy = n1.zy * rot2(iTime * 0.1);
+        vec2 nzy = n1.zy * rot2(mod(iTime * 0.1, TAU));
         n1 = vec3(n1.x, nzy.y, nzy.x);
-        n1 = vec3(n1.x, n1.y, n1.z + iTime);
+        n1 = vec3(n1.x, n1.y, n1.z + mod(iTime, 60.));
 
         float a = 30.;
         n1 = mod(n1 - a, a * 2.) - a;
@@ -249,7 +255,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
             if (n1.z < n1.y) {
                 n1 = n1.xzy;
             }
-            e = 1.7 + sin(iTime * .021) * .01;
+            e = 1.7 + sin(mod(iTime * .021, TAU)) * .01;
             s *= e;
             n1 = abs(n1) * e -
                 vec3(

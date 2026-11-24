@@ -34,7 +34,9 @@ defaults:
 uniform float iZoomSpeed;
 // control slider min=0.1 max=10 step=0.1 scale=log label="Base Zoom"
 uniform float iBaseZoom;
-// control slider min=10 max=5000 step=10 scale=log label="Zoom Range"
+// Max zoom (Base Zoom x Zoom Range) 2900: past it a pixel step at a 2880-px-high display
+// drops below 2 fp32 ulps of the centre (|z| ~ 0.65, ulp 5.96e-8) and the set pixelates.
+// control slider min=10 max=2900 step=10 scale=log label="Zoom Range"
 uniform float iZoomRange;
 // control vec2 min=-1 max=1 step=0.001 label="Julia Constant"
 uniform vec2 iJuliaC;
@@ -110,7 +112,7 @@ vec3 julia(vec2 fragCoord, float zoom, float timeOffset) {
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float zoomSpeed = max(iZoomSpeed, 0.001);
     float baseZoom = max(iBaseZoom, 0.001);
-    float zoomRange = max(iZoomRange, 1.01);
+    float zoomRange = clamp(iZoomRange, 1.01, max(2900.0 / baseZoom, 1.01));
     float cycleDuration = log(zoomRange) / zoomSpeed;
 
     float t1 = mod(iTime, cycleDuration);

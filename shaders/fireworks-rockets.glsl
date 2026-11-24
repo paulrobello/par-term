@@ -57,6 +57,12 @@ vec3 rocket(vec2 pos, vec2 rocketpos, float time) {
     float absx = abs(rocketpos.x - pos.x);
     float absy = abs(rocketpos.y - pos.y);
 
+    // Every part (trail, stick, barberpole, point) lies within |dx| < 0.106 and
+    // -1.2 < dy < 0.26 of the rocket; outside that the colour is exactly zero.
+    if (absx > 0.11 || pos.y < rocketpos.y - 1.21 || pos.y > rocketpos.y + 0.27) {
+        return vec3(0.0);
+    }
+
     // Rocket trail (flame exhaust)
     col += rocketTrail(pos, rocketpos, time);
 
@@ -99,10 +105,22 @@ const mat2 rr = mat2(0.5403, -0.8415, 0.8415, 0.5403);
 vec3 drawParticles(vec2 pos, vec3 particolor, float time, vec2 cpos, float gravity, float seed, float timelength) {
     vec3 col = vec3(0.0);
     vec2 pp = vec2(1.0, 0.0);
+    // Particle i sits time*|d|*|pp| from the falling centre (|pp| stays within
+    // [1, 1.002] under rr), and only pixels within 0.01 of it change.
+    vec2 centre = cpos - vec2(0.0, 0.1 * gravity * time * time);
+    float r = length(pos - centre);
+    if (r > time * 1.002 + 0.011) {
+        return col;
+    }
     for (float i = 1.0; i <= 64.0; i++) {
         float d = rand(i, seed);
+        float ring = time * abs(d);
+        if (r > ring * 1.002 + 0.011 || r < ring - 0.011) {
+            pp = rr * pp;
+            continue;
+        }
         float fade = (i / 64.0) * time;
-        vec2 particpos = cpos + time * pp * d;
+        vec2 particpos = cpos + time * pp * d - vec2(0.0, 0.1 * gravity * time * time);
         pp = rr * pp;
         // Shimmer effect - simplified
         float shimmer = sin(time * 50.0 + i * 7.0 + d * 20.0);
@@ -121,7 +139,7 @@ vec3 drawFireworks(float time, vec2 uv, vec3 particolor, float seed) {
         return col;
     }
     if (mod(time, 6.0) > timeoffset) {
-        col = drawParticles(uv, particolor, mod(time, 6.0) - timeoffset, vec2(rand(ceil(time / 6.0), seed), 0.0), 0.5, ceil(time / 6.0), seed);
+        col = drawParticles(uv, particolor, mod(time, 6.0) - timeoffset, vec2(rand(ceil(time / 6.0), seed), 0.0), 0.5, ceil(time / 6.0), 6.0 - timeoffset);
     } else {
         col = rocket(uv * 3., vec2(3. * rand(ceil(time / 6.0), seed), 3. * (-1.0 + mod(time, 6.0) / timeoffset)), time);
     }
@@ -141,5 +159,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     col += drawFireworks(iTime - 2.0, uv, vec3(0.0, 1.0, 0.5), 2.);
     col += drawFireworks(iTime - 4.0, uv, vec3(1.0, 1.0, 0.1), 3.);
 
-    fragColor = vec4(col, 1.0);
+    fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

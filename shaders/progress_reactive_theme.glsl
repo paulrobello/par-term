@@ -62,7 +62,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // uv.y is 1.0 at the top edge.
     float topEdge = 1.0 - smoothstep(0.0, 0.30, 1.0 - uv.y);
     float sideEdge = max(1.0 - smoothstep(0.0, 0.08, uv.x), 1.0 - smoothstep(0.0, 0.08, 1.0 - uv.x));
-    float pulse = 0.65 + 0.35 * sin(iTime * 5.0);
+    // The pulse and stripe phases are folded to their exact periods so large uptimes do not
+    // quantize the stripes; the noise drift has no period and is left unfolded.
+    float pulse = 0.65 + 0.35 * sin(mod(iTime * 5.0, 6.28318530718));
     float err = step(1.5, state) * (1.0 - step(2.5, state));
     float warn = step(3.5, state);
 
@@ -71,7 +73,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     base += iWarningColor * active * warn * topEdge * pulse * 0.25 * iIntensity;
 
     float indeterminate = step(2.5, state) * (1.0 - step(3.5, state));
-    float stripes = smoothstep(0.46, 0.50, fract((fragCoord.x - fragCoord.y + iTime * 240.0) / iStripeScale));
+    float stripes = smoothstep(0.46, 0.50, fract((fragCoord.x - fragCoord.y + mod(iTime * 240.0, iStripeScale)) / iStripeScale));
     base += progressColor * active * indeterminate * stripes * 0.18 * iIntensity;
 
     fragColor = vec4(clamp(base, 0.0, 1.0), 1.0);

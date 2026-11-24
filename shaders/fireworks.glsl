@@ -64,7 +64,7 @@ float light(vec2 uv, vec2 pos, float size) {
     uv -= pos;
 
     size *= size;
-    return size / dot(uv, uv);
+    return size / max(dot(uv, uv), 1e-10);
 }
 
 vec3 explosion(vec2 uv, vec2 p, float seed, float t) {
@@ -72,22 +72,25 @@ vec3 explosion(vec2 uv, vec2 p, float seed, float t) {
 
     vec3 en = hash31(seed);
     vec3 baseCol = en;
+
+    // Per-explosion values, the same for every particle.
+    vec2 startP = p + vec2(0., t * t * .1);
+    float pt = 1. - pow(t - 1., 2.);
+    float baseSize = mix(.01, .005, S(0., .1, pt)) * S(1., .1, pt);
+    float sparkleExp = pow(en.x, 3.) * 50.;
+    float sparkleGate = B(en.x, en.y, en.z, t);
+
     for (int i = 0; i < num_particles; i++) {
         vec3 n = hash31(float(i)) - .5;
 
-        vec2 startP = p + vec2(0., t * t * .1);
         vec2 endP = startP + normalize(n.xy) * n.z + vec2(0., t * .2);
-
-        float pt = 1. - pow(t - 1., 2.);
         vec2 pos = mix(p, endP, pt);
-        float size = mix(.01, .005, S(0., .1, pt));
-        size *= S(1., .1, pt);
 
         float sparkle = (sin((pt + n.z) * 21.) * .5 + .5);
-        sparkle = pow(sparkle, pow(en.x, 3.) * 50.) * mix(0.01, .01, en.y * n.y);
+        sparkle = pow(sparkle, sparkleExp) * mix(0.01, .01, en.y * n.y);
 
         //size += sparkle*B(.6, 1., .1, t);
-        size += sparkle * B(en.x, en.y, en.z, t);
+        float size = baseSize + sparkle * sparkleGate;
 
         col += baseCol * light(uv, pos, size);
     }
@@ -128,5 +131,5 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
         p.x *= 1.6;
         c += explosion(uv, p, id, et);
     }
-    fragColor = vec4(rainbow_shift ? Rainbow(c) : c, 1.0);
+    fragColor = vec4(saturate(rainbow_shift ? Rainbow(c) : c), 1.0);
 }

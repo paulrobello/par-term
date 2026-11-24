@@ -25,9 +25,19 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 ndc = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
 
     // Create ray direction from screen position
-    // Looking into -Z with slight perspective; ray y is negated because this
-    // cubemap's sky lies toward -Y, so screen-up maps to -Y
-    vec3 rayDir = normalize(vec3(ndc.x, -ndc.y, -1.0));
+    // Looking into -Z with slight perspective (screen-up is world +Y)
+    vec3 rayDir = normalize(vec3(ndc.x, ndc.y, -1.0));
+
+    // Pitch in camera space first so dragging up looks up at every yaw.
+    // Pitch controlled by mouse Y position (iMouse is y-up: higher looks up)
+    float pitch = (iMouse.y / iResolution.y - 0.5) * 1.5;
+    float cp = cos(pitch);
+    float sp = sin(pitch);
+    rayDir = vec3(
+        rayDir.x,
+        rayDir.y * cp - rayDir.z * sp,
+        rayDir.y * sp + rayDir.z * cp
+    );
 
     // Rotate the view over time
     float angle = iTime * 0.3;
@@ -39,16 +49,6 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         rayDir.x * c - rayDir.z * s,
         rayDir.y,
         rayDir.x * s + rayDir.z * c
-    );
-
-    // Pitch controlled by mouse Y position (inverted so up looks up)
-    float pitch = (0.5 - iMouse.y / iResolution.y) * 1.5;
-    float cp = cos(pitch);
-    float sp = sin(pitch);
-    rayDir = vec3(
-        rayDir.x,
-        rayDir.y * cp - rayDir.z * sp,
-        rayDir.y * sp + rayDir.z * cp
     );
 
     // Sample the cubemap

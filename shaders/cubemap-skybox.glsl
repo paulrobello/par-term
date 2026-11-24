@@ -22,10 +22,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Normalized coordinates (-1 to 1)
     vec2 uv = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
 
-    // Create a ray direction from the camera
-    // We're looking down -Z; screen-up maps to world -Y because the cubemap
-    // loader swaps the py/ny faces (cubemap.rs FACE_SUFFIXES), putting the sky at -Y
-    vec3 rayDir = normalize(vec3(uv.x, -uv.y, -1.0));
+    // Create a ray direction from the camera, looking down -Z (screen-up is world +Y)
+    vec3 rayDir = normalize(vec3(uv.x, uv.y, -1.0));
 
     // Rotate the view over time for animation
     float angle = iTime * 0.2; // Slow rotation
@@ -42,11 +40,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Sample the cubemap
     vec4 skyColor = texture(iCubemap, rayDir);
 
-    // HDR tone mapping (Reinhard) for HDR cubemaps
-    vec3 tonemapped = skyColor.rgb / (skyColor.rgb + vec3(1.0));
-
-    // Optional: Apply gamma correction if needed
-    // tonemapped = pow(tonemapped, vec3(1.0 / 2.2));
-
-    fragColor = vec4(tonemapped, 1.0);
+    // The bundled faces are LDR and shaders get no HDR signal, so output them
+    // directly. For an .hdr cubemap, tonemap instead: c / (c + 1.0).
+    fragColor = vec4(skyColor.rgb, 1.0);
 }

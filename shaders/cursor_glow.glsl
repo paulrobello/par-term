@@ -1,7 +1,6 @@
 // Cursor Glow Effect - Creates a soft glow around the cursor position
-// CONFIGURATION
-const float GLOW_RADIUS = 40.0;           // Glow radius in pixels
-const float GLOW_INTENSITY = 1.0;         // Glow intensity (0.0 - 1.0)
+// Radius and intensity come from the cursor_shader_glow_radius and
+// cursor_shader_glow_intensity settings (iCursorGlowRadius, iCursorGlowIntensity)
 // GLOW_COLOR uses iCurrentCursorColor uniform - assigned in mainImage()
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -18,11 +17,11 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float dist = distance(fragCoord, cursorCenter);
 
     // Create smooth falloff glow
-    float glow = 1.0 - smoothstep(0.0, GLOW_RADIUS, dist);
-    glow = pow(glow, 2.0) * GLOW_INTENSITY;
+    float glow = 1.0 - smoothstep(0.0, max(iCursorGlowRadius, 1.0), dist);
+    glow = pow(glow, 2.0) * iCursorGlowIntensity;
 
     // Blend glow with terminal content
-    vec3 finalColor = terminalColor.rgb + iCurrentCursorColor.rgb * glow * 0.5;
+    vec3 finalColor = terminalColor.rgb + iCurrentCursorColor.rgb * glow;
 
     fragColor = vec4(finalColor, terminalColor.a);
 }

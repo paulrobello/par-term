@@ -128,7 +128,8 @@ vec4 calcBufferA(vec2 fragCoord, vec2 r) {
 vec4 calcBufferB(vec2 fragCoord, vec2 r) {
     vec2 p = (fragCoord + fragCoord - r) / sqrt(r.x * r.y);
 
-    p /= dot(p, p) * 2.1;
+    // The exact centre (reachable at odd resolutions) would be 0/0.
+    p /= max(dot(p, p), 1e-8) * 2.1;
     p *= rot(pow(dot(p, p), 1.5) * 0.4);
 
     vec4 c = vec4(0.0);

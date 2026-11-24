@@ -310,6 +310,7 @@ custom_shader_channel3: null  # Not used
 **Notes:**
 - `iChannel0-3` are user-defined texture inputs (Shadertoy compatible)
 - `iChannel4` is the terminal content texture (par-term specific)
+- Image texels are sampled raw, with no sRGB decode, as in Shadertoy: a texture renders at the brightness of the source file. Shaders that want linear light decode it themselves (for example `pow(c, vec3(2.2))`)
 - Channels without a configured texture use a 1x1 transparent placeholder
 - Supports common image formats: PNG, JPEG, BMP, etc.
 - Textures can also be configured via Settings UI under "Shader Channel Textures (iChannel0-3)"
@@ -363,6 +364,7 @@ Par-term supports cubemap textures for environment mapping and skybox effects vi
 ```yaml
 # Path prefix for cubemap faces
 # Expects 6 files: {prefix}-px.{ext}, -nx.{ext}, -py.{ext}, -ny.{ext}, -pz.{ext}, -nz.{ext}
+# Standard cube-map layout as in Shadertoy: py is up, so texture(iCubemap, vec3(0, 1, 0)) is the sky
 custom_shader_cubemap: "textures/cubemaps/env-outside"
 
 # Enable cubemap sampling
@@ -821,7 +823,7 @@ Control rules and value types:
 - `int` requires `min` and `max`; `step` defaults to `1` when omitted.
 - `select options="..."` is a comma-separated list of display labels. The shader receives/stores the zero-based selected option index.
 - `channel options="..."` is a comma-separated list of channel numbers from `0` through `4`. It only selects among existing `iChannel0`..`iChannel4` sources; it does **not** create texture bindings or configure texture files.
-- `point` is normalized UV space (`0..1` on each axis) and falls back to `[0.5, 0.5]`.
+- `point` is normalized y-up UV space, the same as `fragCoord / iResolution.xy` (`[0, 0]` is the bottom-left corner), and falls back to `[0.5, 0.5]`.
 - `range` writes the lower and upper values as `vec2(low, high)`.
 - `angle` values and defaults are authored in the declared UI unit (`unit=degrees` by default, or `unit=radians`), but the shader always receives radians.
 
@@ -897,7 +899,7 @@ When choosing a control type:
 - Use `int` for counts, iterations, samples, octaves, and quantization levels.
 - Use `select` for discrete shader modes; shader receives zero-based option index.
 - Use `vec2` for directions, offsets, scales, and velocities.
-- Use `point` for normalized origins/focal points in 0..1 UV space.
+- Use `point` for normalized origins/focal points in 0..1 y-up UV space.
 - Use `range` for min/max thresholds and bands; shader receives `vec2(low, high)`.
 - Use `angle` for rotation/direction; defaults are authored in the declared unit and shaders receive radians.
 - Use `channel` only to choose among existing `iChannel0`..`iChannel4` sources; it does not create texture bindings.

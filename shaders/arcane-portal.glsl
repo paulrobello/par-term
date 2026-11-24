@@ -135,7 +135,7 @@ void mainImage( out vec4 o, in vec2 fragCoord )
 {
     vec2 r = iResolution.xy;
     vec2 uv = (fragCoord*2.-r) / r.y;
-    float t = iTime, d, i, z = 0.;
+    float t = iTime, d = 0., i, z = 0.;
 
     o = vec4(0,0,0,1);
     vec3 cam_pos = vec3(0, 1.5, 10.);
@@ -167,7 +167,7 @@ void mainImage( out vec4 o, in vec2 fragCoord )
         portal_rd = reflect(portal_rd, normalize(cross(A,B)));
     }
 
-    vec4 portal_target_color;
+    vec4 portal_target_color = vec4(0);
     vec3 P2 = vec3(0, -2.*h-2.3, 2.5); // Portal pos
     float radius = smoothstep(0.,2., iTime)*3.*iPortalSize;
     if(min(

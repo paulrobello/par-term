@@ -29,8 +29,16 @@ impl CustomShaderRenderer {
     ) -> CustomShaderUniforms {
         // Calculate iMouse uniform
         let height = self.texture_height as f32;
-        let mouse_y_flipped = height - self.mouse_position[1];
-        let click_y_flipped = height - self.mouse_click_position[1];
+        let mouse_y_flipped = if self.mouse_position_seen {
+            height - self.mouse_position[1]
+        } else {
+            0.0
+        };
+        let click_y_flipped = if self.mouse_click_seen {
+            height - self.mouse_click_position[1]
+        } else {
+            0.0
+        };
 
         let mouse = if self.mouse_button_down {
             [

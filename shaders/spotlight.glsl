@@ -60,6 +60,7 @@ vec2 animatedCenter(void) {
 }
 
 vec2 mouseCenter(vec2 fallbackCenter) {
+    // iMouse is (0, 0) until the mouse has been reported, as in Shadertoy.
     bool hasMouse = iMouse.x > 0.0 || iMouse.y > 0.0;
     if (iUseMouse && hasMouse) {
         return clamp(iMouse.xy / iResolution.xy, vec2(0.0), vec2(1.0));
@@ -68,6 +69,7 @@ vec2 mouseCenter(vec2 fallbackCenter) {
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    // y-up uv (0,0 = bottom-left), the space iSpotlightCenter and iMouse use.
     vec2 uv = fragCoord.xy / iResolution.xy;
     vec4 texColor = texture(iChannel4, uv);
 
