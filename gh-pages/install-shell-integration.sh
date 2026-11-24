@@ -14,7 +14,7 @@ REPO="paulrobello/par-term"
 # Pinned to a release tag, not main, so what this pipe-to-shell installer
 # fetches is fixed reviewed content. Bump it on each release; every file in
 # the util list below must exist at this tag or the download fails.
-REF="v0.56.0"
+REF="v0.57.0"
 BASE_URL="https://raw.githubusercontent.com/$REPO/$REF/shell_integration"
 
 # Markers for RC file updates
@@ -46,7 +46,13 @@ detect_config_dir() {
             echo "${XDG_CONFIG_HOME:-$HOME/.config}/par-term"
             ;;
         MINGW*|MSYS*|CYGWIN*)
-            echo "$APPDATA/par-term"
+            # Backslash Windows paths break bash `source` lines; convert to
+            # the POSIX form Git Bash understands.
+            if command -v cygpath >/dev/null 2>&1; then
+                cygpath -u "$APPDATA/par-term"
+            else
+                echo "$APPDATA/par-term"
+            fi
             ;;
         *)
             echo "$HOME/.config/par-term"

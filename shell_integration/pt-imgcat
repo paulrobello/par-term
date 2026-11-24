@@ -302,7 +302,7 @@ if [ "$_format" = "kitty" ]; then
     # tools can re-read the source without consuming stdin twice).
     _stdin_tmp=""
     if [ "$_from_stdin" -eq 1 ]; then
-        _stdin_tmp=$(mktemp /tmp/pt-imgcat-XXXXXX)
+        _stdin_tmp=$(mktemp "${TMPDIR:-/tmp}/pt-imgcat.XXXXXX")
         cat > "$_stdin_tmp"
         _src_file="$_stdin_tmp"
     else
@@ -323,7 +323,9 @@ if [ "$_format" = "kitty" ]; then
     # If not PNG, try converting with sips (macOS) or ImageMagick.
     if ! _pt_is_png_b64 "$_b64data"; then
         _converted=""
-        _conv_tmp=$(mktemp /tmp/pt-imgcat-XXXXXX.png)
+        # Trailing Xs only: busybox and older BSD mktemp reject a suffix
+        # after them, and the converters don't need the .png extension.
+        _conv_tmp=$(mktemp "${TMPDIR:-/tmp}/pt-imgcat.XXXXXX")
         if command -v sips >/dev/null 2>&1; then
             if sips -s format png "$_src_file" --out "$_conv_tmp" >/dev/null 2>&1; then
                 _b64data=$(base64 < "$_conv_tmp" | tr -d '\n')
@@ -399,7 +401,9 @@ else
     if [ "$_from_stdin" -eq 1 ]; then
         _b64name=$(printf '%s' "image" | base64 | tr -d '\n')
         _b64data=$(base64 | tr -d '\n')
-        _size=$(printf '%s' "$_b64data" | base64 -d 2>/dev/null | wc -c | tr -d ' ')
+        # Decoded size from base64 length: 4 chars -> 3 bytes. '=' padding can
+        # overstate by up to 2 bytes, which is fine for a size hint.
+        _size=$(( ${#_b64data} * 3 / 4 ))
 
         _pt_print_osc
         printf '1337;File=name=%s;size=%s;%s:' "$_b64name" "$_size" "$_params"
@@ -419,7 +423,9 @@ else
         _basename=$(basename "$_file")
         _b64name=$(printf '%s' "$_basename" | base64 | tr -d '\n')
         _b64data=$(base64 < "$_file" | tr -d '\n')
-        _size=$(printf '%s' "$_b64data" | base64 -d 2>/dev/null | wc -c | tr -d ' ')
+        # Decoded size from base64 length: 4 chars -> 3 bytes. '=' padding can
+        # overstate by up to 2 bytes, which is fine for a size hint.
+        _size=$(( ${#_b64data} * 3 / 4 ))
 
         _pt_print_osc
         printf '1337;File=name=%s;size=%s;%s:' "$_b64name" "$_size" "$_params"

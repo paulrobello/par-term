@@ -83,8 +83,12 @@ fi
 
 # Decode the response
 # Response is base64-encoded tar.gz data
-_tmpfile=$(mktemp "${TMPDIR:-/tmp}/pt-ul-XXXXXX.tgz")
-printf '%s' "$_response" | base64 -d > "$_tmpfile" 2>/dev/null
+# Trailing Xs only: busybox and older BSD mktemp reject a suffix after them.
+_tmpfile=$(mktemp "${TMPDIR:-/tmp}/pt-ul-XXXXXX")
+# -d is the GNU/busybox decode flag; macOS and the BSDs spell it -D.
+if ! printf '%s' "$_response" | base64 -d > "$_tmpfile" 2>/dev/null; then
+    printf '%s' "$_response" | base64 -D > "$_tmpfile" 2>/dev/null
+fi
 
 if [ ! -s "$_tmpfile" ]; then
     rm -f "$_tmpfile"

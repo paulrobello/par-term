@@ -41,7 +41,9 @@ _pt_send_file() {
     _filename="$1"
     _b64name=$(printf '%s' "$_filename" | base64 | tr -d '\n')
     _b64data=$(base64 | tr -d '\n')
-    _size=$(printf '%s' "$_b64data" | base64 -d 2>/dev/null | wc -c | tr -d ' ')
+    # Decoded size from base64 length: 4 chars -> 3 bytes. '=' padding can
+    # overstate by up to 2 bytes, which is fine for a size hint.
+    _size=$(( ${#_b64data} * 3 / 4 ))
 
     _pt_print_osc
     printf '1337;File=name=%s;size=%s;inline=0:' "$_b64name" "$_size"
