@@ -17,6 +17,7 @@ pub enum ShellTypeArg {
     Bash,
     Zsh,
     Fish,
+    PowerShell,
 }
 
 impl From<ShellTypeArg> for ShellType {
@@ -25,6 +26,7 @@ impl From<ShellTypeArg> for ShellType {
             ShellTypeArg::Bash => ShellType::Bash,
             ShellTypeArg::Zsh => ShellType::Zsh,
             ShellTypeArg::Fish => ShellType::Fish,
+            ShellTypeArg::PowerShell => ShellType::PowerShell,
         }
     }
 }

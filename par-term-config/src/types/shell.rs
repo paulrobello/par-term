@@ -13,6 +13,7 @@ pub enum ShellType {
     Bash,
     Zsh,
     Fish,
+    PowerShell,
     #[default]
     Unknown,
 }
@@ -26,6 +27,8 @@ impl ShellType {
             Self::Bash
         } else if path.contains("fish") {
             Self::Fish
+        } else if path.contains("powershell") || path.contains("pwsh") {
+            Self::PowerShell
         } else {
             Self::Unknown
         }
@@ -58,6 +61,16 @@ impl ShellType {
         {
             if let Some(t) = Self::detect_from_passwd() {
                 return t;
+            }
+        }
+
+        // 4. Windows: PowerShell sessions carry PSModulePath; with no $SHELL
+        // it is the best available signal (Git Bash sets $SHELL and matches
+        // earlier, cmd has no PSModulePath of its own).
+        #[cfg(windows)]
+        {
+            if std::env::var_os("PSModulePath").is_some() {
+                return Self::PowerShell;
             }
         }
 
@@ -106,6 +119,7 @@ impl ShellType {
             Self::Bash => "Bash",
             Self::Zsh => "Zsh",
             Self::Fish => "Fish",
+            Self::PowerShell => "PowerShell",
             Self::Unknown => "Unknown",
         }
     }
@@ -116,7 +130,44 @@ impl ShellType {
             Self::Bash => "bash",
             Self::Zsh => "zsh",
             Self::Fish => "fish",
+            Self::PowerShell => "ps1",
             Self::Unknown => "sh",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ShellType;
+
+    #[test]
+    fn from_path_classifies_all_variants() {
+        assert_eq!(ShellType::from_path("/bin/zsh"), ShellType::Zsh);
+        assert_eq!(ShellType::from_path("/bin/bash"), ShellType::Bash);
+        assert_eq!(ShellType::from_path("/usr/bin/fish"), ShellType::Fish);
+        assert_eq!(
+            ShellType::from_path("pwsh"),
+            ShellType::PowerShell,
+            "pwsh 7+"
+        );
+        assert_eq!(
+            ShellType::from_path("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+            ShellType::PowerShell
+        );
+        assert_eq!(ShellType::from_path("/bin/sh"), ShellType::Unknown);
+    }
+
+    #[test]
+    fn extension_and_display_cover_all_variants() {
+        for (shell, ext, name) in [
+            (ShellType::Bash, "bash", "Bash"),
+            (ShellType::Zsh, "zsh", "Zsh"),
+            (ShellType::Fish, "fish", "Fish"),
+            (ShellType::PowerShell, "ps1", "PowerShell"),
+            (ShellType::Unknown, "sh", "Unknown"),
+        ] {
+            assert_eq!(shell.extension(), ext);
+            assert_eq!(shell.display_name(), name);
         }
     }
 }

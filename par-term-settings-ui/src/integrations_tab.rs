@@ -441,6 +441,7 @@ fn shell_type_display(shell: ShellType) -> &'static str {
         ShellType::Bash => "Bash",
         ShellType::Zsh => "Zsh",
         ShellType::Fish => "Fish",
+        ShellType::PowerShell => "PowerShell",
         ShellType::Unknown => "Unknown",
     }
 }

@@ -3,6 +3,13 @@
 Shell integration provides enhanced terminal features by embedding semantic markers
 in your shell's prompt and command output.
 
+## Platforms
+
+macOS, Linux, and Windows (PowerShell). bash/zsh/fish scripts target macOS and
+Linux (and Git Bash on Windows); the PowerShell script targets Windows PowerShell 5.1
+and PowerShell 7+. The `pt-dl`/`pt-ul`/`pt-imgcat` helpers are POSIX sh and target
+macOS/Linux (and Git Bash on Windows).
+
 ## Features
 
 - Working directory tracking in tab titles

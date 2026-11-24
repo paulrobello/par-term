@@ -99,7 +99,7 @@ pub fn install_shell_integration_cli(shell: Option<ShellType>) -> anyhow::Result
 
     if target_shell == ShellType::Unknown {
         eprintln!("Error: Could not detect shell type.");
-        eprintln!("Please specify your shell with --shell bash|zsh|fish");
+        eprintln!("Please specify your shell with --shell bash|zsh|fish|powershell");
         return Err(anyhow::anyhow!("Unknown shell type"));
     }
 

@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 const BASH_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.bash");
 const ZSH_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.zsh");
 const FISH_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.fish");
+const POWERSHELL_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.ps1");
 
 // Embedded file transfer utility scripts
 const PT_DL_SCRIPT: &str = include_str!("../shell_integration/pt-dl");
@@ -130,11 +131,19 @@ pub fn install(shell: Option<ShellType>) -> Result<InstallResult, String> {
     // Install file transfer utilities to bin directory
     install_utilities()?;
 
-    // Get the RC file path
+    // Get the RC file(s) and add the source block. Windows PowerShell 5.1
+    // keeps its own profile tree (Documents\WindowsPowerShell\profile.ps1),
+    // so a PowerShell install patches both editions; the 5.1 patch is
+    // best-effort — the pwsh profile is the install result's rc_file.
     let rc_file = get_rc_file(shell)?;
-
-    // Add source line to RC file
     add_to_rc_file(&rc_file, shell)?;
+    #[cfg(windows)]
+    if shell == ShellType::PowerShell {
+        if let Some(doc) = dirs::document_dir() {
+            let five_one = doc.join("WindowsPowerShell").join("profile.ps1");
+            let _ = add_to_rc_file(&five_one, ShellType::PowerShell);
+        }
+    }
 
     Ok(InstallResult {
         shell,
@@ -155,7 +164,12 @@ pub fn uninstall() -> Result<UninstallResult, String> {
     let mut result = UninstallResult::default();
 
     // Clean up RC files for all shell types
-    for shell in [ShellType::Bash, ShellType::Zsh, ShellType::Fish] {
+    for shell in [
+        ShellType::Bash,
+        ShellType::Zsh,
+        ShellType::Fish,
+        ShellType::PowerShell,
+    ] {
         if let Ok(rc_file) = get_rc_file(shell)
             && rc_file.exists()
         {
@@ -169,7 +183,12 @@ pub fn uninstall() -> Result<UninstallResult, String> {
 
     // Remove integration script files
     let integration_dir = Config::shell_integration_dir();
-    for shell in [ShellType::Bash, ShellType::Zsh, ShellType::Fish] {
+    for shell in [
+        ShellType::Bash,
+        ShellType::Zsh,
+        ShellType::Fish,
+        ShellType::PowerShell,
+    ] {
         let script_filename = format!("shell_integration.{}", shell.extension());
         let script_path = integration_dir.join(&script_filename);
 
@@ -228,6 +247,7 @@ fn get_script_content(shell: ShellType) -> &'static str {
         ShellType::Bash => BASH_SCRIPT,
         ShellType::Zsh => ZSH_SCRIPT,
         ShellType::Fish => FISH_SCRIPT,
+        ShellType::PowerShell => POWERSHELL_SCRIPT,
         ShellType::Unknown => BASH_SCRIPT, // Fallback to bash
     }
 }
@@ -254,6 +274,25 @@ fn get_rc_file(shell: ShellType) -> Result<PathBuf, String> {
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| home.join(".config"));
             xdg_config.join("fish").join("config.fish")
+        }
+        ShellType::PowerShell => {
+            // pwsh 7 on Windows: Documents\PowerShell\profile.ps1 (the
+            // CurrentUserAllHosts profile). Cross-platform pwsh uses the
+            // XDG config dir instead.
+            #[cfg(windows)]
+            {
+                if let Some(doc) = dirs::document_dir() {
+                    return Ok(doc.join("PowerShell").join("profile.ps1"));
+                }
+                return Err("Could not determine the Documents directory".to_string());
+            }
+            #[cfg(not(windows))]
+            {
+                let xdg_config = std::env::var("XDG_CONFIG_HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| home.join(".config"));
+                xdg_config.join("powershell").join("profile.ps1")
+            }
         }
         ShellType::Unknown => return Err("Unknown shell type".to_string()),
     };
@@ -353,6 +392,18 @@ fn generate_source_block(shell: ShellType) -> String {
     let bin_dir_str = home_relative_str(&bin_dir);
 
     match shell {
+        ShellType::PowerShell => {
+            // PowerShell block: PATH separator is ';' and sourcing is a dot
+            format!(
+                "{}\nif (Test-Path \"{}\") {{\n    $env:PATH = \"{};$env:PATH\"\n}}\nif (Test-Path \"{}\") {{\n    . \"{}\"\n}}\n{}\n",
+                MARKER_START,
+                bin_dir_str,
+                bin_dir_str,
+                script_path_str,
+                script_path_str,
+                MARKER_END
+            )
+        }
         ShellType::Fish => {
             // Fish uses 'source' command with different syntax
             format!(
@@ -600,5 +651,23 @@ mod tests {
         assert!(PT_DL_SCRIPT.starts_with("#!/bin/sh"));
         assert!(PT_UL_SCRIPT.starts_with("#!/bin/sh"));
         assert!(PT_IMGCAT_SCRIPT.starts_with("#!/bin/sh"));
+    }
+
+    #[test]
+    fn test_powershell_script_embedded() {
+        assert!(!POWERSHELL_SCRIPT.is_empty());
+        assert!(POWERSHELL_SCRIPT.contains("ShellIntegrationVersion=1;shell=powershell"));
+        assert!(POWERSHELL_SCRIPT.contains("PSConsoleHostReadLine"));
+    }
+
+    #[test]
+    fn test_generate_source_block_powershell() {
+        let block = generate_source_block(ShellType::PowerShell);
+        assert!(block.contains(MARKER_START));
+        assert!(block.contains(MARKER_END));
+        assert!(block.contains("Test-Path"));
+        assert!(block.contains("$env:PATH"));
+        assert!(block.contains(". \""));
+        assert!(block.contains("$HOME/"));
     }
 }

@@ -90,6 +90,7 @@ par-term install-shell-integration
 par-term install-shell-integration --shell bash
 par-term install-shell-integration --shell zsh
 par-term install-shell-integration --shell fish
+par-term install-shell-integration --shell powershell
 ```
 
 **Method 3: Manual Installation (via curl)**
@@ -105,12 +106,13 @@ curl -sSL https://paulrobello.github.io/par-term/install-shell-integration.sh | 
 | **bash** | `~/.config/par-term/shell_integration.bash` | `~/.bashrc` or `~/.bash_profile` |
 | **zsh** | `~/.config/par-term/shell_integration.zsh` | `~/.zshrc` |
 | **fish** | `~/.config/par-term/shell_integration.fish` | `~/.config/fish/config.fish` |
+| **powershell** | `%APPDATA%\par-term\shell_integration.ps1` | `%USERPROFILE%\Documents\PowerShell\profile.ps1` (pwsh 7; `Documents\WindowsPowerShell\profile.ps1` on 5.1 is patched too on Windows; cross-platform pwsh uses `~/.config/powershell/profile.ps1`) |
 
 ### How It Works
 
 The installation process:
 
-1. Detects your current shell from the `$SHELL` environment variable
+1. Detects your current shell from the `$SHELL` environment variable (on Windows, PowerShell is detected from `PSModulePath` when `$SHELL` is unset)
 2. Downloads the appropriate shell integration script
 3. Saves it to `~/.config/par-term/`
 4. Installs file transfer utilities (`pt-dl`, `pt-ul`, `pt-imgcat`) to `~/.config/par-term/bin/`
