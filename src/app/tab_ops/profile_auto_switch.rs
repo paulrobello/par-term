@@ -311,6 +311,7 @@ impl WindowState {
     /// tab — the active tab at attach time. A pinned active tab keeps its
     /// profile: an explicit pin outranks the rule, which also keeps an
     /// explicit profile open (it pins the tab) from being overridden.
+    #[cfg(feature = "mux")]
     pub(crate) fn apply_mux_session_profile(&mut self, session_name: &str) {
         if self
             .tab_manager

@@ -202,13 +202,16 @@ pub(crate) struct TmuxState {
     /// Capability probe for the attached daemon's transport (`list-commands`
     /// asked once, lazily): whether it advertises `client-snapshot v1`.
     /// `None` until probed; reset with the transport on attach and detach.
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
     pub(crate) mux_snapshot_supported: Option<bool>,
     /// File-transfer support from the attached daemon's version (core 0.68+).
     /// Unknown versions degrade to paste-path, never a failed upload.
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
     pub(crate) mux_file_transfer_supported: bool,
     /// `window-add-replay` support from the attached daemon's version
     /// (core 0.77+). False keeps the list-windows recovery for older
     /// daemons.
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
     pub(crate) mux_window_add_replay_supported: bool,
     /// The daemon's event-ring head (`events` verb, core 0.72.0) as of the
     /// last replay: the resume watermark the next `events --since` sends.
@@ -377,12 +380,14 @@ pub(crate) struct TmuxState {
     pub(crate) mux_daemon: Option<String>,
     /// Daemon health for the session chip (UX.md V1), updated from each
     /// `daemon_health_event` transition and the attach's version check.
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
     pub(crate) mux_health: crate::session_chip::MuxHealth,
     /// The attach's version verdict: the connected daemon is older than
     /// this client. A liveness recovery ("responding again") must not
     /// clear it — an old daemon responds fine while still missing every
     /// daemon-side fix, and `Connected` on the chip would erase the only
     /// persistent stale-daemon signal (card 01a1a8b8).
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
     pub(crate) mux_version_stale: bool,
     /// The last par-mux error, shown on the session chip until the user
     /// dismisses it (UX.md M12). Session teardown deliberately leaves it:

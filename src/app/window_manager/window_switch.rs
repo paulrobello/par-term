@@ -30,6 +30,7 @@ pub(crate) fn cycle_target(
 /// The par-mux session to attach at launch (UX.md M15): the CLI
 /// `--attach` name, else the `mux_auto_attach` config key; `None` when
 /// neither is set or both are empty.
+#[cfg(feature = "mux")]
 pub(crate) fn first_window_mux_attach(cli: Option<&str>, config: Option<&str>) -> Option<String> {
     cli.filter(|n| !n.is_empty())
         .or(config.filter(|n| !n.is_empty()))
@@ -158,6 +159,7 @@ mod tests {
         assert_eq!(cycle_target(&numbered, Some(a), -1), Some(c));
     }
 
+    #[cfg(feature = "mux")]
     #[test]
     fn the_cli_attach_wins_over_the_config_key() {
         use super::first_window_mux_attach as pick;

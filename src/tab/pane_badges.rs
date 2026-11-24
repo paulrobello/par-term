@@ -75,6 +75,7 @@ pub(crate) const ATTACHED_BADGE: &str = "🔗";
 /// An agent's attention state as badges show it (UX.md V3). Ordered by
 /// urgency: a tab badge shows its most urgent pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(not(feature = "mux"), allow(dead_code))]
 pub(crate) enum AgentAttention {
     /// Working — a subtle marker.
     Working,
@@ -89,6 +90,7 @@ pub(crate) enum AgentAttention {
 impl AgentAttention {
     /// Map a roster entry's verbatim state (plus par-term's own
     /// done-unseen mark) onto a badge. `None`: no badge (idle, unknown).
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
     pub(crate) fn from_roster(state: &str, done_unseen: bool) -> Option<Self> {
         if state.eq_ignore_ascii_case("question") {
             return Some(Self::Question);

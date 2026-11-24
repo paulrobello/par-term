@@ -4,6 +4,7 @@
 
 #[cfg(feature = "mux")]
 use crate::app::tmux_handler::tmux_state::MuxDefaultTabOrigin;
+#[cfg(feature = "mux")]
 use crate::app::window_state::WindowState;
 #[cfg(feature = "mux")]
 use par_term_config::TabId;
