@@ -62,7 +62,8 @@ pub(crate) fn preprocess_glsl_for_shadertoy(glsl_source: &str) -> String {
         // Find the first '{' after the mainImage declaration to inject our prologue.
         if let Some(rel_brace) = source[main_pos..].find('{') {
             let inject_pos = main_pos + rel_brace + 1; // after '{'
-            // Flip once here for Shadertoy convention (y=0 at bottom).
+            // `main()` in the wrapper already flipped the raw position to y-up, so this second
+            // flip makes `fragCoord` top-left origin (y=0 at top). Bundled shaders depend on it.
             let inject = "\n    vec2 fragCoord = vec2(_fc_raw.x, iResolution.y - _fc_raw.y);\n    gl_FragCoord_st = fragCoord;\n";
             source.insert_str(inject_pos, inject);
         }
