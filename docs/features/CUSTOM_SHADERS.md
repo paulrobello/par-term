@@ -565,7 +565,7 @@ Ghostty-compatible cursor tracking uniforms (available in both background and cu
 | `iTimeCursorChange` | `float` | Time when cursor last moved (same timebase as iTime) |
 
 **Cursor position details:**
-- Positions use the same bottom-left origin as `fragCoord` (Ghostty convention)
+- Positions use the same bottom-left origin as `fragCoord` (Shadertoy convention), and the rect is laid out as Ghostty lays it out. Ghostty's Metal backend (macOS, through v1.4.0) runs custom shaders y-down, so a cursor shader tuned there starts from `vec2(iCurrentCursor.x, iResolution.y - iCurrentCursor.y)` as the rect's top-left corner
 - `iCurrentCursor.xy` is the top-left corner of the cursor rect, so the rect spans `x..x+w` horizontally and `y-h..y` vertically
 - `iCurrentCursor.zw` is the rect's width and height in pixels, following the cursor style: the whole cell for a block cursor, a thin strip on the cell's left edge for a bar, a thin strip on the cell's bottom edge for an underline
 - Shaders receive no cell size. To treat a thin cursor as its whole cell, estimate the cell as twice as tall as wide: for an underline, the rect's top is the cell's bottom edge, so add `w * 2.0 - h` to `y` first (see `cursor_orbit.glsl`)
@@ -910,7 +910,7 @@ When choosing a control type:
 Par-term is fully Shadertoy compatible. When adapting shaders:
 
 1. **Terminal content is on iChannel4**: Use `texture(iChannel4, uv)` to sample terminal content. iChannel0-3 are available for user textures (same as Shadertoy)
-2. **Coordinates match Shadertoy**: `fragCoord` has its origin at the bottom-left (`fragCoord.y = 0` is the bottom row), as do `iMouse`, `iFocusedPane`, `iCurrentCursor` and `iPreviousCursor`. `texture()` and `textureLod()` on `iChannel0`-`iChannel4` sample with y-up uvs, so `texture(iChannel4, fragCoord / iResolution.xy)` returns the terminal upright, the same way Shadertoy's default VFlip treats image channels. Other channel accesses (`texelFetch`, `textureGrad`, passing a channel to a function) are not flipped and log a warning. To port a shader written for par-term's old top-left convention, see [MIGRATION.md](../guides/MIGRATION.md#unreleased--custom-shaders-use-shadertoy-coordinates)
+2. **Coordinates match Shadertoy**: `fragCoord` has its origin at the bottom-left (`fragCoord.y = 0` is the bottom row), as do `iMouse`, `iFocusedPane`, `iCurrentCursor` and `iPreviousCursor`. `texture()` and `textureLod()` on `iChannel0`-`iChannel4` sample with y-up uvs, so `texture(iChannel4, fragCoord / iResolution.xy)` returns the terminal upright, the same way Shadertoy's default VFlip treats image channels. Other channel accesses (`texelFetch`, `textureGrad`, passing a channel to a function) are not flipped and log a warning. To port a shader written for par-term's old top-left convention, see [MIGRATION.md](../guides/MIGRATION.md#unreleased--custom-shaders-use-shadertoy-coordinates). Ghostty's OpenGL backend shares this convention; its Metal backend (macOS, through v1.4.0) runs custom shaders y-down, so a shader tuned on Ghostty for macOS may need one y flip.
 3. **iMouse is vec4**: Full Shadertoy compatibility (xy=current position, zw=click position)
 4. **`iResolution.z` is a separate uniform**: par-term declares `vec2 iResolution` plus `float iResolutionZ`. Replace any `iResolution.z` reads with `iResolutionZ`.
 5. **mat2(vec4) construction**: May need to expand to `mat2(v.x, v.y, v.z, v.w)` for GLSL 450 compatibility
