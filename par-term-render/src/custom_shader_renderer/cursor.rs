@@ -114,30 +114,16 @@ impl CustomShaderRenderer {
         (x, y)
     }
 
-    /// Get cursor width in pixels based on cursor style.
-    /// Returns physical pixels (cell dimensions are already in physical pixels).
-    pub(super) fn cursor_width_for_style(&self, style: CursorStyle, scale_factor: f32) -> f32 {
-        match style {
-            // Block cursor: full cell width
-            CursorStyle::SteadyBlock | CursorStyle::BlinkingBlock => self.cursor_cell_width,
-            // Beam/Bar cursor: thin vertical line (2 logical pixels, scaled)
-            CursorStyle::SteadyBar | CursorStyle::BlinkingBar => 2.0 * scale_factor,
-            // Underline cursor: full cell width
-            CursorStyle::SteadyUnderline | CursorStyle::BlinkingUnderline => self.cursor_cell_width,
-        }
-    }
-
-    /// Get cursor height in pixels based on cursor style.
-    /// Returns physical pixels (cell dimensions are already in physical pixels).
-    pub(super) fn cursor_height_for_style(&self, style: CursorStyle, scale_factor: f32) -> f32 {
-        match style {
-            // Block cursor: full cell height
-            CursorStyle::SteadyBlock | CursorStyle::BlinkingBlock => self.cursor_cell_height,
-            // Beam/Bar cursor: full cell height
-            CursorStyle::SteadyBar | CursorStyle::BlinkingBar => self.cursor_cell_height,
-            // Underline cursor: thin horizontal line (2 logical pixels, scaled)
-            CursorStyle::SteadyUnderline | CursorStyle::BlinkingUnderline => 2.0 * scale_factor,
-        }
+    /// The cursor rect for the shader uniforms, in this renderer's cell metrics.
+    pub(super) fn cursor_rect_for(&self, pos: (usize, usize), style: CursorStyle) -> [f32; 4] {
+        cursor_rect(
+            self.cursor_to_pixels(pos.0, pos.1),
+            style,
+            self.cursor_cell_width,
+            self.cursor_cell_height,
+            self.scale_factor,
+            self.texture_height as f32,
+        )
     }
 
     /// Check if cursor animation might need continuous rendering
@@ -172,5 +158,82 @@ impl CustomShaderRenderer {
         self.cursor_trail_duration = trail_duration.max(0.0);
         self.cursor_glow_radius = glow_radius.max(0.0);
         self.cursor_glow_intensity = glow_intensity.clamp(0.0, 1.0);
+    }
+}
+
+/// The cursor rect for the shader uniforms: `xy` is the rect's top-left corner in y-up
+/// pixels and `zw` its size, so the rect spans `y - h .. y` (Ghostty's convention).
+/// `cell_top_left` is the cell's top-left corner in top-left-origin pixels. All sizes
+/// are physical pixels (cell dimensions already are).
+pub(super) fn cursor_rect(
+    cell_top_left: (f32, f32),
+    style: CursorStyle,
+    cell_width: f32,
+    cell_height: f32,
+    scale_factor: f32,
+    viewport_height: f32,
+) -> [f32; 4] {
+    let (width, height) = match style {
+        CursorStyle::SteadyBlock | CursorStyle::BlinkingBlock => (cell_width, cell_height),
+        CursorStyle::SteadyBar | CursorStyle::BlinkingBar => (2.0 * scale_factor, cell_height),
+        CursorStyle::SteadyUnderline | CursorStyle::BlinkingUnderline => {
+            (cell_width, 2.0 * scale_factor)
+        }
+    };
+    // A style shorter than the cell (underline) sits on the cell's bottom edge.
+    let top_down = cell_top_left.1 + (cell_height - height).max(0.0);
+    [cell_top_left.0, viewport_height - top_down, width, height]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A 9x18 cell at column 20, row 8 of a 400-px-high viewport.
+    const CELL_TOP_LEFT: (f32, f32) = (180.0, 144.0);
+
+    #[test]
+    fn block_cursor_rect_is_the_whole_cell() {
+        assert_eq!(
+            cursor_rect(
+                CELL_TOP_LEFT,
+                CursorStyle::SteadyBlock,
+                9.0,
+                18.0,
+                1.0,
+                400.0
+            ),
+            [180.0, 256.0, 9.0, 18.0]
+        );
+    }
+
+    #[test]
+    fn bar_cursor_rect_is_a_thin_strip_on_the_left_edge_of_the_cell() {
+        assert_eq!(
+            cursor_rect(
+                CELL_TOP_LEFT,
+                CursorStyle::BlinkingBar,
+                9.0,
+                18.0,
+                2.0,
+                400.0
+            ),
+            [180.0, 256.0, 4.0, 18.0]
+        );
+    }
+
+    #[test]
+    fn underline_cursor_rect_sits_on_the_bottom_edge_of_the_cell() {
+        assert_eq!(
+            cursor_rect(
+                CELL_TOP_LEFT,
+                CursorStyle::SteadyUnderline,
+                9.0,
+                18.0,
+                1.0,
+                400.0
+            ),
+            [180.0, 240.0, 9.0, 2.0]
+        );
     }
 }

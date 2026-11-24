@@ -328,7 +328,7 @@ These uniforms enable cursor trail and glow effects:
 
 | Uniform | Type | Description |
 |---------|------|-------------|
-| `iCurrentCursor` | `vec4` | Current cursor: `xy` = position, `zw` = cell size (pixels) |
+| `iCurrentCursor` | `vec4` | Current cursor: `xy` = top-left corner of the cursor rect in y-up pixels, `zw` = rect size (pixels), following the cursor style |
 | `iPreviousCursor` | `vec4` | Previous cursor position and size |
 | `iCurrentCursorColor` | `vec4` | Current cursor RGBA color |
 | `iPreviousCursorColor` | `vec4` | Previous cursor RGBA color |

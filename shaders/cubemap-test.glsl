@@ -54,8 +54,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Sample the cubemap
     vec4 skyColor = texture(iCubemap, rayDir);
 
-    // Simple tone mapping for HDR cubemaps
-    vec3 mapped = skyColor.rgb / (skyColor.rgb + vec3(1.0));
-
-    fragColor = vec4(mapped, 1.0);
+    // The bundled faces are LDR and shaders get no HDR signal, so output them
+    // directly. For an .hdr cubemap, tonemap instead: c / (c + 1.0).
+    fragColor = vec4(skyColor.rgb, 1.0);
 }

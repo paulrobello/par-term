@@ -13,7 +13,7 @@ defaults:
   cubemap_enabled: false
   use_background_as_channel0: null
   uniforms:
-    iBackgroundDim: 0.55
+    iBackgroundDim: 0.3
     iCausticStrength: 1.0
     iGlowStrength: 1.0
     iJellyBrightness: 1.0

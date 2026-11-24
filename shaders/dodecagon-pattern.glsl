@@ -455,8 +455,13 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord){
     vec4 svVal = gVal;
     int svPolyID = polyID;
 
-    // Optimize: assume pID=4 for center calculation
-    vec2 cntr = (vP[0] + vP[1] + vP[2] + vP[3])*.25;
+    // Centroid of the hit polygon: 4 vertices once subdivided, 8 or 12 otherwise.
+    vec2 cntr = vec2(0.);
+    for(int i = 0; i < NV; i++){
+        if(i >= pID) break;
+        cntr += vP[i];
+    }
+    cntr /= float(pID);
     svVal.xy -= cntr;
     float cir = length(svVal.xy);
 

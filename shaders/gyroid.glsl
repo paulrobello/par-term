@@ -39,14 +39,11 @@ float gyroid(vec3 p) { return dot(cos(p), sin(p.zxy)) + 1.; }
 
 // Both gyroid distances: x is material A, y is material B.
 vec2 gyroids(vec3 p) {
-    // gyroid(p) and gyroid(p - vec3(0, 0, PI)) share cos(p.xy) and sin(p.xy) (p.x and
-    // p.y are unshifted), so only the shifted z terms are evaluated again.
+    // Shifting z by PI only flips the sign of the z terms, so both distances share one
+    // cos(p) and one sin(p.zxy).
     vec3 c = cos(p);
     vec3 s = sin(p.zxy);
-    float d1 = dot(c, s) + 1.;
-    float qz = p.z - PI;
-    float d2 = dot(vec3(c.xy, cos(qz)), vec3(sin(qz), s.yz)) + 1.;
-    return vec2(d1, d2);
+    return vec2(dot(c, s), dot(c * vec3(-1., 1., -1.), s)) + 1.;
 }
 
 float map(vec3 p) {

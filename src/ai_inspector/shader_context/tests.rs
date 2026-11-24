@@ -534,7 +534,7 @@ fn test_context_sampler_compatibility_guidance() {
     assert!(ctx.contains("Avoid arbitrary `+0.5` UV offsets"));
     assert!(ctx.contains("`fragCoord` and cursor uniforms are pixel-space values"));
     assert!(
-        ctx.contains("cursorUv = (iCurrentCursor.xy + 0.5 * iCurrentCursor.zw) / iResolution.xy")
+        ctx.contains("cursorUv = (iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5) / iResolution.xy")
     );
     assert!(ctx.contains("Avoid implicit/double Y-flips"));
     assert!(ctx.contains("Unset iChannel0-3 default to transparent 1x1 placeholders"));

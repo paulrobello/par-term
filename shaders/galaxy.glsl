@@ -43,14 +43,15 @@ uniform vec3 iStarTint;
 // control color label="Nebula Tint"
 uniform vec3 iNebulaTint;
 
-float field(in vec3 position, float strength, vec3 foldOffset) {
+float field(in vec3 position) {
+  float strength = 7.0 + 0.03 * log(1.0e-6 + fract(sin(iTime) * 373.11));
   float accumulated = 0.0;
   float previousMagnitude = 0.0;
   float totalWeight = 0.0;	
 
   for (int i = 0; i < 5; ++i) {
     float magnitude = dot(position, position);
-    position = abs(position) / magnitude + foldOffset;
+    position = abs(position) / magnitude + vec3(-0.5, -0.8 + 0.1 * sin(-iTime * 0.1 + 2.0), -1.1 + 0.3 * cos(iTime * 0.3));
     float weight = exp(-float(i) / 6.0);
     accumulated += weight * exp(-strength * pow(abs(magnitude - previousMagnitude), 2.3));
     totalWeight += weight;
@@ -121,8 +122,6 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec3 accumulatedColor = vec3(0.0);
   float fieldContribution = 0.0;	
   vec3 backgroundColor = vec3(0.0);
-  float fieldStrength = 7.0 + 0.03 * log(1.0e-6 + fract(sin(iTime) * 373.11));
-  vec3 fieldOffset = vec3(-0.5, -0.8 + 0.1 * sin(-iTime * 0.1 + 2.0), -1.1 + 0.3 * cos(iTime * 0.3));
 
   for (float stepIndex = 0.0; stepIndex < volumeSteps; ++stepIndex) {
     vec3 primaryPosition = cameraPosition + (stepDistance + sampleOffset) * rayDirection;
@@ -131,7 +130,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     primaryPosition = abs(vec3(tilingFactor) - mod(primaryPosition, vec3(tilingFactor * 2.0)));
     secondaryPosition = abs(vec3(tilingFactor) - mod(secondaryPosition, vec3(tilingFactor * 2.0)));
 
-    fieldContribution = field(secondaryPosition, fieldStrength, fieldOffset);
+    fieldContribution = field(secondaryPosition);
 
     float particleAccumulator = 0.0, particleDistance = 0.0;
     for (int i = 0; i < maxIterations; ++i) {

@@ -3,7 +3,13 @@
 // Trail duration comes from the cursor_shader_trail_duration setting (iCursorTrailDuration)
 const float TRAIL_WIDTH_MULT = 1.5;       // Trail width multiplier (relative to cursor size)
 const float INTENSITY = 0.7;              // Trail intensity (0.0 - 1.0)
-// TRAIL_COLOR uses iCurrentCursorColor uniform - assigned in mainImage()
+// TRAIL_COLOR is cursor_shader_color (iCursorShaderColor) when it is set away from its
+// default white, and the terminal cursor colour (iCurrentCursorColor) otherwise
+
+// cursor_shader_color defaults to white; left there it means "use the cursor colour".
+float usesCursorColor() {
+    return step(0.999, iCursorShaderColor.r) * step(0.999, iCursorShaderColor.g) * step(0.999, iCursorShaderColor.b);
+}
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
@@ -11,7 +17,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Sample the terminal content
     vec4 terminalColor = texture(iChannel4, uv);
 
-    // Get cursor centres (xy is the cell's top-left corner, y-up: the cell spans y-h..y)
+    // Get cursor centres (xy is the cursor rect's top-left corner, y-up: the rect spans y-h..y)
     vec2 currentPos = iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5;
     vec2 previousPos = iPreviousCursor.xy + vec2(iPreviousCursor.z, -iPreviousCursor.w) * 0.5;
     vec2 cursorSize = iCurrentCursor.zw;
@@ -50,8 +56,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         trailEffect = (1.0 - smoothstep(0.0, trailWidth, distFromLine)) * lengthFade * trailFade;
     }
 
+    vec3 trailColor = mix(iCursorShaderColor.rgb, iCurrentCursorColor.rgb, usesCursorColor());
+
     // Blend trail with terminal content
-    vec3 finalColor = terminalColor.rgb + iCurrentCursorColor.rgb * trailEffect * INTENSITY;
+    vec3 finalColor = terminalColor.rgb + trailColor * trailEffect * INTENSITY;
 
     fragColor = vec4(clamp(finalColor, 0.0, 1.0), terminalColor.a);
 }

@@ -41,15 +41,26 @@ const vec3 TANK_HIGHLIGHT = vec3(0.5, 0.5, 0.55);  // Tank edge highlight
 const float WATER_OPACITY = 0.7;
 const float TANK_OPACITY = 0.85;
 
+// xy is the cursor rect's top-left corner, and an underline is a thin strip on the
+// cell's bottom edge: return the estimated top-left corner of its cell, assumed
+// twice as tall as wide.
+vec2 cellTopLeft(vec4 rect) {
+    vec2 top = rect.xy;
+    if (rect.w < rect.z * 0.5) top.y += rect.z * 2.0 - rect.w;
+    return top;
+}
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Sample terminal content
     vec4 terminalColor = texture(iChannel4, fragCoord / iResolution.xy);
 
     // Get cursor info
-    vec2 cursorPos = iCurrentCursor.xy;
+    vec2 cursorPos = cellTopLeft(iCurrentCursor);
     vec2 cursorSize = iCurrentCursor.zw;
-    vec2 prevPos = iPreviousCursor.xy;
+    vec2 prevPos = cellTopLeft(iPreviousCursor);
+
+    // An underline is thin: size the tank from the whole estimated cell.
+    if (cursorSize.y < cursorSize.x * 0.5) cursorSize.y = cursorSize.x * 2.0;
 
     // Tank matches cursor width, reduced height anchored at bottom.
     // cursorPos is the cell's top-left corner in y-up pixels (the cell spans y-h..y),

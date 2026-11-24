@@ -112,7 +112,10 @@ vec3 julia(vec2 fragCoord, float zoom, float timeOffset) {
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float zoomSpeed = max(iZoomSpeed, 0.001);
     float baseZoom = max(iBaseZoom, 0.001);
-    float zoomRange = clamp(iZoomRange, 1.01, max(2900.0 / baseZoom, 1.01));
+    // A layer is fully faded out past 80% of its cycle, so the deepest zoom shown is
+    // Base Zoom x zoomRange^0.8: the cycle spans Zoom Range^1.25 to keep that at the
+    // stated limit.
+    float zoomRange = pow(clamp(iZoomRange, 1.01, max(2900.0 / baseZoom, 1.01)), 1.25);
     float cycleDuration = log(zoomRange) / zoomSpeed;
 
     float t1 = mod(iTime, cycleDuration);
@@ -121,10 +124,13 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float zoom1 = baseZoom * exp(t1 * zoomSpeed);
     float zoom2 = baseZoom * exp(t2 * zoomSpeed);
 
-    float fade1 = smoothstep(0.0, 0.2, t1 / cycleDuration)
-                * smoothstep(1.0, 0.8, t1 / cycleDuration);
-    float fade2 = smoothstep(0.0, 0.2, t2 / cycleDuration)
-                * smoothstep(1.0, 0.8, t2 / cycleDuration);
+    // Crossfade: each layer owns the middle half of its cycle and hands over to the other
+    // across a short window around the quarter points. The two weights are complementary
+    // (fade1 + fade2 == 1), so both layers are only mixed during the 2 x 10% handovers.
+    float fade1 = smoothstep(0.2, 0.3, t1 / cycleDuration)
+                * smoothstep(0.8, 0.7, t1 / cycleDuration);
+    float fade2 = smoothstep(0.2, 0.3, t2 / cycleDuration)
+                * smoothstep(0.8, 0.7, t2 / cycleDuration);
 
     vec3 col1 = julia(fragCoord, zoom1, iTime);
     vec3 col2 = julia(fragCoord, zoom2, iTime);

@@ -1,6 +1,6 @@
 {
   "version": "0.57.0",
-  "generated": "2026-11-24T20:16:21.590003+00:00",
+  "generated": "2026-11-24T21:12:39.362673+00:00",
   "files": [
     {
       "path": "animated-gradient-shader.glsl",
@@ -106,7 +106,7 @@
     },
     {
       "path": "cubemap-test.glsl",
-      "sha256": "2fd2da5624cf789e38cf202fc64280f390236b45c18dcbe520e6b8376a3e6ee6",
+      "sha256": "ac5291223f60dbfe15ea4c35e3d997956cf0ffa65df6867bd39bffb9e33a4b56",
       "type": "shader",
       "category": "cubemap"
     },
@@ -124,19 +124,19 @@
     },
     {
       "path": "cursor_glow.glsl",
-      "sha256": "33c72730063a6f9db54b3642b42121d21662b1ecb094bb77e6a7227ba9654e8d",
+      "sha256": "17a6c334ab00c3babf4e0c2c7ae3e59386d3d07c9c50608708c567743860d33c",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_orbit.glsl",
-      "sha256": "730c9ec5c0be7d1ab750c2917839f3e296094e00061c51b571ee8553a274eeb9",
+      "sha256": "eb7652462fb02c984a904f09340df4543680f0fcd6d710f76fc76dff3b3ceacb",
       "type": "cursor_shader",
       "category": "cursor"
     },
     {
       "path": "cursor_pacman.glsl",
-      "sha256": "696de866ff1dea6772d744bb6d6e263f9ea003296cba0728f0ae9697394db89f",
+      "sha256": "da6fde8edb22690cd792853c54926da25220556dd1cddd62761fc1cd1eba0697",
       "type": "cursor_shader",
       "category": "cursor"
     },
@@ -172,7 +172,7 @@
     },
     {
       "path": "cursor_trail.glsl",
-      "sha256": "9183627437dce69cdc114bdb35c26051d70e1f8a5674a0e276cec6efa7ca66bd",
+      "sha256": "26c2c89afee6b2484870bac89a741cf5eab2795d0cbe2614de13c1d0dc94d35c",
       "type": "cursor_shader",
       "category": "cursor"
     },
@@ -184,7 +184,7 @@
     },
     {
       "path": "cursor_water_tank.glsl",
-      "sha256": "2fe74fdf0eacdc3573379750942e60ca996ca48970c13e3f774cfebfa730109d",
+      "sha256": "46187a2f90533805991ef4fb9005cdd903f8e0bb097679697544f2879c2c6e58",
       "type": "cursor_shader",
       "category": "cursor"
     },
@@ -202,7 +202,7 @@
     },
     {
       "path": "dodecagon-pattern.glsl",
-      "sha256": "45bf50ff199f36f0cb79986eafa96cb4820ec0ef1d34108b2c6ef0f876fde8fa",
+      "sha256": "96f85a91b978b3b26a8cc692b6c4c157ab41c0e32b88b6834708df26a6dc8178",
       "type": "shader",
       "category": "abstract"
     },
@@ -226,7 +226,7 @@
     },
     {
       "path": "galaxy.glsl",
-      "sha256": "6f588b58e5462019bbd3a5ce36c2751c30da965884f1f6b454bb3dd87a7306da",
+      "sha256": "989a526a5866f64eeeff967f2565b04d4ac0f0dca4238b0dbf9c5d9bc369bd0b",
       "type": "shader",
       "category": "space"
     },
@@ -262,7 +262,7 @@
     },
     {
       "path": "gyroid.glsl",
-      "sha256": "1c3d0456ae6ba6e45eb1f2b628d21d15daae828b58c53a0e51e849ccdaa50494",
+      "sha256": "e4365df113da164166425bcf497f9338d35a2258f4e085d5bb8fe0a2cd52971b",
       "type": "shader",
       "category": "effects"
     },
@@ -286,13 +286,13 @@
     },
     {
       "path": "infinite-zoom-2.glsl",
-      "sha256": "1a24fe10729e0b5235d1998f0d47ef05ec8bc1a75d83bfd180e44206c98ef668",
+      "sha256": "9f5988e20deaf2d093a6e725018056aba605ce7c94f2fb9f2430b9a7ba20a7c3",
       "type": "shader",
       "category": "effects"
     },
     {
       "path": "infinite-zoom-3.glsl",
-      "sha256": "21f442e39f354b2f501a655838f35ce70101e3cc6820b0d86e7e22596024d196",
+      "sha256": "1aedd5e256c3ce540e1f9b794d5adf13df4dcf3307d7b31ef7a8ce78523af5d4",
       "type": "shader",
       "category": "effects"
     },
@@ -310,7 +310,7 @@
     },
     {
       "path": "jellyfish.glsl",
-      "sha256": "9c084ca92a4f19cf24c219ad75e0d02eeb62de76ad190f7d93cca2a192afe3f2",
+      "sha256": "cdc8a5148a95bf4f844843503fd2c21f21b33ae710758b223180efa1b0e6a68c",
       "type": "shader",
       "category": "nature"
     },
@@ -322,7 +322,7 @@
     },
     {
       "path": "keypress_ring_fullcontent.glsl",
-      "sha256": "a39915db5bcbb027ebbf1bf714754da691b9fc6d2eef3c30f53b4b8b1b10c951",
+      "sha256": "452d5bdb24b511bacdc26e9ffef6aa2e85ffb445d6a86fda9c8a9835418bf9c9",
       "type": "shader",
       "category": "effects"
     },

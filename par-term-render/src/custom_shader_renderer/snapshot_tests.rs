@@ -7,18 +7,30 @@
 //! set, every PNG is compared against the same-named baseline and the table is printed
 //! and written to \`diff.txt\`.
 //!
+//! Inputs are pinned; these environment variables move them:
+//! \`PAR_TERM_SHADER_SNAPSHOT_TIME\` (iTime), \`PAR_TERM_SHADER_SNAPSHOT_CURSOR_STYLE\`
+//! (block, bar or underline) and \`PAR_TERM_SHADER_SNAPSHOT_PREVIOUS_CURSOR_STYLE\`
+//! (the previous cursor's style, for a style change),
+//! \`PAR_TERM_SHADER_SNAPSHOT_CURSOR_CHANGE_AGE\` (seconds since the cursor last changed),
+//! \`PAR_TERM_SHADER_SNAPSHOT_CURSOR_SHADER_COLOR\` (the
+//! \`cursor_shader_color\` uniform as \`r,g,b\`), \`PAR_TERM_SHADER_SNAPSHOT_UNIFORMS\`
+//! (control overrides as \`key=value,...\`), \`PAR_TERM_SHADER_SNAPSHOT_ONLY\` (render one
+//! shader by stem) and \`PAR_TERM_SHADER_SNAPSHOT_BENCH\` (time \`<frames>\` frames at
+//! 2560x1600 instead).
+//!
 //! \`\`\`text
 //! PAR_TERM_SHADER_SNAPSHOT_DIR=/tmp/snap \\
 //!   cargo test -p par-term-render shader_snapshot -- --ignored --nocapture
 //! \`\`\`
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 use par_term_config::{
-    Config, parse_cursor_shader_metadata, parse_shader_metadata, resolve_cursor_shader_config,
-    resolve_shader_config,
+    Config, ShaderUniformValue, parse_cursor_shader_metadata, parse_shader_metadata,
+    resolve_cursor_shader_config, resolve_shader_config,
 };
 use par_term_emu_core_rust::cursor::CursorStyle;
 
@@ -53,6 +65,79 @@ fn snapshot_time() -> f32 {
         .unwrap_or(I_TIME)
 }
 
+/// The cursor style named by `var`: `block` (default), `bar` or `underline`.
+fn snapshot_cursor_style(var: &str) -> CursorStyle {
+    let name = std::env::var(var).unwrap_or_else(|_| "block".to_string());
+    match name.as_str() {
+        "bar" => CursorStyle::SteadyBar,
+        "underline" => CursorStyle::SteadyUnderline,
+        "block" => CursorStyle::SteadyBlock,
+        other => panic!("{var} must be block, bar or underline, got {other:?}"),
+    }
+}
+
+/// `PAR_TERM_SHADER_SNAPSHOT_PREVIOUS_CURSOR_STYLE` overrides the previous cursor's
+/// style so a style change between the two cursors can be rendered; it defaults to
+/// `PAR_TERM_SHADER_SNAPSHOT_CURSOR_STYLE`.
+fn snapshot_previous_cursor_style() -> CursorStyle {
+    if std::env::var_os("PAR_TERM_SHADER_SNAPSHOT_PREVIOUS_CURSOR_STYLE").is_some() {
+        snapshot_cursor_style("PAR_TERM_SHADER_SNAPSHOT_PREVIOUS_CURSOR_STYLE")
+    } else {
+        snapshot_cursor_style("PAR_TERM_SHADER_SNAPSHOT_CURSOR_STYLE")
+    }
+}
+
+/// `PAR_TERM_SHADER_SNAPSHOT_CURSOR_SHADER_COLOR=r,g,b` (0-255) replaces the default
+/// `cursor_shader_color` (white).
+fn snapshot_cursor_shader_color(default: [u8; 3]) -> [u8; 3] {
+    let Some(spec) = std::env::var("PAR_TERM_SHADER_SNAPSHOT_CURSOR_SHADER_COLOR").ok() else {
+        return default;
+    };
+    spec.split(',')
+        .map(|part| {
+            part.trim()
+                .parse()
+                .expect("PAR_TERM_SHADER_SNAPSHOT_CURSOR_SHADER_COLOR components must be u8")
+        })
+        .collect::<Vec<u8>>()
+        .try_into()
+        .expect("PAR_TERM_SHADER_SNAPSHOT_CURSOR_SHADER_COLOR must have exactly 3 components")
+}
+
+/// `PAR_TERM_SHADER_SNAPSHOT_UNIFORMS=key=value,...` replaces resolved control defaults.
+/// Each value is parsed as the type the shader already declares for that uniform.
+fn apply_uniform_overrides(uniforms: &mut BTreeMap<String, ShaderUniformValue>) {
+    let spec = std::env::var("PAR_TERM_SHADER_SNAPSHOT_UNIFORMS").unwrap_or_default();
+    for assignment in spec.split(',').filter(|a| !a.is_empty()) {
+        let (key, value) = assignment.split_once('=').unwrap_or_else(|| {
+            panic!("PAR_TERM_SHADER_SNAPSHOT_UNIFORMS entries are key=value, got {assignment:?}")
+        });
+        let existing = uniforms.get_mut(key).unwrap_or_else(|| {
+            panic!("PAR_TERM_SHADER_SNAPSHOT_UNIFORMS names no declared uniform: {key}")
+        });
+        *existing = match existing {
+            ShaderUniformValue::Float(_) => {
+                ShaderUniformValue::Float(value.parse().unwrap_or_else(|_| {
+                    panic!("PAR_TERM_SHADER_SNAPSHOT_UNIFORMS: {key} must be an f32")
+                }))
+            }
+            ShaderUniformValue::Int(_) => {
+                ShaderUniformValue::Int(value.parse().unwrap_or_else(|_| {
+                    panic!("PAR_TERM_SHADER_SNAPSHOT_UNIFORMS: {key} must be an i32")
+                }))
+            }
+            ShaderUniformValue::Bool(_) => {
+                ShaderUniformValue::Bool(value.parse().unwrap_or_else(|_| {
+                    panic!("PAR_TERM_SHADER_SNAPSHOT_UNIFORMS: {key} must be a bool")
+                }))
+            }
+            ShaderUniformValue::Color(_) | ShaderUniformValue::Vec2(_) => panic!(
+                "PAR_TERM_SHADER_SNAPSHOT_UNIFORMS cannot override {key}: only float, int and bool controls are supported"
+            ),
+        };
+    }
+}
+
 /// Mouse position in top-left window pixels, as production's \`set_mouse_position\` receives it.
 const MOUSE_PX: [f32; 2] = [200.0, 120.0];
 
@@ -61,11 +146,22 @@ const CELL_HEIGHT: f32 = 18.0;
 const WINDOW_PADDING: f32 = 0.0;
 const CURSOR_CURRENT: (usize, usize) = (20, 8);
 const CURSOR_PREVIOUS: (usize, usize) = (12, 8);
-const CURSOR_STYLE: CursorStyle = CursorStyle::SteadyBlock;
 const CURSOR_COLOR: [f32; 4] = [0.6, 1.0, 0.6, 1.0];
-const CURSOR_CHANGE_TIME: f32 = I_TIME - 0.12;
+const CURSOR_CHANGE_AGE: f32 = 0.12;
 const KEY_PRESS_TIME: f32 = I_TIME - 0.2;
 const COMMAND_EVENT_TIME: f32 = I_TIME - 0.5;
+
+/// `PAR_TERM_SHADER_SNAPSHOT_CURSOR_CHANGE_AGE` overrides the seconds since the cursor
+/// last moved or changed style.
+fn cursor_change_age() -> f32 {
+    std::env::var("PAR_TERM_SHADER_SNAPSHOT_CURSOR_CHANGE_AGE")
+        .ok()
+        .map(|s| {
+            s.parse()
+                .expect("PAR_TERM_SHADER_SNAPSHOT_CURSOR_CHANGE_AGE must be an f32")
+        })
+        .unwrap_or(CURSOR_CHANGE_AGE)
+}
 
 /// Progress [state=normal, percent, isActive, activeCount].
 const PROGRESS: [f32; 4] = [1.0, 0.5, 1.0, 1.0];
@@ -218,15 +314,16 @@ fn build_renderer(
         )
         .map_err(|e| format!("{e:#}"))?;
         renderer.update_cursor_shader_config(
-            resolved.cursor_color,
+            snapshot_cursor_shader_color(resolved.cursor_color),
             resolved.trail_duration,
             resolved.glow_radius * SCALE_FACTOR,
             resolved.glow_intensity,
         );
         renderer
     } else {
-        let resolved =
+        let mut resolved =
             resolve_shader_config(None, parse_shader_metadata(&source).as_ref(), &config);
+        apply_uniform_overrides(&mut resolved.custom_uniforms);
         let channel_paths = [
             &resolved.channel0,
             &resolved.channel1,
@@ -275,14 +372,14 @@ fn build_renderer(
         CURSOR_PREVIOUS.1,
         1.0,
         CURSOR_COLOR,
-        CURSOR_STYLE,
+        snapshot_previous_cursor_style(),
     );
     renderer.update_cursor(
         CURSOR_CURRENT.0,
         CURSOR_CURRENT.1,
         1.0,
         CURSOR_COLOR,
-        CURSOR_STYLE,
+        snapshot_cursor_style("PAR_TERM_SHADER_SNAPSHOT_CURSOR_STYLE"),
     );
     renderer.update_progress(PROGRESS[0], PROGRESS[1], PROGRESS[2], PROGRESS[3]);
     renderer.update_command_status(COMMAND[0], COMMAND[1], COMMAND[2]);
@@ -297,7 +394,7 @@ fn build_renderer(
 
     // Setters stamp event times from the wall clock (0.0 with animation off); pin them.
     let shift = snapshot_time() - I_TIME;
-    renderer.cursor_change_time = CURSOR_CHANGE_TIME + shift;
+    renderer.cursor_change_time = snapshot_time() - cursor_change_age();
     renderer.key_press_time = KEY_PRESS_TIME + shift;
     renderer.command_data[2] = COMMAND_EVENT_TIME + shift;
     renderer.frame_count = I_FRAME;

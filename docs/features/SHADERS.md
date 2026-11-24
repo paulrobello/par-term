@@ -81,7 +81,7 @@ Background shaders are full-screen post-processing effects applied to the termin
 | `bumped_sinusoidal_warp.glsl` | Metallic sinusoidal warp with bump-mapped lighting (Shane port). **Example of:** `iChannel0` texture. |
 | `circuit-3d.glsl` | Raymarched circuit-board structure with configurable march/detail controls. |
 | `infinite-zoom-1.glsl` | Burning Ship fractal infinite zoom with full-content terminal blending controls. |
-| `infinite-zoom-2.glsl` | Multibrot z^3 infinite zoom with warm amber/magenta palette and terminal blend controls. |
+| `infinite-zoom-2.glsl` | Multibrot z^3 infinite zoom with warm amber/magenta palette. |
 | `infinite-zoom-3.glsl` | Julia set infinite zoom with configurable center, constant, and glow controls. |
 | `magic-ball.glsl` | Raymarched glowing magic sphere with rotation, glow, and mouse-control settings. |
 

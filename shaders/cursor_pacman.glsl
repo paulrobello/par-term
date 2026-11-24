@@ -104,13 +104,18 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // Get cursor info
     vec2 cursorPos = iCurrentCursor.xy;
     // Bar and underline cursors are thin in one axis; size Pac-Man from their whole cell
-    // (cells are about twice as tall as wide; xy is the cell's top-left corner).
+    // (cells are about twice as tall as wide). xy is the cursor rect's top-left corner,
+    // and an underline is a strip on the cell's bottom edge, so climb back to the
+    // estimated cell top.
     vec2 cursorSize = iCurrentCursor.zw;
     if (cursorSize.x < cursorSize.y * 0.25) cursorSize.x = cursorSize.y * 0.5;
-    if (cursorSize.y < cursorSize.x * 0.5) cursorSize.y = cursorSize.x * 2.0;
+    if (cursorSize.y < cursorSize.x * 0.5) {
+        cursorPos.y += cursorSize.x * 2.0 - cursorSize.y;
+        cursorSize.y = cursorSize.x * 2.0;
+    }
     vec2 prevCursorPos = iPreviousCursor.xy;
 
-    // Calculate cursor center (cursor pos is the top-left corner, y-up: the cell spans y-h..y)
+    // Calculate cursor center (cursor pos is the top-left corner, y-up: the rect spans y-h..y)
     vec2 cursorCenter = cursorPos + vec2(cursorSize.x, -cursorSize.y) * 0.5;
 
     // Determine facing direction based on movement

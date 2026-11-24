@@ -59,14 +59,12 @@ impl CustomShaderRenderer {
         // Calculate iDate uniform
         let date = Self::calculate_date();
 
-        // Cursor positions: xy is the cell's top-left corner in y-up pixels (Ghostty
-        // convention), so the cell spans y-h..y and its centre is xy + (w, -h) * 0.5.
-        let (curr_x, curr_y_down) =
-            self.cursor_to_pixels(self.current_cursor_pos.0, self.current_cursor_pos.1);
-        let (prev_x, prev_y_down) =
-            self.cursor_to_pixels(self.previous_cursor_pos.0, self.previous_cursor_pos.1);
-        let curr_y = height - curr_y_down;
-        let prev_y = height - prev_y_down;
+        // Cursor rects: xy is the rect's top-left corner in y-up pixels (Ghostty
+        // convention), so the rect spans y-h..y and its centre is xy + (w, -h) * 0.5.
+        let current_cursor =
+            self.cursor_rect_for(self.current_cursor_pos, self.current_cursor_style);
+        let previous_cursor =
+            self.cursor_rect_for(self.previous_cursor_pos, self.previous_cursor_style);
 
         // When rendering to intermediate texture (for further shader processing),
         // use 0.0 to signal "chain mode" to the shader. This tells the shader to:
@@ -101,18 +99,8 @@ impl CustomShaderRenderer {
             resolution_z: 1.0,
             brightness: self.brightness,
             key_press_time: self.key_press_time,
-            current_cursor: [
-                curr_x,
-                curr_y,
-                self.cursor_width_for_style(self.current_cursor_style, self.scale_factor),
-                self.cursor_height_for_style(self.current_cursor_style, self.scale_factor),
-            ],
-            previous_cursor: [
-                prev_x,
-                prev_y,
-                self.cursor_width_for_style(self.previous_cursor_style, self.scale_factor),
-                self.cursor_height_for_style(self.previous_cursor_style, self.scale_factor),
-            ],
+            current_cursor,
+            previous_cursor,
             current_cursor_color: [
                 self.current_cursor_color[0],
                 self.current_cursor_color[1],

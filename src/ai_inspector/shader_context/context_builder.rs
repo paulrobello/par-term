@@ -152,8 +152,8 @@ pub fn build_shader_context(config: &Config) -> String {
     ctx.push_str("  - `iFocusedPane` (vec4) - focused pane bounds [bottomLeftX, bottomLeftY, width, height]\n");
     ctx.push_str("  - `iScroll` (vec4) - scrollback [offset, visibleLines, scrollbackLines, normalizedDepth]\n");
     ctx.push_str("Cursor shader extras:\n");
-    ctx.push_str("  - `iCurrentCursor` (vec4) - current cursor (xy=cell top-left corner, y-up px; zw=size px)\n");
-    ctx.push_str("  - `iPreviousCursor` (vec4) - previous cursor (xy=cell top-left corner, y-up px; zw=size px)\n");
+    ctx.push_str("  - `iCurrentCursor` (vec4) - current cursor (xy=top-left corner of the cursor rect, y-up px, so the rect spans y-h..y; zw=rect size px, following the cursor style)\n");
+    ctx.push_str("  - `iPreviousCursor` (vec4) - previous cursor (xy=top-left corner of its rect, y-up px; zw=rect size px)\n");
     ctx.push_str(
         "  - `iCurrentCursorColor` (vec4) - current cursor RGBA (alpha includes blink opacity)\n",
     );
@@ -267,7 +267,7 @@ When to use controls:
     );
     ctx.push_str("  - Keep pixel and UV vars separate (`cursorPx`, `cursorUv`, `distPx`, etc.).\n");
     ctx.push_str(
-        "  - If mixing cursor data with UV math, convert explicitly: `cursorUv = (iCurrentCursor.xy + 0.5 * iCurrentCursor.zw) / iResolution.xy`.\n",
+        "  - If mixing cursor data with UV math, convert explicitly: `cursorUv = (iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5) / iResolution.xy` (the rect centre).\n",
     );
     ctx.push_str(
         "  - Avoid implicit/double Y-flips. Use one coordinate convention per calculation path.\n",

@@ -119,9 +119,11 @@ vec3 multibrot3(vec2 fragCoord, float zoom, float timeOffset) {
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     // Cycle duration: ln(zoomRange) / zoomSpeed
-    // zoomRange of 1000x keeps us within float precision
+    // zoomRange of ~1000x keeps us within float precision
     float zoomSpeed = max(iZoomSpeed, 0.001);
-    float zoomRange = clamp(iZoomRange, 1.01, 2900.0);
+    // A layer is fully faded out past 80% of its cycle, so the deepest zoom shown is
+    // zoomRange^0.8: the cycle spans Zoom Range^1.25 to keep that at the stated limit.
+    float zoomRange = pow(clamp(iZoomRange, 1.01, 2900.0), 1.25);
     float cycleDuration = log(zoomRange) / zoomSpeed;
 
     // Two layers offset by half a cycle
@@ -131,11 +133,13 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float zoom1 = exp(t1 * zoomSpeed);
     float zoom2 = exp(t2 * zoomSpeed);
 
-    // Crossfade weights
-    float fade1 = smoothstep(0.0, 0.15, t1 / cycleDuration)
-                * smoothstep(1.0, 0.85, t1 / cycleDuration);
-    float fade2 = smoothstep(0.0, 0.15, t2 / cycleDuration)
-                * smoothstep(1.0, 0.85, t2 / cycleDuration);
+    // Crossfade: each layer owns the middle half of its cycle and hands over to the other
+    // across a short window around the quarter points. The two weights are complementary
+    // (fade1 + fade2 == 1), so both layers are only mixed during the 2 x 10% handovers.
+    float fade1 = smoothstep(0.2, 0.3, t1 / cycleDuration)
+                * smoothstep(0.8, 0.7, t1 / cycleDuration);
+    float fade2 = smoothstep(0.2, 0.3, t2 / cycleDuration)
+                * smoothstep(0.8, 0.7, t2 / cycleDuration);
 
     // Render both layers
     vec3 col1 = multibrot3(fragCoord, zoom1, iTime);

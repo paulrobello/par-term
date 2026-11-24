@@ -558,16 +558,17 @@ Ghostty-compatible cursor tracking uniforms (available in both background and cu
 
 | Uniform | Type | Description |
 |---------|------|-------------|
-| `iCurrentCursor` | `vec4` | Current cursor: `xy` = top-left corner of the cell in y-up pixels, `zw` = cell size (pixels) |
-| `iPreviousCursor` | `vec4` | Previous cursor: `xy` = position, `zw` = cell size |
+| `iCurrentCursor` | `vec4` | Current cursor: `xy` = top-left corner of the cursor rect in y-up pixels, `zw` = rect size (pixels) |
+| `iPreviousCursor` | `vec4` | Previous cursor: `xy` = position, `zw` = size |
 | `iCurrentCursorColor` | `vec4` | Current cursor RGBA color (with blink opacity in alpha, 0.0-1.0) |
 | `iPreviousCursorColor` | `vec4` | Previous cursor RGBA color |
 | `iTimeCursorChange` | `float` | Time when cursor last moved (same timebase as iTime) |
 
 **Cursor position details:**
 - Positions use the same bottom-left origin as `fragCoord` (Ghostty convention)
-- `iCurrentCursor.xy` is the top-left corner of the cursor cell, so the cell spans `x..x+w` horizontally and `y-h..y` vertically
-- `iCurrentCursor.zw` is the cell width and height in pixels
+- `iCurrentCursor.xy` is the top-left corner of the cursor rect, so the rect spans `x..x+w` horizontally and `y-h..y` vertically
+- `iCurrentCursor.zw` is the rect's width and height in pixels, following the cursor style: the whole cell for a block cursor, a thin strip on the cell's left edge for a bar, a thin strip on the cell's bottom edge for an underline
+- Shaders receive no cell size. To treat a thin cursor as its whole cell, estimate the cell as twice as tall as wide: for an underline, the rect's top is the cell's bottom edge, so add `w * 2.0 - h` to `y` first (see `cursor_orbit.glsl`)
 - To get cursor center: `iCurrentCursor.xy + vec2(iCurrentCursor.z, -iCurrentCursor.w) * 0.5`
 
 ### Cursor Shader Configuration Uniforms
@@ -579,7 +580,7 @@ These uniforms pass cursor shader configuration values to the shader:
 | `iCursorTrailDuration` | `float` | Trail duration in seconds (from config) |
 | `iCursorGlowRadius` | `float` | Glow radius in pixels (from config) |
 | `iCursorGlowIntensity` | `float` | Glow intensity 0.0-1.0 (from config) |
-| `iCursorShaderColor` | `vec4` | User-configured cursor color `[R, G, B, 1.0]` (0.0-1.0 normalized) |
+| `iCursorShaderColor` | `vec4` | `cursor_shader_color` as `[R, G, B, 1.0]` (0.0-1.0 normalized). The bundled `cursor_glow` and `cursor_trail` use it when it is set away from its default white, and `iCurrentCursorColor` while it is white |
 
 ### Progress Bar Uniforms
 
