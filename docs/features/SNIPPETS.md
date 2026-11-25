@@ -649,14 +649,11 @@ Each snippet can define custom variables that override built-in and shell variab
 
 Workflow actions let you compose, branch, and repeat existing actions from within par-term's config. Three new action types enable multi-step automation without leaving the terminal.
 
-> **UI responsiveness note**: Sequence and Repeat actions are executed synchronously on the
-> event loop thread. Steps with `delay_ms > 0` or `ShellCommand` steps with `capture_output:
-> true` will block the UI for their duration. To keep the terminal responsive, keep `delay_ms`
-> at `0` where possible, and prefer short-running commands inside `capture_output` steps.
-> Total configured delay is capped at 5 seconds per Sequence or Repeat: once the cap is
-> reached, remaining Sequence steps are skipped and Repeat iterations are cut short.
-> Long-running captured commands (e.g. a full build) will freeze input, though only until the
-> step's `timeout_secs` deadline (default `30`), at which point the child is killed.
+> **Workflow limits**: Sequence, Repeat, and Condition workflows run one at a time per
+> window. Delays, captured commands, and Git branch checks run off the UI thread.
+> Nested steps share a 5-second configured delay budget and a 30-second overall deadline.
+> Captured commands also honor their own `timeout_secs` when it is shorter. A workflow
+> that reaches a limit stops and shows the reason.
 
 ### Sequence
 

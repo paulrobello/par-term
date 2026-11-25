@@ -69,27 +69,6 @@ pub fn parse_shader_metadata(source: &str) -> Option<ShaderMetadata> {
     }
 }
 
-/// Parse shader metadata from a file path.
-///
-/// # Arguments
-/// * `path` - Path to the shader file
-///
-/// # Returns
-/// * `Some(ShaderMetadata)` if the file was read and metadata was parsed successfully
-/// * `None` if reading failed or no metadata was found
-///
-/// Public-API helper documented in `docs/API.md`; par-term itself reads
-/// shaders through [`MetadataCache`](super::MetadataCache) instead.
-pub fn parse_shader_metadata_from_file(path: &Path) -> Option<ShaderMetadata> {
-    match std::fs::read_to_string(path) {
-        Ok(source) => parse_shader_metadata(&source),
-        Err(e) => {
-            log::warn!("Failed to read shader file '{}': {}", path.display(), e);
-            None
-        }
-    }
-}
-
 /// Serialize shader metadata to a YAML string (without the comment wrapper).
 ///
 /// # Errors
@@ -189,25 +168,6 @@ pub fn parse_cursor_shader_metadata(source: &str) -> Option<CursorShaderMetadata
         Err(e) => {
             log::warn!("Failed to parse cursor shader metadata YAML: {}", e);
             log::debug!("YAML content was:\n{}", yaml_trimmed);
-            None
-        }
-    }
-}
-
-/// Parse cursor shader metadata from a file path.
-///
-/// Returns `None` if the file cannot be read or carries no metadata block.
-/// Public-API helper documented in `docs/API.md`; par-term itself reads
-/// shaders through [`MetadataCache`](super::MetadataCache) instead.
-pub fn parse_cursor_shader_metadata_from_file(path: &Path) -> Option<CursorShaderMetadata> {
-    match std::fs::read_to_string(path) {
-        Ok(source) => parse_cursor_shader_metadata(&source),
-        Err(e) => {
-            log::warn!(
-                "Failed to read cursor shader file '{}': {}",
-                path.display(),
-                e
-            );
             None
         }
     }

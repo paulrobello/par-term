@@ -1,7 +1,7 @@
 # Makefile for par-term
 # Cross-platform terminal emulator frontend
 
-.PHONY: help build build-debug run run-release run-error run-warn run-info run-debug run-trace release test check check-all typecheck clean fmt lint checkall checkall-ci ci with-local-core secret-scan install install-shell-integration completions-install install-acp acp-harness acp-smoke doc doc-open doc-check check-line-counts check-window-state-budget check-terminology check-nomux check-installer-ref bump-installer-ref docs-settings coverage test-fonts benchmark-shaping test-text-shaping bundle bundle-install bundle-install-local-core run-bundle deploy grind-start grind-start-anthropic grind-start-zai grind-start-grok grind-start-codex grind-start-omp grind-stop grind-clean-logs
+.PHONY: help build build-debug run run-release run-error run-warn run-info run-debug run-trace release test check check-all typecheck clean fmt lint checkall checkall-ci ci with-local-core secret-scan install install-shell-integration completions-install install-acp acp-harness acp-smoke doc doc-open doc-check check-line-counts check-window-state-budget check-terminology check-nomux check-installer-ref bump-installer-ref docs-settings coverage test-fonts benchmark-shaping test-text-shaping bench-frame-path bundle bundle-install bundle-install-local-core run-bundle deploy grind-start grind-start-anthropic grind-start-zai grind-start-grok grind-start-codex grind-start-omp grind-stop grind-clean-logs
 
 ACP_AGENT ?= claude-ollama.local
 ACP_TIMEOUT ?= 45
@@ -43,8 +43,9 @@ help:
 	@echo ""
 	@echo "Text Shaping Testing:"
 	@echo "  make test-fonts        - Run comprehensive text shaping test suite"
-	@echo "  make benchmark-shaping - Run text shaping performance benchmark"
+	@echo "  make benchmark-shaping - Run the PTY write stress test"
 	@echo "  make test-text-shaping - Run both font tests and benchmark"
+	@echo "  make bench-frame-path  - Time viewport cell extraction headlessly (needs a quiet host)"
 	@echo ""
 	@echo "Graphics Testing:"
 	@echo "  make test-graphics     - Test graphics with debug logging"
@@ -196,7 +197,7 @@ check:
 	@echo "Checking code..."
 	cargo check
 
-# DEPRECATED alias for `checkall` (AUDIT.md ARC-009). It used to run
+# DEPRECATED alias for `checkall`. It used to run
 # `cargo check --all-targets`, which the clippy `--all-targets` passes in
 # `lint` already cover. Entry points: `check` (fast type-check), `checkall`
 # (local gate), `checkall-ci` (CI-parity gate).
@@ -370,7 +371,7 @@ check-line-counts:
 	@echo "Checking production file line counts..."
 	python3 scripts/check_line_counts.py
 
-# AUDIT.md ARC-001: freeze the WindowState hub. Fails when inherent
+# Freeze the WindowState hub (2026-10-30 audit). Fails when inherent
 # `impl WindowState` blocks under src/ or fields on the struct exceed the
 # ceilings frozen in scripts/check_window_state_budget.py. New behavior lands
 # as a sub-struct in src/app/window_state/; the ceilings only move down.
@@ -407,10 +408,8 @@ check-nomux:
 	@echo "Type-checking workspace without default features..."
 	cargo check --workspace --no-default-features
 
-# SEC-004: the pipe-to-shell installer gh-pages/install-shell-integration.sh
-# downloads from a pinned release tag (REF=) so it serves fixed reviewed
-# content. The pin must move with every release; these two targets own that
-# lifecycle (par-term card 01a18e7070).
+# The installer selects a release manifest with REF and downloads content by
+# immutable SOURCE_COMMIT. Both pins must move together with each release.
 check-installer-ref:
 	@command -v python3 >/dev/null 2>&1 || { \
 		echo "python3 not found; it is required by scripts/check_installer_ref.py"; \
@@ -418,6 +417,7 @@ check-installer-ref:
 	}
 	@echo "Checking the installer release pin..."
 	python3 scripts/check_installer_ref.py
+	python3 -I scripts/test_shell_integration_installer.py
 
 bump-installer-ref:
 	@command -v python3 >/dev/null 2>&1 || { \
@@ -596,27 +596,21 @@ test-fonts:
 	@echo ""
 	@./scripts/test_fonts.sh
 
-# Run text shaping performance benchmark
+# Run the PTY write stress test (historical target name).
 benchmark-shaping:
-	@echo "⚡ Running text shaping performance benchmark..."
-	@echo ""
-	@echo "This will benchmark:"
-	@echo "  - ASCII baseline"
-	@echo "  - CJK characters"
-	@echo "  - Simple and complex emoji"
-	@echo "  - Complex scripts (Arabic, Devanagari, Thai)"
-	@echo "  - Mixed content stress test"
-	@echo ""
-	@echo "💡 Run this twice to compare:"
-	@echo "   1. With enable_text_shaping: true (default)"
-	@echo "   2. With enable_text_shaping: false"
-	@echo ""
 	@./scripts/benchmark_text_shaping.sh
 
 # Run both font tests and benchmark
 test-text-shaping: test-fonts benchmark-shaping
 	@echo ""
 	@echo "✅ Text shaping tests and benchmarks complete!"
+
+# Headless timing of viewport cell extraction at 200x50 and 400x120. A timing,
+# not a pass/fail check: run it on a quiet host. Prints one JSON line per
+# grid size. Pane instance build time and gather lock misses are reported in
+# the PERF log line of a running app (Build= and LockMiss=).
+bench-frame-path:
+	cargo test --profile dev-release -p par-term-terminal --test extraction_bench -- --ignored --nocapture
 
 # === Graphics Testing Targets ===
 

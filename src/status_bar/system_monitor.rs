@@ -48,14 +48,23 @@ mod inner {
 
     use super::SystemMonitorData;
 
+    /// One spawned worker: its own cancellation flag so a stop-then-start
+    /// cycle cannot revive the old thread (a shared flag would, when the new
+    /// start flips it back before the sleeping old thread re-checks it).
+    struct MonitorWorker {
+        running: Arc<AtomicBool>,
+        _handle: JoinHandle<()>,
+    }
+
     /// Background system resource monitor.
     ///
     /// Spawns a polling thread that periodically refreshes CPU, memory, and
-    /// network statistics via `sysinfo`.
+    /// network statistics via `sysinfo`. The UI thread never joins the worker:
+    /// stop paths signal and detach it, and it exits on its own within one
+    /// 50 ms tick.
     pub struct SystemMonitor {
         data: Arc<Mutex<SystemMonitorData>>,
-        running: Arc<AtomicBool>,
-        thread: Mutex<Option<JoinHandle<()>>>,
+        worker: Mutex<Option<MonitorWorker>>,
     }
 
     impl SystemMonitor {
@@ -63,8 +72,7 @@ mod inner {
         pub fn new() -> Self {
             Self {
                 data: Arc::new(Mutex::new(SystemMonitorData::default())),
-                running: Arc::new(AtomicBool::new(false)),
-                thread: Mutex::new(None),
+                worker: Mutex::new(None),
             }
         }
 
@@ -72,16 +80,14 @@ mod inner {
         ///
         /// If the monitor is already running, this is a no-op.
         pub fn start(&self, poll_interval_secs: f32) {
-            if self
-                .running
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-            {
+            let mut slot = self.worker.lock();
+            if slot.is_some() {
                 return;
             }
 
             let data = Arc::clone(&self.data);
-            let running = Arc::clone(&self.running);
+            let running = Arc::new(AtomicBool::new(true));
+            let worker_flag = Arc::clone(&running);
             let interval = Duration::from_secs_f32(poll_interval_secs.max(0.5));
 
             let handle = std::thread::Builder::new()
@@ -163,33 +169,41 @@ mod inner {
                 });
 
             match handle {
-                Ok(h) => *self.thread.lock() = Some(h),
+                Ok(h) => {
+                    *slot = Some(MonitorWorker {
+                        running: worker_flag,
+                        _handle: h,
+                    });
+                }
                 Err(e) => {
-                    // Thread spawn failed (e.g. OS out of resources); reset the
-                    // running flag so start() can be retried and degrade gracefully
-                    // without crashing the terminal session.
-                    self.running.store(false, Ordering::SeqCst);
+                    // Thread spawn failed (e.g. OS out of resources); the slot
+                    // stays empty so start() can be retried and degrade
+                    // gracefully without crashing the terminal session.
                     crate::debug_error!("SESSION_LOGGER", "failed to spawn sysmon thread: {:?}", e);
                 }
             }
         }
 
-        /// Signal the polling thread to stop without waiting for it to finish.
+        /// Signal the worker to stop and detach it. The UI thread never joins:
+        /// the worker exits on its own within one 50 ms tick (ARC-007/ARC-014).
         pub fn signal_stop(&self) {
-            self.running.store(false, Ordering::SeqCst);
+            if let Some(worker) = self.worker.lock().take() {
+                worker.running.store(false, Ordering::SeqCst);
+            }
         }
 
-        /// Stop the polling thread and wait for it to finish.
+        /// Signal-only stop; kept as the historical join-and-wait name for
+        /// callers that checked `is_running()` after a stop.
         pub fn stop(&self) {
             self.signal_stop();
-            if let Some(handle) = self.thread.lock().take() {
-                let _ = handle.join();
-            }
         }
 
         /// Whether the polling thread is currently running.
         pub fn is_running(&self) -> bool {
-            self.running.load(Ordering::SeqCst)
+            self.worker
+                .lock()
+                .as_ref()
+                .is_some_and(|w| w.running.load(Ordering::SeqCst))
         }
 
         /// Get a clone of the current data snapshot.

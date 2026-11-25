@@ -211,6 +211,9 @@ impl CellRenderer {
                 pipeline::create_instance_buffers(&self.device, max_bg, max_text);
             self.buffers.bg_instance_buffer = bg_buf;
             self.buffers.text_instance_buffer = text_buf;
+            // Fresh GPU buffers hold no pane's instances; every cached slot is
+            // invalid until it is rebuilt and re-uploaded (ARC-003).
+            self.pane_build_cache.clear();
         }
         self.buffers.max_bg_instances = max_bg;
         self.buffers.max_text_instances = max_text;
@@ -219,9 +222,6 @@ impl CellRenderer {
         self.buffers.actual_text_instances = 0;
         self.buffers.pane_bg_cursor = 0;
         self.buffers.pane_text_cursor = 0;
-        // A new allocation may well be the fix for a previous over-run, so let it
-        // be reported again if it still does not fit.
-        self.buffers.overflow_reported = false;
 
         // Reuse when capacity suffices; vec![x; n] here was a wholesale realloc on
         // every resize. resize() corrects len without reallocating in that case.

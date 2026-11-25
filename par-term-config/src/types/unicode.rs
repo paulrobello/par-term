@@ -4,8 +4,6 @@
 //! config layer, decoupling it from the emulation core. Callers that need to pass
 //! these to emu-core APIs use the conversion functions in
 //! `par-term-terminal::conversion`.
-//!
-//! See AUDIT.md ARC-003 for rationale.
 
 use serde::{Deserialize, Serialize};
 

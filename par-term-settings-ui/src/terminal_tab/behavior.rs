@@ -64,6 +64,24 @@ pub(crate) fn show_scrollback_section(
                 settings.has_changes = true;
                 *changes_this_frame = true;
             }
+
+            if ui
+                .checkbox(
+                    &mut settings.config.scrollback.compact_scrollback,
+                    "Store short lines without trailing blanks",
+                )
+                .search_tag(&["compact_scrollback"])
+                .on_hover_text(
+                    "Store lines as they leave the screen without their trailing blank cells, \
+                     so scrollback memory follows the text on each line. Wrapped lines keep \
+                     their full width. Applies to lines stored from now on, including in \
+                     running panes.",
+                )
+                .changed()
+            {
+                settings.has_changes = true;
+                *changes_this_frame = true;
+            }
         },
     );
 }

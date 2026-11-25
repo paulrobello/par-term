@@ -213,14 +213,6 @@ impl ShellExitAction {
             ShellExitAction::RestartAfterDelay,
         ]
     }
-
-    /// Returns true if this action involves restarting the shell
-    pub fn is_restart(&self) -> bool {
-        matches!(
-            self,
-            Self::RestartImmediately | Self::RestartWithPrompt | Self::RestartAfterDelay
-        )
-    }
 }
 
 /// Startup directory mode

@@ -1,6 +1,6 @@
 # ENH-003 — Panic boundary that preserves session state
 
-> **Impact**: high · **Effort**: medium · **Source**: AUDIT.md — cross-cutting over QA-004…QA-008, QA-014,
+> **Impact**: high · **Effort**: medium · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) — cross-cutting over QA-004…QA-008, QA-014,
 > QA-015; depends on QA-023
 
 ## Goal
@@ -83,7 +83,7 @@ Add `WindowManager::emergency_save()`:
 3. Flush command history — and fix QA-032's premature `dirty` clear first, or the flush is unreliable.
 4. Bound the whole operation with a hard timeout (~2 s) and `try_lock`-style acquisition only. **Never block on
    a mutex during panic** — the panicking thread may already hold it, which deadlocks instead of saving.
-5. Note the caveat honestly: `src/session/capture.rs` has **no tests** (AUDIT.md), so exercise this path
+5. Note the caveat honestly: `src/session/capture.rs` has **no tests** (2026-07 audit), so exercise this path
    directly in Step 6.
 
 ### Step 5 — Offer recovery on next launch
@@ -92,7 +92,7 @@ On startup, if a `session-crash-*.yaml` exists, offer to restore it and then del
 restore path, which is already defensive: `src/session/restore.rs:6-18` validates every cwd with `is_dir()` and
 falls back to `$HOME`.
 
-**Gotcha from AUDIT.md**: single-pane tabs must **not** call `restore_pane_layout()` — `pane_layout` is `None`
+**Gotcha from the 2026-07 audit**: single-pane tabs must **not** call `restore_pane_layout()` — `pane_layout` is `None`
 for `Leaf` nodes and `Some(...)` only for `Split` roots. Getting this wrong kills the shell on restore.
 
 ### Step 6 — Test the boundary

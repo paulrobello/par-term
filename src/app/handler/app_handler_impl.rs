@@ -32,6 +32,11 @@ impl ApplicationHandler<AppEvent> for WindowManager {
             }
             AppEvent::UiTestStep(step) => self.run_ui_test_step(&step),
             AppEvent::UiTestFinish => self.ui_test_finish(event_loop),
+            AppEvent::WorkflowReady(id) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.poll_workflow(self.workflow_proxy.clone().map(|proxy| (proxy, id)));
+                }
+            }
         }
     }
 
@@ -86,7 +91,7 @@ impl ApplicationHandler<AppEvent> for WindowManager {
                     }
                     SettingsWindowAction::ApplyConfig(config) => {
                         // Apply live config changes to all terminal windows
-                        log::info!(
+                        log::debug!(
                             "SETTINGS: ApplyConfig shader={:?}",
                             config.shader.custom_shader
                         );
@@ -250,9 +255,11 @@ impl ApplicationHandler<AppEvent> for WindowManager {
         }
 
         // Update settings window with new terminal dimensions after resize
+        // (settings_grid_w_h shows the live grid, so it must re-render)
         if let (Some(settings_window), Some((cols, rows))) = (&mut self.settings_window, grid_size)
         {
             settings_window.settings_ui.update_current_size(cols, rows);
+            settings_window.request_redraw();
         }
 
         // Close window if requested
@@ -340,6 +347,8 @@ impl ApplicationHandler<AppEvent> for WindowManager {
                 pending_moves.push((*window_id, req));
             }
 
+            window_state
+                .poll_workflow(self.workflow_proxy.clone().map(|proxy| (proxy, *window_id)));
             wake_requests.extend(window_state.about_to_wait());
 
             // If an agent/MCP config update was applied, sync to WindowManager's
@@ -365,23 +374,15 @@ impl ApplicationHandler<AppEvent> for WindowManager {
 
         // Persist config changes windows made on their own this tick, through
         // Settings' baseline when it is open.
+        self.poll_config_watcher();
         self.persist_window_config_changes();
 
-        // Populate per-window "move tab candidates" caches so the tab
-        // right-click context menu has fresh sibling-window labels each
-        // frame. Two-pass: first read (immutable borrow via
-        // `other_window_labels`), then write (mutable borrow).
-        let all_window_ids: Vec<WindowId> = self.windows.keys().copied().collect();
-        let mut label_sets: Vec<(WindowId, Vec<(WindowId, String)>)> =
-            Vec::with_capacity(all_window_ids.len());
-        for wid in &all_window_ids {
-            label_sets.push((*wid, self.other_window_labels(*wid)));
-        }
-        for (wid, labels) in label_sets {
-            if let Some(ws) = self.windows.get_mut(&wid) {
-                ws.overlay_ui.move_tab_candidates = labels;
-            }
-        }
+        // One process-wide roster scan serves every window (ARC-013); the
+        // changed window's redraw is requested inside.
+        #[cfg(feature = "mux")]
+        let _ = self.roster_scan.poll(&mut self.windows);
+
+        self.sync_move_tab_candidates();
 
         // Process any "Move Tab to (New/Existing) Window" requests drained
         // above. Each call may mutate `self.windows` (creating a new window,
@@ -399,14 +400,16 @@ impl ApplicationHandler<AppEvent> for WindowManager {
         self.open_pending_profile_windows(event_loop);
 
         // Sync agent config changes to WindowManager and settings window
-        // so other saves (update checker, settings) don't overwrite the agent's changes
+        // so other saves (update checker, settings) don't overwrite the agent's changes.
+        // ARC-022: own writes no longer reload from disk, so the shared config
+        // is fanned out to the windows that did not make the change.
         if config_changed_by_agent
             && let Some(window_config) = self
                 .focused_window()
                 .map(|ws| Arc::clone(&ws.config.load()))
         {
             log::info!("CONFIG: syncing agent config changes to WindowManager");
-            self.config.store(window_config);
+            self.apply_shared_config_to_windows(window_config);
             // Force-update the settings window's config copy so it doesn't
             // send stale values back via ApplyConfig/SaveConfig.
             // Must use force_update_config to bypass the has_changes guard.
@@ -476,6 +479,7 @@ impl ApplicationHandler<AppEvent> for WindowManager {
             && let Some(sw) = &mut self.settings_window
         {
             sw.settings_ui.open_section(section);
+            sw.request_redraw();
         }
 
         // Restore arrangement if requested via keybinding
@@ -540,13 +544,11 @@ impl ApplicationHandler<AppEvent> for WindowManager {
         // its reads *drain* the core's stdout/stderr line buffers, which are
         // bounded and self-trimming, so draining them with nothing to display
         // would discard output the user would otherwise see on opening
-        // Settings. Keep it gated.
+        // Settings. Keep it gated. It and the script sweep redraw the window
+        // themselves when the mirrored state actually changed (ARC-009).
         if self.settings_window.is_some() {
             self.sync_coprocess_running_state();
         }
-
-        // Request redraw for settings window if it needs continuous updates
-        self.request_settings_redraw();
 
         // Exit if no windows remain
         if self.should_exit {
@@ -554,13 +556,20 @@ impl ApplicationHandler<AppEvent> for WindowManager {
             return;
         }
 
-        // Fold every window's cadence into the one `ControlFlow` the loop can
-        // hold, and take the idle sleep once.
-        //
-        // Last in the function on purpose: the sleep must come after the work
-        // above, not before it. Run inside the window loop, as it used to be, it
-        // delayed script servicing, tab moves and window closes by up to the cap
-        // — once per window.
+        if let Some(settings) = &mut self.settings_window
+            && let Some(wake_at) = settings.take_due_repaint(Instant::now())
+        {
+            wake_requests.push(WakeRequest {
+                needs_poll: false,
+                wake_at,
+                // The Settings window may be slept through until its own
+                // repaint is due, but not past it.
+                #[cfg(target_os = "macos")]
+                idle_sleep_cap: Some(wake_at),
+            });
+        }
+
+        // Fold every window's cadence into the event loop's control flow.
         if let Some(decision) = reduce_wake_requests(&wake_requests) {
             apply_wake_decision(event_loop, decision);
         }

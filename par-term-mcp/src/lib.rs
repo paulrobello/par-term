@@ -342,6 +342,7 @@ pub struct ShaderDiagnosticsResponse {
 }
 
 pub use error::IpcError;
+pub use tools::config_update::ALLOWED_CONFIG_KEYS;
 
 // Re-export IPC path helpers so callers don't need to name the submodule.
 pub use ipc::{
@@ -352,6 +353,15 @@ pub use ipc::{
 /// Run the MCP server loop. Reads JSON-RPC messages from stdin until the
 /// stream is closed or an I/O error occurs, then returns normally so that
 /// callers can run destructors and exit cleanly.
+///
+/// # Security (SEC-006)
+///
+/// Protocol bodies are not written to stderr. A request body can carry the
+/// session auth token (in `initialize` params `_meta`), and a response body
+/// can carry a full screenshot payload; MCP hosts commonly capture server
+/// stderr into their own logs. Each message is logged as a one-line summary
+/// (method, id, byte count), and full bodies appear only when
+/// `PAR_TERM_MCP_TRACE` is set to a non-empty value other than `0`.
 pub fn run_mcp_server() {
     let version = get_app_version();
     let expected_token = resolve_auth_token();
@@ -366,18 +376,29 @@ pub fn run_mcp_server() {
              running unauthenticated (default; set the env var to opt in)"
         ),
     }
+    if protocol_trace_enabled() {
+        eprintln!(
+            "[mcp-server] SEC-006: protocol tracing ENABLED via PAR_TERM_MCP_TRACE — \
+             request/response bodies (including auth params and screenshot \
+             payloads) will be logged to stderr"
+        );
+    }
 
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
-    let reader = stdin.lock();
+    let mut reader = stdin.lock();
     let mut authenticated = false;
 
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
+    loop {
+        let line = match read_bounded_line(&mut reader) {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
             Err(e) => {
-                eprintln!("[mcp-server] Error reading stdin: {e}");
-                break;
+                // SEC-018: an oversized message was discarded whole; the
+                // framing is intact, so the server keeps serving.
+                eprintln!("[mcp-server] SEC-018: {e}");
+                send_response(&mut stdout, &parse_error());
+                continue;
             }
         };
 
@@ -386,10 +407,19 @@ pub fn run_mcp_server() {
             continue;
         }
 
-        eprintln!("[mcp-server] <- {trimmed}");
-
-        let msg: IncomingMessage = match serde_json::from_str(trimmed) {
-            Ok(m) => m,
+        let msg: IncomingMessage = match serde_json::from_str::<IncomingMessage>(trimmed) {
+            Ok(m) => {
+                if protocol_trace_enabled() {
+                    eprintln!("[mcp-server] <- {trimmed}");
+                } else {
+                    eprintln!(
+                        "[mcp-server] <- {} bytes method={}",
+                        trimmed.len(),
+                        m.method.as_deref().unwrap_or("<none>")
+                    );
+                }
+                m
+            }
             Err(e) => {
                 eprintln!("[mcp-server] Parse error: {e}");
                 send_response(&mut stdout, &parse_error());
@@ -425,15 +455,78 @@ pub fn run_mcp_server() {
             &mut authenticated,
         );
 
-        eprintln!(
-            "[mcp-server] -> {}",
-            serde_json::to_string(&response).unwrap_or_else(|_| "<serialization error>".into())
-        );
+        let response_json = serde_json::to_string(&response)
+            .unwrap_or_else(|_| "<serialization error>".to_string());
+        if protocol_trace_enabled() {
+            eprintln!("[mcp-server] -> {response_json}");
+        } else {
+            eprintln!("[mcp-server] -> {} bytes", response_json.len());
+        }
 
         send_response(&mut stdout, &response);
     }
 
     eprintln!("[mcp-server] stdin closed, exiting");
+}
+
+/// Whether full MCP protocol tracing is enabled (SEC-006).
+///
+/// Defaults to off: full request and response bodies carry the session
+/// token and screenshot payloads. `PAR_TERM_MCP_TRACE` set to a non-empty
+/// value other than `0` opts in.
+fn protocol_trace_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| trace_enabled_for(std::env::var("PAR_TERM_MCP_TRACE").ok().as_deref()))
+}
+
+/// Maximum size of one stdin JSON-RPC message (SEC-018).
+///
+/// Inbound requests are small (method, params with at most a path or an
+/// updates object); a line approaching this bound is hostile or a
+/// malfunctioning host. An oversized line is consumed and discarded whole so
+/// the message framing stays intact.
+const MAX_REQUEST_LINE_BYTES: usize = 1024 * 1024;
+
+/// Read one newline-terminated message bounded at
+/// [`MAX_REQUEST_LINE_BYTES`] + 1 bytes.
+///
+/// Returns `Ok(None)` at clean EOF, `Ok(Some(line))` for a message inside
+/// the bound, and an error when a line exceeds it (the excess — up to the
+/// next newline — is discarded so the stream stays parseable).
+fn read_bounded_line<R: std::io::BufRead>(reader: &mut R) -> std::io::Result<Option<String>> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    let mut taken = reader.by_ref().take((MAX_REQUEST_LINE_BYTES + 1) as u64);
+    let n = taken.read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if n > MAX_REQUEST_LINE_BYTES {
+        // Discard the remainder of the oversized line (bounded so a
+        // newline-less firehose cannot spin here forever).
+        let mut sink = Vec::new();
+        let _ = reader
+            .by_ref()
+            .take(MAX_REQUEST_LINE_BYTES as u64 * 64)
+            .read_until(b'\n', &mut sink);
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "request line exceeds the {}-byte limit; discarded",
+                MAX_REQUEST_LINE_BYTES
+            ),
+        ));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// Pure predicate behind [`protocol_trace_enabled`], unit-testable without
+/// touching process environment. Common falsy spellings stay off.
+fn trace_enabled_for(env_value: Option<&str>) -> bool {
+    const FALSY: &[&str] = &["", "0", "false", "off", "no"];
+    env_value.is_some_and(|v| !FALSY.contains(&v.to_ascii_lowercase().as_str()))
 }
 
 // ---------------------------------------------------------------------------
@@ -450,6 +543,52 @@ mod tests {
     use tools::config_update::write_config_updates;
     use tools::diagnostics::diagnostics_tool_result;
     use tools::screenshot::image_tool_result_from_file;
+
+    // SEC-006: protocol tracing is opt-in only.
+    #[test]
+    fn protocol_trace_is_off_by_default_and_opt_in() {
+        assert!(!trace_enabled_for(None));
+        assert!(!trace_enabled_for(Some("")));
+        assert!(!trace_enabled_for(Some("0")));
+        assert!(!trace_enabled_for(Some("false")));
+        assert!(trace_enabled_for(Some("1")));
+        assert!(trace_enabled_for(Some("true")));
+    }
+
+    // SEC-018: stdin messages are bounded and framing survives an oversized
+    // line.
+    #[test]
+    fn bounded_line_reader_accepts_normal_lines_and_eof() {
+        let mut input = std::io::Cursor::new(b"{\"jsonrpc\":\"2.0\"}\n{\"a\":1}\n".to_vec());
+        assert_eq!(
+            read_bounded_line(&mut input).expect("first line"),
+            Some("{\"jsonrpc\":\"2.0\"}\n".to_string())
+        );
+        assert_eq!(
+            read_bounded_line(&mut input).expect("second line"),
+            Some("{\"a\":1}\n".to_string())
+        );
+        assert_eq!(read_bounded_line(&mut input).expect("eof"), None);
+    }
+
+    #[test]
+    fn bounded_line_reader_rejects_oversized_lines_and_keeps_framing() {
+        let limit = MAX_REQUEST_LINE_BYTES;
+        // limit + 2 bytes then a newline, then a well-formed line after it.
+        let mut payload = vec![b'x'; limit + 2];
+        payload.push(b'\n');
+        payload.extend_from_slice(b"{\"ok\":true}\n");
+        let mut input = std::io::Cursor::new(payload);
+
+        let err = read_bounded_line(&mut input).expect_err("oversized line");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+
+        // Framing survived: the next message reads cleanly.
+        assert_eq!(
+            read_bounded_line(&mut input).expect("post-error line"),
+            Some("{\"ok\":true}\n".to_string())
+        );
+    }
 
     #[test]
     fn test_handle_initialize() {

@@ -60,7 +60,28 @@ egui-winit = "0.37"
 rfd = "0.17.2"
 
 # Image / media
-image = "0.25.10"
+# default-features = false drops only the `avif` feature from image's
+# default-formats set: it is an encode-only path (ravif/rav1e) that this
+# workspace never uses, and rav1e is unmaintained (RUSTSEC-2024-0436 via
+# `paste`). AVIF decoding needs `avif-native`/dav1d, which was never enabled,
+# so `image::open` on an .avif file fails identically before and after.
+image = { version = "0.25.10", default-features = false, features = [
+    "rayon",
+    "bmp",
+    "dds",
+    "exr",
+    "ff",
+    "gif",
+    "hdr",
+    "ico",
+    "jpeg",
+    "png",
+    "pnm",
+    "qoi",
+    "tga",
+    "tiff",
+    "webp",
+] }
 
 # Shell / process
 shell-words = "1.1"

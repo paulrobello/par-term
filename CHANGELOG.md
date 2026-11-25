@@ -11,6 +11,51 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ## [Unreleased]
 
+### Added
+
+- **New setting `scrollback.compact_scrollback`, off by default.** With it on, a line is stored without its trailing blank cells when it leaves the screen, so scrollback memory follows the text on each line. Seven terminals with a full 10,000-line history of shell output need about 200 MB instead of about 450 MB at 156 columns, and about 200 MB instead of about 810 MB at 280 columns. Full-screen TUI programs write to the alternate screen, which never enters scrollback, so for them the setting changes nothing. In compact mode, text copied or exported from history lines carries no trailing blank padding. The toggle is in Settings under Advanced, Terminal Emulation, Scrollback, as "Store short lines without trailing blanks". See [SCROLLBACK.md](docs/features/SCROLLBACK.md).
+- **`make bench-frame-path`** times viewport cell extraction without a window, at 200x50 and 400x120. It is a timing to compare between builds, not a pass/fail check. See [MEASURING_PERFORMANCE.md](docs/guides/MEASURING_PERFORMANCE.md).
+
+### Changed
+
+- **Custom shaders now use Shadertoy coordinates — breaking for custom shaders.** `fragCoord` is bottom-left origin (y-up) inside `mainImage`, matching Shadertoy; it used to be top-left. `iMouse` and `iFocusedPane` were already y-up and now agree with `fragCoord`. Channel sampling flips to match: `texture()`/`textureLod()` on `iChannel0`-`iChannel4` take y-up uvs and return the image or terminal upright, and textures are sampled raw (no sRGB decoding), so images render at source-file brightness. Cursor uniforms (`iCurrentCursor.xy`, `iPreviousCursor.xy`) are y-up, and the cursor rect's `zw` follows the cursor style — an underline cursor's rect is the thin strip on the cell's bottom edge. `point` controls are y-up uv, and `iMouse` reads `(0, 0, 0, 0)` until the mouse has been reported. Bundled shaders are migrated automatically. **Upgrade impact:** a shader you wrote for the old top-left convention renders upside down or misplaces cursor effects. Port it to y-up, or restore the old coordinates at the top of `mainImage` with a y flip (`fragCoord.y = iResolution.y - fragCoord.y;`), flipped channel sampling, and converted cursor rects — full steps in the [migration guide](docs/guides/MIGRATION.md#unreleased--custom-shaders-use-shadertoy-coordinates).
+- **A `--log-level` given on the command line now holds for the whole run.** A settings save or a config reload no longer replaces it, and changing the log level in Settings has no effect while the flag is set. See [LOGGING.md](docs/LOGGING.md).
+- **Keyboard input goes through one FIFO writer per terminal instead of one async task per key event.** When a terminal is busy, a key press can be refused with a toast instead of waiting on the UI thread.
+- **A config file edited outside the app applies about half a second after the last write of a burst.** One process-wide watcher loads the config once and hands it to every window. Saves made by the app itself no longer trigger a reload.
+- **The `PERF` debug log line has new fields.** `Graphics=` is gone. `Build=` is the time spent building pane instance buffers, and `LockMiss=` counts the gathers that fell back to stale cells because a terminal lock was contended.
+- **Public items with no caller are removed from four library crates.** `par-term-config` loses `Config::checked_shader_path`, `Config::shader_channel_paths`, `Config::shader_cubemap_path`, `Config::should_prompt_shader_install`, `shader_metadata::parse_shader_metadata_from_file` and `shader_metadata::parse_cursor_shader_metadata_from_file`. `par-term-fonts` loses `FontManager::find_range_font_index` and `FontManager::get_font_data`. `par-term-keybindings` loses `KeybindingRegistry::lookup`. `par-term-terminal` loses `TerminalManager::has_updates`. The next publish of each crate is a breaking (0.x minor) bump.
+
+### Fixed
+
+- **The frame path no longer blocks on terminal locks.** Each terminal is read once per frame through one non-blocking snapshot. The pane path used to take about 13 blocking lock pairs per pane per frame. A pane whose terminal is busy keeps its previous cursor, marks and graphics instead of drawing nothing.
+- **A pane whose cells did not change reuses its GPU instance buffers** instead of being rebuilt and uploaded again on every drawn frame.
+- **Agent-usage and plugin upkeep run from a 250 ms poll instead of inside rendered frames.** An idle window keeps both current without redrawing.
+- **An open search bar no longer re-runs the scrollback search on every frame.** The search runs when the query, the search settings or the terminal content changes, and a scripted search used 67 percent less CPU.
+- **Less idle and per-frame work on several paths.** An inactive tab follows `inactive_tab_fps` and backs off further while it stays inactive. Static inline graphics are not uploaded to the GPU again on every frame. A glyph that no font can render is remembered instead of being looked up again on each frame. The event loop busy-polls only while an upload's progress is changing. The Settings window hands its config to terminal windows only when a control changed it.
+- **Surface errors are classified by the typed wgpu result**, not by a substring of its `Debug` text.
+- **A failed directory sync during an atomic save is logged** instead of being discarded.
+- **A shader re-install that only skips files names the release it compared against.**
+- **Documentation that contradicted the code is corrected.** CONTRIBUTING.md describes the real lock types and both logging systems. The troubleshooting guide has a working slow-frame recipe and a section on known performance limits. The config reference has rows for `xterm_resize_reflow` and `codepoint_emoji_widths`. README.md links the troubleshooting guide and keeps only the current release notes.
+
+### Security
+
+- **Agent file writes outside the safe roots need a per-write approval.** The ACP `fs/write_text_file` call shows the path, the size and a bounded content preview before it writes. The headless harness denies these writes.
+- **Every agent screenshot request needs an approval.** The screenshot routes check the agent screenshot-access setting, ask for an approval bound to the request, and allow one capture per second. `ai_inspector_auto_approve` is not honored for screenshots.
+- **The `WriteText` approval shows the whole payload**, and a payload over 2,000 characters is refused before it is queued, so an approval never covers text that was not shown.
+- **SSH profiles cannot restore `ProxyCommand` through extra arguments.** `ssh_extra_args` keeps an allowlist of 10 short flags and 24 option keys. Anything else is dropped, including OpenSSH's whitespace `Key value` form.
+- **The shell-integration installer verifies every download** against a SHA-256 manifest published with the release, and downloads only from an immutable source commit. It refuses to install when the release has no manifest.
+- **MCP and IPC input is bounded.** MCP stdin lines are capped at 1 MiB and IPC files at 16 MiB, and an oversized input is rejected whole. GUI-written IPC responses and watch files are readable by their owner only.
+- **The MCP server logs method names and byte counts, not bodies.** Full bodies are written only with the opt-in `PAR_TERM_MCP_TRACE`.
+- **Script audit records are visible by default and no longer hold payloads.** Each record carries the outcome and the sizes.
+- **Auto-context redaction covers quoted values, the short options `-p`, `-P` and `-u`, and URL credentials.**
+- **Dynamic profiles send their credential headers only to the origin they were configured for.** Redirects are followed by hand, and the headers are dropped when a hop leaves that origin.
+- **Notifications and plugin I/O are bounded.** Untrusted OSC notifications are capped and rate-limited in the debug log, the mux notification drain is capped at 256 per tick, and script plugin I/O is bounded. The OSC 52 clipboard poll takes a read lock and runs at most every 50 ms.
+- **The shell-integration rc block escapes paths for each shell dialect**: bash, zsh, fish and PowerShell.
+- **The ACP harness writes only cosmetic config keys** from its `--apply-config-updates` path. Other keys are refused.
+- **The release workflow defaults to `contents: read`.** Only the jobs that publish hold `contents: write`, and no job requests `id-token`.
+- **The macOS `/etc` blocklist applies after paths are canonicalized.**
+- **One dependency advisory is closed.** The image dependency no longer enables its unused AVIF encode path, which removes the unmaintained `paste` crate from the dependency graph. `deny.toml` records each remaining advisory with its dependency path.
+
 ## [0.57.0] - 2026-11-23
 
 ### Added
@@ -2009,6 +2054,7 @@ Audit remediation pass (Critical + High severity from the 2026-06-25 audit): 18 
   - **Status**: Functional but FPS-limited. May require wgpu upstream changes or alternative rendering approach
   - Files: `src/macos_metal.rs` (new), `src/app.rs:264-270`, `src/cell_renderer.rs:107`, `src/lib.rs:13`, `src/main.rs:11`
   - Dependencies: Added `objc2`, `objc2-app-kit`, `objc2-foundation`, `objc2-quartz-core`, `raw-window-handle` for macOS
+  - **Note added 2026-11-24:** the files and stack this entry describes predate the current wgpu 30-based renderer and no longer exist in the tree. Whether the ~22-25 FPS cap still applies on the current stack has **not** been re-measured; see "Known performance limits" in `docs/guides/TROUBLESHOOTING.md` and its baseline table before assuming the cap is still current.
 
 ### Planned Features
 - Clipboard history integration (pending core library API)

@@ -1,6 +1,6 @@
 # ENH-005 — Tests for `par-term-input` and the pane render path
 
-> **Impact**: high · **Effort**: large · **Source**: AUDIT.md Code Quality test-coverage assessment;
+> **Impact**: high · **Effort**: large · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) Code Quality test-coverage assessment;
 > enabled QA-011 and ARC-004
 
 ## Goal

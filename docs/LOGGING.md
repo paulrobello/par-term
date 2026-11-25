@@ -121,12 +121,7 @@ DEBUG_LEVEL=4 par-term  # Enable all custom debug output (0-4)
 
 ### Precedence
 
-The effective `log` crate level is resolved during startup. The config setting is applied after the bridge initializes, so it overrides `RUST_LOG` when no CLI flag is present:
-
-1. **`--log-level` CLI flag** (highest priority)
-2. **`log_level` config file setting** (applied at app startup; overrides `RUST_LOG` when no CLI flag is set)
-3. **`RUST_LOG` environment variable**
-4. **Default: `warn`** (lowest priority; the config default is `LogLevel::Warn`, so fault warns are visible without any config. Set `log_level: off` to silence them)
+Before the app loads its config, the log bridge uses `--log-level`, then `RUST_LOG`, then `info`. Once config loads, its `log_level` replaces that startup level unless `--log-level` was specified. The config defaults to `warn`. Set `log_level: off` to disable standard logging after configuration loads.
 
 Because the config setting beats `RUST_LOG`, `make run-debug` and `make run-trace` also pass the `--log-level` flag explicitly: with `RUST_LOG` alone, a config such as `log_level: error` would override the environment variable and silence the run.
 

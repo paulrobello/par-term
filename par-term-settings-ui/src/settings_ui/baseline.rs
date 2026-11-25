@@ -1,7 +1,8 @@
 //! Baseline snapshot, Revert, and the close-with-unsaved-changes prompt.
 //!
 //! Edits apply live to every terminal window (the host forwards the working
-//! config each frame), so the working config alone cannot tell what is saved.
+//! config when a control changed it or Save/Revert/Reset replaced it), so
+//! the working config alone cannot tell what is saved.
 //! The baseline is the config as it was when Settings opened or last saved:
 //!
 //! - **Revert** copies the baseline back into the working config and profile
@@ -100,6 +101,10 @@ impl SettingsUI {
             self.config.clone(),
         ));
         self.disk_config_pending = None;
+        // Save replaced the working config (fonts, snippet keybindings):
+        // the windows must receive it even though no control changed this
+        // frame (QA-023 signaling).
+        self.live_update_pending = true;
         self.config.clone()
     }
 
@@ -153,6 +158,9 @@ impl SettingsUI {
     /// to the wrong row or past the end.
     pub fn revert_to_baseline(&mut self) {
         self.config = self.baseline_config.clone();
+        // Revert replaced the working config: the windows must receive it
+        // even though no control changed this frame (QA-023 signaling).
+        self.live_update_pending = true;
         self.sync_all_temps_from_config();
         self.has_changes = false;
         self.profile_modal_ui.cancel_list_changes();
@@ -300,7 +308,7 @@ mod tests {
         config
     }
 
-    fn live_config_after_frame(settings: &mut SettingsUI) -> Config {
+    fn live_config_from_frame(settings: &mut SettingsUI) -> Option<Config> {
         let ctx = egui::Context::default();
         let mut live = None;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
@@ -310,7 +318,12 @@ mod tests {
             });
         });
         output.textures_delta.clear();
-        live.expect("the panel forwards the working config every frame")
+        live
+    }
+
+    fn live_config_after_frame(settings: &mut SettingsUI) -> Config {
+        live_config_from_frame(settings)
+            .expect("the panel forwards the working config when a signal fired")
     }
 
     #[test]
@@ -327,7 +340,7 @@ mod tests {
             for page in 0..crate::layout::pages(*tab).len() {
                 let mut settings = SettingsUI::new_for_tests(Config::default());
                 settings.select_page(*tab, page);
-                live_config_after_frame(&mut settings);
+                live_config_from_frame(&mut settings);
                 assert!(
                     !settings.has_unsaved_changes(),
                     "rendering {tab:?} page {page} marked the settings as changed"
@@ -341,6 +354,9 @@ mod tests {
         let mut settings = SettingsUI::new_for_tests(opaque_config());
         settings.config.window.window_opacity = 0.4;
         settings.has_changes = true;
+        // A control edit carries its own per-frame change signal (QA-023);
+        // simulate it, since the test cannot click the control.
+        settings.live_update_pending = true;
         assert!(settings.has_unsaved_changes());
         assert_eq!(
             live_config_after_frame(&mut settings).window.window_opacity,
@@ -351,11 +367,40 @@ mod tests {
 
         assert!(!settings.has_unsaved_changes());
         assert!(!settings.has_changes);
-        // The live config is what the host applies to every terminal window.
+        // Revert marked the working config for live apply, and the live
+        // config is what the host applies to every terminal window.
         assert_eq!(
             live_config_after_frame(&mut settings).window.window_opacity,
             1.0
         );
+    }
+
+    /// QA-023: an unchanged frame must hand over no config for live update,
+    /// so the host skips re-applying it to every terminal window. The
+    /// forward happens only on an explicit signal: a control edit (the
+    /// per-frame change flag) or Save/Revert/Reset replacing the working
+    /// config (`live_update_pending`).
+    #[test]
+    fn unchanged_frame_returns_no_live_config() {
+        let mut settings = SettingsUI::new_for_tests(opaque_config());
+        // A quiet first frame forwards nothing: the windows already hold the
+        // config Settings was constructed from.
+        assert!(live_config_from_frame(&mut settings).is_none());
+
+        // A control edit (simulated by the pending signal) forwards once,
+        // and the hand-out consumes the signal.
+        settings.live_update_pending = true;
+        assert!(live_config_from_frame(&mut settings).is_some());
+        assert!(live_config_from_frame(&mut settings).is_none());
+
+        // Save, Revert, and Reset signal through the same flag.
+        settings.revert_to_baseline();
+        assert!(live_config_from_frame(&mut settings).is_some());
+        assert!(live_config_from_frame(&mut settings).is_none());
+
+        settings.commit_save();
+        assert!(live_config_from_frame(&mut settings).is_some());
+        assert!(live_config_from_frame(&mut settings).is_none());
     }
 
     #[test]

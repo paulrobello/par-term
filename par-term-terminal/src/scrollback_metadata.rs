@@ -103,6 +103,11 @@ pub struct ScrollbackMetadata {
     /// for the corresponding CommandStart (B). While set, B/C markers suppress
     /// prompt_line creation since A already created the entry.
     prompt_start_pending: bool,
+    /// Bumped whenever marks-visible state changes (a prompt line is recorded,
+    /// a command finishes, or the metadata is cleared). Lets per-frame callers
+    /// detect new marks without cloning the mark list — the render-frame
+    /// snapshot carries this version (ARC-001).
+    marks_version: u64,
 }
 
 impl ScrollbackMetadata {
@@ -127,6 +132,19 @@ impl ScrollbackMetadata {
         self.last_recorded_history_len = 0;
         self.current_command_start_time_ms = None;
         self.prompt_start_pending = false;
+        self.bump_marks_version();
+    }
+
+    /// Monotonic version of marks-visible state; increments on every change.
+    pub fn marks_version(&self) -> u64 {
+        self.marks_version
+    }
+
+    /// Advance the marks version. Callers that mutate marks-visible state call
+    /// this so a per-frame snapshot can skip re-reading marks on unchanged
+    /// versions (ARC-001).
+    fn bump_marks_version(&mut self) {
+        self.marks_version = self.marks_version.wrapping_add(1);
     }
 
     /// Apply the latest shell integration marker and update internal metadata.
@@ -359,12 +377,16 @@ impl ScrollbackMetadata {
             && snapshot.command.is_none()
         {
             snapshot.command = Some(command);
+            // The command text is part of marks() output (ARC-001): a pane's
+            // cached marks must rebuild when it lands.
+            self.bump_marks_version();
         }
     }
 
     fn record_prompt_line(&mut self, line: usize, timestamp: Option<u64>) {
         if let Err(pos) = self.prompt_lines.binary_search(&line) {
             self.prompt_lines.insert(pos, line);
+            self.bump_marks_version();
         }
         if let Some(ts) = timestamp {
             self.line_timestamps.entry(line).or_insert(ts);
@@ -403,6 +425,7 @@ impl ScrollbackMetadata {
         let start_time = command.start_time;
         self.commands.insert(command.id, command);
         self.line_timestamps.entry(start_line).or_insert(start_time);
+        self.bump_marks_version();
         start_line
     }
 }

@@ -5,9 +5,9 @@
 //! events are processed. It rebuilds the native menu when the focused
 //! window's bindings differ from the ones the menu was built from — which
 //! covers every way the bindings change: Settings apply and save
-//! (`apply_config_to_windows`), F5 (`reload_config`), and the config-file
-//! watcher picking up an outside edit (`check_config_reload`) all end in the
-//! window's config — and applies the focused window's state (enabled,
+//! (`apply_config_to_windows`), F5 (`reload_config`), and the process-wide
+//! config watcher picking up an outside edit (`poll_config_watcher`) all end
+//! in the window's config — and applies the focused window's state (enabled,
 //! checked, tab titles). Each window's in-app menu is synced the same way.
 
 use std::sync::Arc;
@@ -50,7 +50,7 @@ impl WindowManager {
         if !HAS_NATIVE_MENU_BAR {
             return;
         }
-        let Some(inputs) = self.native_menu_inputs() else {
+        let Some(inputs) = self.native_menu_inputs_with_lists(windows, arrangements) else {
             return;
         };
         let bindings = &inputs.config.keybindings;
@@ -80,11 +80,20 @@ impl WindowManager {
     /// The macOS menu is global, so its key equivalents also fire while the
     /// Settings window has focus — whose text fields must receive the keys
     /// (Cmd+W, Cmd+F, …). The accelerators are released then too.
+    #[cfg(test)]
     pub(crate) fn native_menu_inputs(&self) -> Option<NativeMenuInputs> {
+        self.native_menu_inputs_with_lists(self.window_list(), self.arrangement_list())
+    }
+
+    fn native_menu_inputs_with_lists(
+        &self,
+        windows: Vec<(usize, String)>,
+        arrangements: Vec<(crate::arrangements::ArrangementId, String)>,
+    ) -> Option<NativeMenuInputs> {
         let focused = self.focused_window()?;
         let mut state = focused.menu_state();
-        state.windows = self.window_list();
-        state.arrangements = self.arrangement_list();
+        state.windows = windows;
+        state.arrangements = arrangements;
         let settings_focused = self
             .settings_window
             .as_ref()

@@ -68,13 +68,22 @@ graph TB
     L4 --> L5
     L5 --> L6
 
-    style L0 fill:#1a237e,stroke:#3f51b5,stroke-width:2px,color:#ffffff
-    style L1 fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style L2 fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
-    style L3 fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
-    style L4 fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
-    style L5 fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
-    style L6 fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+
+    classDef database fill:#1a237e,stroke:#3f51b5,stroke-width:2px,color:#ffffff
+    classDef data fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
+    classDef external fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
+    classDef neutral fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
+    classDef primary fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
+    classDef warning fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
+    classDef active fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+
+    class L0 database
+    class L1 data
+    class L2 external
+    class L3 neutral
+    class L4 primary
+    class L5 warning
+    class L6 active
 ```
 
 > **Note:** Par-term supports two independent custom shaders: a **background shader** for post-processing effects and a **cursor shader** for cursor-specific effects (trails, glows). In background-only mode (the default), the background shader generates a background effect and terminal content is composited cleanly on top of it. In full-content mode, or whenever the cursor shader is active, terminal content (cells, inline graphics, overlays) is first rendered to an intermediate texture, then processed by the background shader (if enabled), then by the cursor shader (if enabled), so the shader effect applies to the complete terminal content. The egui UI layer is always rendered after all shaders to remain unaffected.
@@ -205,11 +214,18 @@ graph LR
     Blend --> Surface
     Surface --> Compositor
 
-    style Shader fill:#e65100,stroke:#ff9800,stroke-width:2px,color:#ffffff
-    style Wrapper fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Blend fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
-    style Surface fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Compositor fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
+
+    classDef primary fill:#e65100,stroke:#ff9800,stroke-width:2px,color:#ffffff
+    classDef data fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
+    classDef external fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
+    classDef active fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+    classDef neutral fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
+
+    class Shader primary
+    class Wrapper data
+    class Blend external
+    class Surface active
+    class Compositor neutral
 ```
 
 **Key points:**
@@ -364,10 +380,16 @@ graph TB
     Terminal --> Composite
     Composite --> Output
 
-    style Shader fill:#e65100,stroke:#ff9800,stroke-width:2px,color:#ffffff
-    style Terminal fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Composite fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
-    style Output fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+
+    classDef primary fill:#e65100,stroke:#ff9800,stroke-width:2px,color:#ffffff
+    classDef data fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
+    classDef external fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
+    classDef active fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+
+    class Shader primary
+    class Terminal data
+    class Composite external
+    class Output active
 ```
 
 #### Full Content Mode
@@ -390,9 +412,14 @@ graph TB
     Terminal --> Shader
     Shader --> Output
 
-    style Terminal fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Shader fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
-    style Output fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+
+    classDef data fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
+    classDef primary fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
+    classDef active fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+
+    class Terminal data
+    class Shader primary
+    class Output active
 ```
 
 ## Writing Custom Shaders

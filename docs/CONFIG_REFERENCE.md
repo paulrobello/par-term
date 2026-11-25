@@ -104,9 +104,9 @@ field uses its documented default value.
 | `font_ranges` | `array` | `[]` | Custom font mappings for Unicode ranges; each entry: `{start, end, font_family}` | YAML only |
 | `line_spacing` | `f32` | `1.0` | Line height multiplier (1.0=tight, 1.5=spacious) | Appearance › Text & Fonts › Fonts |
 | `char_spacing` | `f32` | `1.0` | Character width multiplier | Appearance › Text & Fonts › Fonts |
-| `enable_text_shaping` | `bool` | `true` | Enable HarfBuzz text shaping for ligatures and complex scripts | YAML only |
-| `enable_ligatures` | `bool` | `true` | Render font ligatures (requires `enable_text_shaping`) | YAML only |
-| `enable_kerning` | `bool` | `true` | Apply kerning adjustments (requires `enable_text_shaping`) | YAML only |
+| `enable_text_shaping` | `bool` | `true` | Reserved — accepted in config but currently has **no effect**: the renderer ignores it and always shapes text with default HarfBuzz options. A no-op to set. | YAML only |
+| `enable_ligatures` | `bool` | `true` | Reserved — accepted in config but currently has **no effect** (shaping always uses default options). | YAML only |
+| `enable_kerning` | `bool` | `true` | Reserved — accepted in config but currently has **no effect** (shaping always uses default options). | YAML only |
 
 > **v0.30.0:** The following rendering fields are now internally grouped under a `FontRenderingConfig` sub-struct. Existing YAML configs are fully backward-compatible.
 
@@ -281,9 +281,12 @@ Override shader settings per-file. Keys are shader filenames (without path).
 | Field | Type | Default | Description | Settings |
 |-------|------|---------|-------------|--------|
 | `scrollback_lines` | `usize` | `10000` | Maximum scrollback buffer size in lines | Advanced › Terminal Emulation › Scrollback |
+| `compact_scrollback` | `bool` | `false` | Omit trailing default blank cells from newly stored history rows. Wrapped rows retain their full width. Existing history is not rewritten. | Advanced › Terminal Emulation › Scrollback |
+| `xterm_resize_reflow` | `bool` | `false` | Reflow wrapped lines like xterm.js on resize: lines re-wrap when the pane narrows and scrollback lines return when the pane grows. Default keeps par-term's legacy resize (new width, no reflow). Applies to terminals created after the setting, and live to running panes via config reload. Reflowing large scrollback is a per-resize cost — see [SCROLLBACK.md](features/SCROLLBACK.md) | Advanced › Terminal Emulation › Scrollback |
 | `unicode_version` | `enum` | `auto` | Unicode width table version: `unicode9`, `unicode10`, `unicode11`, `unicode12`, `unicode13`, `unicode14`, `unicode15`, `unicode15_1`, `unicode16`, `auto` (no underscore before the digit) | Advanced › Terminal Emulation › Unicode |
 | `ambiguous_width` | `enum` | `narrow` | East Asian Ambiguous character width: `narrow`, `wide` | Advanced › Terminal Emulation › Unicode |
 | `normalization_form` | `enum` | `NFC` | Unicode normalization: `NFC`, `NFD`, `NFKC`, `NFKD`, `none` (uppercase — this enum has no `rename_all`) | Advanced › Terminal Emulation › Unicode |
+| `codepoint_emoji_widths` | `bool` | `false` | Count emoji width per code point (wcwidth-style) instead of the default cluster mode, so hosts that count wcwidth per code point agree with the grid | Advanced › Terminal Emulation › Unicode |
 
 ---
 
@@ -736,8 +739,8 @@ See [PROFILES.md](features/PROFILES.md) for full documentation.
 
 | Field | Type | Default | Description | Settings |
 |-------|------|---------|-------------|--------|
-| `mux_session_name` | `string?` | `null` | par-mux session to create-or-attach when this profile opens. Detaching drops the socket; the session keeps running in the daemon. No spaces, quotes, or backslashes |  |
-| `mux_session_patterns` | `string[]` | `[]` | Glob patterns (e.g. `work-*`, `PARMux`) matched against the par-mux session name when the window attaches (session picker, profile auto-connect, or `mux_auto_attach`) to switch to this profile |  |
+| `mux_session_name` | `string?` | `null` | par-mux session to create-or-attach when this profile opens. Detaching drops the socket; the session keeps running in the daemon. No spaces, quotes, or backslashes | Profiles › Profiles (profile editor, Session sub-tab) |
+| `mux_session_patterns` | `string[]` | `[]` | Glob patterns (e.g. `work-*`, `PARMux`) matched against the par-mux session name when the window attaches (session picker, profile auto-connect, or `mux_auto_attach`) to switch to this profile | Profiles › Profiles (profile editor, Auto-Switch sub-tab) |
 | `use_mux_by_default` | `bool?` | `null` | Per-profile override of the global default: `false` keeps this profile's tabs local shells even when new tabs run in par-mux by default; absent inherits the global `use_mux_by_default` | Sessions › par-mux › par-mux |
 
 Dynamic profiles can be fetched from remote URLs:
@@ -769,6 +772,28 @@ dynamic_profile_sources:
 | `log_level` | `enum` | `warn` | Debug log verbosity: `off`, `error`, `warn`, `info`, `debug`, `trace`. Overrides the RUST_LOG environment variable; overridden by the --log-level CLI flag | Advanced › Logging › Debug Logging |
 
 ---
+
+## Internal State Keys
+
+par-term writes these keys to `config.yaml` itself; Settings does not show them, and hand edits are overwritten. Two of them (`pane_backgrounds`, `collapsed_settings_sections`) have rows in the tables above. The rest:
+
+| Field | Type | Default | Description | Settings |
+|-------|------|---------|-------------|--------|
+| `last_working_directory` | `string?` | `null` | Working directory recorded on exit for `startup_directory_mode: previous` | Internal |
+| `last_download_directory` | `string?` | `null` | Directory recorded after a download | Internal |
+| `last_update_check` | `string?` | `null` | Timestamp of the last update check | Internal |
+| `last_notified_version` | `string?` | `null` | Suppresses a repeat update notification | Internal |
+| `skipped_version` | `string?` | `null` | Set by Skip This Version; shown and cleared on General › Updates | Internal |
+| `shader_install_prompt` | `enum` | `ask` | State of the first-run shader install prompt: `ask`, `never`, `installed` | Internal |
+| `shell_integration_state` | `enum` | `ask` | State of the shell integration install prompt: `ask`, `never`, `installed` | Internal |
+| `agent_skill_state` | `enum` | `ask` | State of the agent skill install prompt: `ask`, `never`, `installed` | Internal |
+| `integration_versions` | `struct` | (empty) | Installed integration versions, per integration | Internal |
+| `insecure_trigger_names` | `list` | `[]` | Computed at load, never serialized | Internal |
+| `unaccepted_risk_trigger_names` | `list` | `[]` | Computed at load, never serialized | Internal |
+| `shader_configs` | `map` | `{}` | Per-shader overrides, edited through each shader's controls | Internal |
+| `cursor_shader_configs` | `map` | `{}` | Per-cursor-shader overrides, edited through each shader's controls | Internal |
+
+See [SETTINGS.md](features/SETTINGS.md) "Internal keys" for the same list in the generated reference.
 
 ## Related Documentation
 

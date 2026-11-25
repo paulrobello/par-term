@@ -75,7 +75,12 @@ impl WindowState {
 
             // Build and set title
             let title = title_parts.join(" ");
-            window.set_title(&title);
+            // Setting the title is an AppKit call that wakes the event loop,
+            // and this runs on every iteration, so it is skipped while the
+            // title is unchanged.
+            if window.title() != title {
+                window.set_title(&title);
+            }
         }
     }
 

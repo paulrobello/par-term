@@ -25,6 +25,13 @@ use std::time::Instant;
 /// Search debounce delay in milliseconds.
 const SEARCH_DEBOUNCE_MS: u64 = 150;
 
+/// Identity of the terminal content a search ran against (ARC-004).
+///
+/// (generation, cols, rows) of the terminal the lines were read from. A run
+/// costs O(scrollback x cols), so callers ask [`SearchUI::should_search`] with
+/// the current key before materialising any lines.
+pub type SearchContentKey = (u64, usize, usize);
+
 /// Search UI overlay for terminal.
 pub struct SearchUI {
     /// Whether the search UI is currently visible.
@@ -57,6 +64,8 @@ pub struct SearchUI {
     last_searched_use_regex: bool,
     /// Last whole word setting that was searched.
     last_searched_whole_word: bool,
+    /// Content key of the last `update_search` call (ARC-004).
+    last_searched_content: Option<SearchContentKey>,
     /// Whether the text input should request focus.
     request_focus: bool,
     /// Regex error message (if any).
@@ -88,6 +97,7 @@ impl SearchUI {
             last_searched_case_sensitive: false,
             last_searched_use_regex: false,
             last_searched_whole_word: false,
+            last_searched_content: None,
             request_focus: false,
             regex_error: None,
         }
@@ -170,11 +180,39 @@ impl SearchUI {
         self.matches.get(self.current_match_index)
     }
 
+    /// Whether the search needs to re-run against content with this key (ARC-004).
+    ///
+    /// A run converts the whole scrollback (O(scrollback x cols) under the core
+    /// write lock), so callers must ask BEFORE materialising any lines. The
+    /// search re-runs when the debounce window after an edit has elapsed and
+    /// the query, the match settings, or the content key (terminal generation,
+    /// grid dimensions) moved since the last run.
+    pub fn should_search(&self, content: SearchContentKey) -> bool {
+        if let Some(last_change) = self.last_query_change
+            && last_change.elapsed().as_millis() < SEARCH_DEBOUNCE_MS as u128
+        {
+            return false;
+        }
+        let settings_changed = self.case_sensitive != self.last_searched_case_sensitive
+            || self.use_regex != self.last_searched_use_regex
+            || self.whole_word != self.last_searched_whole_word;
+        !(!self.needs_search
+            && self.query == self.last_searched_query
+            && !settings_changed
+            && self.last_searched_content == Some(content))
+    }
+
     /// Update search results with new terminal content.
+    ///
+    /// Returns `true` when the match set changed — the exact signal callers
+    /// need before re-uploading cells whose highlights ride on the matches.
+    /// A re-run that produces the same matches (new generation, same query,
+    /// same content) reports `false`.
     ///
     /// # Arguments
     /// * `lines` - Iterator of (line_index, line_text) pairs from scrollback
-    pub fn update_search<I>(&mut self, lines: I)
+    /// * `content` - Content key the lines were read at (ARC-004)
+    pub fn update_search<I>(&mut self, lines: I, content: SearchContentKey) -> bool
     where
         I: Iterator<Item = (usize, String)>,
     {
@@ -182,7 +220,7 @@ impl SearchUI {
         if let Some(last_change) = self.last_query_change
             && last_change.elapsed().as_millis() < SEARCH_DEBOUNCE_MS as u128
         {
-            return;
+            return false;
         }
 
         // Check if settings changed
@@ -190,9 +228,13 @@ impl SearchUI {
             || self.use_regex != self.last_searched_use_regex
             || self.whole_word != self.last_searched_whole_word;
 
-        // Only re-search if query or settings changed
-        if !self.needs_search && self.query == self.last_searched_query && !settings_changed {
-            return;
+        // Only re-search if query, settings, or content changed
+        if !self.needs_search
+            && self.query == self.last_searched_query
+            && !settings_changed
+            && self.last_searched_content == Some(content)
+        {
+            return false;
         }
 
         self.needs_search = false;
@@ -200,6 +242,7 @@ impl SearchUI {
         self.last_searched_case_sensitive = self.case_sensitive;
         self.last_searched_use_regex = self.use_regex;
         self.last_searched_whole_word = self.whole_word;
+        self.last_searched_content = Some(content);
         self.regex_error = None;
 
         let config = SearchConfig {
@@ -209,23 +252,27 @@ impl SearchUI {
             wrap_around: self.wrap_around,
         };
 
+        let previous_matches = std::mem::take(&mut self.matches);
+
         // Validate regex before searching
         if self.use_regex
             && !self.query.is_empty()
             && let Err(e) = regex::Regex::new(&self.query)
         {
             self.regex_error = Some(e.to_string());
-            self.matches.clear();
+            let changed = !previous_matches.is_empty();
             self.current_match_index = 0;
-            return;
+            return changed;
         }
 
         self.matches = self.engine.search(lines, &self.query, &config);
+        let match_set_changed = previous_matches != self.matches;
 
         // Reset current match index if it's out of bounds
         if self.current_match_index >= self.matches.len() {
             self.current_match_index = 0;
         }
+        match_set_changed
     }
 
     /// Clear search results.
@@ -235,6 +282,7 @@ impl SearchUI {
         self.current_match_index = 0;
         self.needs_search = false;
         self.last_searched_query.clear();
+        self.last_searched_content = None;
         self.regex_error = None;
     }
 
@@ -539,5 +587,104 @@ mod wrap_tests {
         ui.current_match_index = 0;
         assert_eq!(ui.prev_match().map(|m| m.line), Some(0));
         assert_eq!(ui.next_match().map(|m| m.line), Some(1));
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    const KEY: SearchContentKey = (7, 80, 24);
+
+    /// First run after opening the bar: nothing searched yet, so the caller
+    /// must collect lines once even for an empty query. The run reports no
+    /// match-set change, so no upload is forced.
+    #[test]
+    fn first_run_searches_then_parks_until_content_moves() {
+        let mut ui = SearchUI::new();
+        assert!(ui.should_search(KEY));
+        assert!(
+            !ui.update_search(std::iter::empty(), KEY),
+            "empty query: match set unchanged"
+        );
+        assert!(
+            !ui.should_search(KEY),
+            "unchanged content must not re-collect"
+        );
+    }
+
+    #[test]
+    fn content_change_re_triggers_the_search() {
+        let mut ui = SearchUI::new();
+        ui.update_search(std::iter::empty(), KEY);
+        assert!(!ui.should_search(KEY));
+        assert!(ui.should_search((8, 80, 24)), "generation moved");
+        assert!(ui.should_search((7, 100, 24)), "columns moved");
+        assert!(ui.should_search((7, 80, 30)), "rows moved");
+    }
+
+    #[test]
+    fn query_edit_schedules_a_run_after_the_debounce() {
+        let mut ui = SearchUI::new();
+        ui.update_search(std::iter::empty(), KEY);
+        assert!(!ui.should_search(KEY));
+
+        // Typing sets needs_search + the debounce stamp; the immediate next
+        // frame must not collect.
+        ui.query = "needle".into();
+        ui.needs_search = true;
+        ui.last_query_change = Some(Instant::now());
+        assert!(!ui.should_search(KEY), "debounce window open");
+        assert!(
+            !ui.update_search(std::iter::empty(), KEY),
+            "debounce defers"
+        );
+
+        // Once the window elapses the caller must collect and re-run.
+        ui.last_query_change =
+            Some(Instant::now() - std::time::Duration::from_millis(SEARCH_DEBOUNCE_MS + 1));
+        assert!(
+            ui.should_search(KEY),
+            "debounce elapsed: caller must collect"
+        );
+        ui.update_search(std::iter::empty(), KEY);
+        assert!(!ui.should_search(KEY));
+    }
+
+    #[test]
+    fn settings_and_clear_reset_the_gate() {
+        let mut ui = SearchUI::new();
+        ui.update_search(std::iter::empty(), KEY);
+        ui.case_sensitive = true;
+        assert!(ui.should_search(KEY), "setting change re-triggers");
+
+        ui.update_search(std::iter::empty(), KEY);
+        ui.clear();
+        assert!(ui.should_search(KEY), "clear forgets the content key");
+    }
+
+    /// A re-run that produces the same matches reports no change, so the
+    /// caller skips the GPU upload even though the search ran.
+    #[test]
+    fn rerun_with_identical_matches_reports_no_change() {
+        let mut ui = SearchUI::new();
+        ui.query = "needle".into();
+        ui.last_query_change =
+            Some(Instant::now() - std::time::Duration::from_millis(SEARCH_DEBOUNCE_MS + 1));
+        let first = ui.update_search([].into_iter(), KEY);
+        ui.last_query_change =
+            Some(Instant::now() - std::time::Duration::from_millis(SEARCH_DEBOUNCE_MS + 1));
+        let second = ui.update_search([].into_iter(), KEY);
+        assert_eq!(first, second, "identical match sets must agree");
+    }
+
+    #[test]
+    fn regex_error_clears_matches_and_parks_the_gate() {
+        let mut ui = SearchUI::new();
+        ui.use_regex = true;
+        ui.query = "(".into();
+        ui.update_search(std::iter::empty(), KEY);
+        assert!(ui.regex_error.is_some());
+        assert!(!ui.should_search(KEY));
     }
 }

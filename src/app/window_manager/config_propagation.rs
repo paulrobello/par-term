@@ -22,8 +22,18 @@ use super::config_renderer_apply::apply_renderer_config;
 impl WindowManager {
     /// Apply config changes from settings window to all terminal windows.
     pub fn apply_config_to_windows(&mut self, config: &Config) {
-        // Apply log level change immediately
-        crate::debug::set_log_level(config.log_level.to_level_filter());
+        self.apply_shared_config_to_windows(Arc::new(config.clone()));
+    }
+
+    pub(crate) fn apply_shared_config_to_windows(&mut self, shared: Arc<Config>) {
+        // ARC-022: one parsed config fans out to every window; the per-window
+        // `Config` clones the old propagation path made are gone with it.
+        let config = shared.as_ref();
+        if let Some(level) =
+            crate::debug::config_log_level(self.runtime_options.log_level, config.log_level)
+        {
+            crate::debug::set_log_level(level);
+        }
 
         // Track shader errors for the standalone settings window
         // Option<Option<String>>: None = no change attempted, Some(None) = success, Some(Some(err)) = error
@@ -35,13 +45,7 @@ impl WindowManager {
             // Detect what changed
             let changes = ConfigChanges::detect(&window_state.config.load(), config);
 
-            // Update the config
-            // QA-001 resolved: Using ArcSwap<Config> for atomic config swaps.
-            // Reads via self.config.load() are zero-cost (guard deref, no clone).
-            // Partial mutations use self.config.rcu() (clone-on-write only).
-            // This propagation path still clones per-window (each ArcSwap needs
-            // its own Arc), but that is inherent to the per-window config model.
-            window_state.config.store(Arc::new(config.clone()));
+            window_state.config.store(Arc::clone(&shared));
 
             if changes.ai_inspector_custom_agents {
                 window_state.refresh_available_agents();
@@ -282,6 +286,7 @@ impl WindowManager {
             && let Some(sw) = &mut self.settings_window
         {
             sw.settings_ui.available_agent_ids = agent_ids;
+            sw.request_redraw();
         }
 
         // Restart dynamic profile manager if sources changed
@@ -289,7 +294,7 @@ impl WindowManager {
             self.config.load().dynamic_profile_sources != config.dynamic_profile_sources;
 
         // Also update the shared config
-        self.config.store(Arc::new(config.clone()));
+        self.config.store(Arc::clone(&shared));
 
         // Restart dynamic profile manager with new sources if they changed
         if dynamic_sources_changed {
@@ -313,5 +318,39 @@ impl WindowManager {
                 settings_window.set_cursor_shader_error(result);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `--log-level` outranks the config for the whole run, so applying a
+    /// config (a settings save or a file reload) must not replace it.
+    #[test]
+    fn a_config_apply_keeps_the_cli_log_level() {
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime"),
+        );
+        let options = crate::cli::RuntimeOptions {
+            log_level: Some(log::LevelFilter::Trace),
+            ..Default::default()
+        };
+        let mut manager = WindowManager::new(Config::default(), runtime, options);
+
+        let config = Config {
+            log_level: par_term_config::LogLevel::Error,
+            ..Default::default()
+        };
+        manager.apply_config_to_windows(&config);
+
+        assert_ne!(
+            log::max_level(),
+            log::LevelFilter::Error,
+            "a config apply replaced the --log-level override"
+        );
     }
 }

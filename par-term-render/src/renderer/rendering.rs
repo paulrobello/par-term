@@ -3,8 +3,6 @@
 //
 //   split_layout.rs   — Split-pane geometry (render_split_panes_with_data)
 //   separator_draw.rs — Separator-mark draw calls; QA-001 and QA-008 affect this area
-//
-// Tracking: Issue ARC-009 in AUDIT.md.
 
 // ARC-004: `render_split_panes` used to end every pane in its own `queue.submit`.
 // Panes are now built in one pass and drawn from a single command encoder — one
@@ -36,8 +34,7 @@
 // fill quad, its own separator rows and its own cursor overlay slots.
 // `begin_pane_batch` sums `pane_instance_capacity` over the frame's panes, keeps
 // the single-grid requirement as a floor, and grows the buffers when needed. The
-// emitters' bounds guards drop instances silently, so a build that reaches the cap
-// logs an error (once per allocation) instead of quietly losing content.
+// emitters use slot-local bounds so a pane cannot overwrite its neighbors.
 //
 // Not measured: verifying the frame-rate effect needs a full workspace build, which
 // this change was not able to run. No speedup is claimed.
@@ -69,6 +66,7 @@ struct PaneBatchSettings {
     text_capacity: usize,
     skip_background_image: bool,
     fill_default_bg_cells: bool,
+    background: Option<(wgpu::Color, bool)>,
 }
 
 /// The pane content of one composited frame.
@@ -112,7 +110,7 @@ impl Renderer {
                 pane.scroll_offset,
                 pane.grid_size.1,
                 total_lines,
-                &pane.marks,
+                pane.marks,
                 &pane.viewport,
             );
         } else if pane.viewport.focused {
@@ -133,13 +131,16 @@ impl Renderer {
 
         // `scratch` is declared outside the loop so its capacity is preserved
         // across iterations, avoiding a per-pane heap allocation.
+        let stipple =
+            self.cell_renderer.link_underline_style == par_term_config::LinkUnderlineStyle::Stipple;
+        let cell_width = self.cell_width();
         let mut scratch: Vec<SeparatorMark> = Vec::new();
         let mut prepared = Vec::with_capacity(panes.len());
         for (index, pane) in panes.iter().enumerate() {
             self.update_pane_scrollbar(index, pane);
             fill_visible_separator_marks(
                 &mut scratch,
-                &pane.marks,
+                pane.marks,
                 pane.scrollback_len,
                 pane.scroll_offset,
                 pane.grid_size.1,
@@ -159,12 +160,21 @@ impl Renderer {
                     fill_default_bg_cells: settings.fill_default_bg_cells,
                     separator_marks: &scratch,
                     pane_background: pane.background.as_ref(),
+                    overlay_applied: pane.overlay_applied,
                 },
+                pane_instance_capacity(
+                    pane.grid_size.0,
+                    pane.grid_size.1,
+                    scratch.len(),
+                    cell_width,
+                    stipple,
+                ),
+                Some(pane.cells),
             )?);
         }
 
         self.cell_renderer
-            .draw_prepared_panes(target_view, &prepared);
+            .draw_prepared_panes(target_view, &prepared, settings.background);
         Ok(())
     }
 
@@ -175,10 +185,12 @@ impl Renderer {
     /// background reads it from disk, and holding the drawable across that read
     /// would stall presentation.
     fn preload_pane_backgrounds(&mut self, panes: &[PaneRenderInfo<'_>]) {
-        for pane in panes.iter() {
+        self.cell_renderer.retain_pane_backgrounds(panes);
+        let limit = self.size.width.max(self.size.height).max(1);
+        for pane in panes {
             if let Some(ref bg) = pane.background
                 && let Some(ref path) = bg.image_path
-                && let Err(e) = self.cell_renderer.load_pane_background(path)
+                && let Err(e) = self.cell_renderer.load_pane_background(path, limit)
             {
                 log::error!("Failed to load pane background '{}': {}", path, e);
             }
@@ -215,10 +227,24 @@ impl Renderer {
             self.cursor_shader_renderer.is_some() && !self.cursor_shader_disabled_for_alt_screen;
 
         // Instance-buffer capacity this frame's panes need, all resident at once.
+        let stipple =
+            self.cell_renderer.link_underline_style == par_term_config::LinkUnderlineStyle::Stipple;
         let (batch_bg_capacity, batch_text_capacity) =
             panes.iter().fold((0usize, 0usize), |(bg, text), pane| {
-                let (pane_bg, pane_text) =
-                    pane_instance_capacity(pane.grid_size.0, pane.grid_size.1);
+                let start = pane.scrollback_len.saturating_sub(pane.scroll_offset);
+                let end = start + pane.grid_size.1;
+                let separators = pane
+                    .marks
+                    .iter()
+                    .filter(|m| (start..end).contains(&m.line))
+                    .count();
+                let (pane_bg, pane_text) = pane_instance_capacity(
+                    pane.grid_size.0,
+                    pane.grid_size.1,
+                    separators,
+                    self.cell_width(),
+                    stipple,
+                );
                 (bg + pane_bg, text + pane_text)
             });
 
@@ -312,6 +338,7 @@ impl Renderer {
                     text_capacity: batch_text_capacity,
                     skip_background_image: true, // Shader handles background
                     fill_default_bg_cells: false, // Shader shows through default-bg cells
+                    background: None,
                 },
             )?;
 
@@ -335,6 +362,10 @@ impl Renderer {
 
         // If custom shader is enabled, render it to the content target
         // (the shader's render pass will handle clearing the target)
+        let draw_global_background =
+            !has_custom_shader && panes.iter().all(|pane| pane.background.is_none());
+        let has_background_image =
+            draw_global_background && self.cell_renderer.pipelines.bg_image_bind_group.is_some();
         if let Some(ref mut custom_shader) = self.custom_shader_renderer {
             if !populate_terminal_intermediate_texture {
                 // Background-only mode without auto-dim: clear intermediate texture
@@ -355,49 +386,7 @@ impl Renderer {
                 !use_cursor_shader, // Apply opacity only when not chaining to cursor shader
                 clear_color,
             )?;
-        } else {
-            // No custom shader - just clear the content target with background color
-            let mut encoder = self.cell_renderer.device().create_command_encoder(
-                &wgpu::CommandEncoderDescriptor {
-                    label: Some("split pane clear encoder"),
-                },
-            );
-
-            {
-                let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("surface clear pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: content_view,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(clear_color),
-                            store: wgpu::StoreOp::Store,
-                        },
-                        depth_slice: None,
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-            }
-
-            self.cell_renderer
-                .queue()
-                .submit(std::iter::once(encoder.finish()));
         }
-
-        // Render background image (full-screen, after shader but before panes)
-        // Skip if custom shader is handling the background.
-        // Also skip if any pane has a per-pane background configured -
-        // per-pane backgrounds are rendered individually in render_pane_to_view.
-        let any_pane_has_background = panes.iter().any(|p| p.background.is_some());
-        let has_background_image = if !has_custom_shader && !any_pane_has_background {
-            self.cell_renderer
-                .render_background_only(content_view, false)?
-        } else {
-            false
-        };
 
         // In full content mode, panes were already rendered to the shader's intermediate
         // texture and the shader output includes the processed terminal content.
@@ -415,6 +404,8 @@ impl Renderer {
                     skip_background_image: has_background_image || has_custom_shader,
                     // Only fill gaps in bg-image mode; shader shows through
                     fill_default_bg_cells: has_background_image,
+                    background: (!has_custom_shader)
+                        .then_some((clear_color, draw_global_background)),
                 },
             )?;
 
@@ -559,20 +550,27 @@ impl Renderer {
             egui_data,
             force_egui_opaque,
         } = params;
-        // Check if we need to render
+        // ARC-003: the two frame kinds, stated explicitly. A content-dirty
+        // frame composites everything. An overlay-only frame — clean cells but
+        // egui output present — still composites and presents, because the
+        // swapchain retains only the last presented frame; the old clean-frame
+        // skip was unreachable on the live path since the caller always passes
+        // egui data once egui initialises. What makes a clean frame cheap is
+        // the per-pane build cache: unchanged panes skip both the build and
+        // the upload inside `composite_panes`.
         let force_render = self.needs_continuous_render();
         if !self.dirty && !force_render && egui_data.is_none() {
             if !self.was_frame_skipped {
-                log::info!(
-                    "render gate: frames paused (clean) — content changes now reach the \
-                     screen only when another invalidation fires (card 01a198054b5d)"
+                log::debug!(
+                    "render gate: frames paused (clean, no overlay) — content changes \
+                     reach the screen only when another invalidation fires"
                 );
                 self.was_frame_skipped = true;
             }
             return Ok(false);
         }
         if self.was_frame_skipped {
-            log::info!(
+            log::debug!(
                 "render gate: frames resumed (dirty={} force={}) — first repaint after a \
                  paused stretch",
                 self.dirty,
@@ -591,7 +589,7 @@ impl Renderer {
                 if let Some((mut output, ctx)) = egui_data {
                     self.apply_egui_texture_deltas(&mut output, ctx);
                 }
-                return Err(crate::error::RenderError::Surface(format!("{other:?}")).into());
+                return Err(crate::error::RenderError::Surface(other).into());
             }
         };
         let surface_view = surface_texture

@@ -27,10 +27,59 @@ impl WindowState {
         let Some(transport) = &self.tmux_state.transport else {
             return;
         };
-        if transport.submit_job(MuxJob::DiscoverWindow(window_id)) {
+        if transport
+            .submit_job(MuxJob::DiscoverWindow(window_id))
+            .is_ok()
+        {
             self.tmux_state.mux_discoveries_in_flight += 1;
         } else {
             log::warn!("par-mux: could not queue discovery for window @{window_id}");
+        }
+    }
+
+    /// Queue one reply-needing command on the send worker as a
+    /// [`MuxJob::Query`] job (QA-015): the worker waits out the daemon
+    /// reply, and the drain runs `complete` with it — even on a quiet
+    /// connection, since the drain's job-result applier runs before the
+    /// quiet-daemon early return. A refused queue (worker gone, outbox
+    /// full) is a `warn` log and a dropped completion: the outbox-full
+    /// case is the unresponsive-toast's territory, and a worker-gone case
+    /// belongs to the detach/session-end messaging.
+    pub(crate) fn queue_deferred_mux_command(
+        &mut self,
+        command: impl Into<String>,
+        complete: impl FnOnce(&mut WindowState, &std::io::Result<Vec<String>>) + Send + 'static,
+    ) {
+        let command = command.into();
+        if self.tmux_state.transport.is_none() {
+            return;
+        }
+        let refusal = {
+            let transport = self.tmux_state.transport.as_ref().unwrap_or_else(|| {
+                unreachable!("presence checked above");
+            });
+            transport
+                .submit_job(MuxJob::Query {
+                    command: command.clone(),
+                    complete: Box::new(complete),
+                })
+                .err()
+        };
+        match refusal {
+            None => self.tmux_state.mux_queries_in_flight += 1,
+            // The send worker refused the job (no worker, full outbox): the
+            // user-visible action did not land — surface it through the
+            // same error channel the inline path's fail-fast used (UX.md
+            // M6), the synthetic error standing in for the reply that
+            // never comes.
+            Some(MuxJob::Query { complete, .. }) => {
+                log::warn!("par-mux: send worker refused {command:?} — surfacing the failure");
+                let failure = Err(std::io::Error::other("mux send worker refused the command"));
+                complete(self, &failure);
+            }
+            // This helper only submits Query jobs; any other variant back
+            // on the refusal path is a transport-contract breach.
+            Some(_) => unreachable!("queue_deferred_mux_command submits only Query jobs"),
         }
     }
 
@@ -70,6 +119,22 @@ impl WindowState {
                         self.record_mux_error(format!("Upload of {} failed: {e}", path.display()))
                     }
                 },
+                MuxJobResult::Reply {
+                    command,
+                    complete,
+                    result,
+                } => {
+                    self.tmux_state.mux_queries_in_flight =
+                        self.tmux_state.mux_queries_in_flight.saturating_sub(1);
+                    // QA-015: the completion runs only while this window
+                    // still holds a transport — a reply that outlived its
+                    // view (a detach raced the reply, a reconnect replaced
+                    // the connection) belongs to the dead session.
+                    if self.tmux_state.transport.is_some() {
+                        crate::debug_trace!("MUX", "deferred reply for {command:?} landed");
+                        complete(self, &result);
+                    }
+                }
             }
         }
         applied
@@ -267,28 +332,25 @@ impl WindowState {
 
     /// Send a pane-move command; a non-empty reply that is not a new window
     /// id is an `%error` block (e.g. a daemon predating break/join-pane).
+    /// QA-015: queued on the send worker, the verdict applied by the drain.
     fn send_mux_move(&mut self, cmd: &str, what: &str) {
-        let Some(transport) = &self.tmux_state.transport else {
-            return;
-        };
-        match transport.send_command(cmd) {
+        let cmd = cmd.to_owned();
+        let what = what.to_owned();
+        self.queue_deferred_mux_command(cmd.clone(), move |ws, result| match result {
             Ok(body)
                 if body
                     .iter()
-                    .all(|l| l.trim().is_empty() || l.trim().starts_with('@')) =>
-            {
-                log::info!("MUX: {cmd}");
-            }
+                    .all(|l| l.trim().is_empty() || l.trim().starts_with('@')) => {}
             Ok(body) => {
                 let text = body.join("\n");
                 log::error!("par-mux {cmd} rejected: {text}");
-                self.record_mux_error(format!("par-mux: {what} failed — {text}"));
+                ws.record_mux_error(format!("par-mux: {what} failed — {text}"));
             }
             Err(e) => {
                 log::error!("par-mux {cmd} failed: {e}");
-                self.record_mux_error(format!("par-mux: {what} failed — {e}"));
+                ws.record_mux_error(format!("par-mux: {what} failed — {e}"));
             }
-        }
+        });
     }
 
     /// Request a `refresh-client -t %N` screen seed per pane, off the
@@ -302,7 +364,10 @@ impl WindowState {
         let Some(transport) = &self.tmux_state.transport else {
             return;
         };
-        if !transport.submit_job(MuxJob::SeedPanes(panes.to_vec())) {
+        if transport
+            .submit_job(MuxJob::SeedPanes(panes.to_vec()))
+            .is_err()
+        {
             log::warn!("par-mux: could not queue screen seeds for {panes:?}");
             return;
         }

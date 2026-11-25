@@ -7,7 +7,24 @@
 //! `config.osc52_clipboard` (default on) so a remote program can reach the
 //! local clipboard over a plain terminal/SSH session.
 
+use std::time::{Duration, Instant};
+
 use super::WindowState;
+
+/// Minimum interval between OSC 52 clipboard polls (SEC-014).
+///
+/// Each poll takes the pty mutex and a terminal read lock and clones the
+/// whole stored payload (bounded at 10 MB by the core). Polling every
+/// event-loop iteration paid that on every wake once any program had set the
+/// clipboard once; 50 ms keeps the bridge visually instant while cutting the
+/// per-iteration cost by an order of magnitude.
+const OSC52_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Whether an OSC 52 poll is due: it is when `last_poll` is `None` or older
+/// than [`OSC52_POLL_INTERVAL`]. Pure helper so the gating is unit-testable.
+fn osc52_poll_due(last_poll: Option<Instant>, now: Instant) -> bool {
+    last_poll.is_none_or(|t| now.duration_since(t) >= OSC52_POLL_INTERVAL)
+}
 
 /// The OSC 52 content to bridge for `tab`, read from the terminal the user
 /// is actually looking at.
@@ -35,6 +52,15 @@ impl WindowState {
         if !self.config.load().clipboard.osc52_clipboard {
             return;
         }
+
+        // SEC-014: probe the core at most once per interval. The probe takes
+        // locks and clones the whole stored OSC 52 payload; the interval
+        // bounds how often that cost is paid without a change-check first.
+        let now = Instant::now();
+        if !osc52_poll_due(self.focus_state.osc52_last_poll, now) {
+            return;
+        }
+        self.focus_state.osc52_last_poll = Some(now);
 
         let content = if let Some(tab) = self.tab_manager.active_tab() {
             polled_osc52_content(tab)
@@ -65,7 +91,8 @@ impl WindowState {
 
 #[cfg(test)]
 mod tests {
-    use super::polled_osc52_content;
+    use super::{osc52_poll_due, polled_osc52_content};
+    use std::time::{Duration, Instant};
 
     /// OSC 52 set-clipboard for `payload` (base64 data, BEL-terminated) —
     /// the wire form a pane program emits and the mirror's parser stores.
@@ -159,5 +186,28 @@ mod tests {
             .expect("tab terminal lock")
             .process_data(&osc52_set("cGxhaW4=")); // "plain"
         assert_eq!(polled_osc52_content(tab).as_deref(), Some("plain"));
+    }
+
+    /// SEC-014: the first tick polls, an immediate re-tick does not probe
+    /// again, and after the interval the probe is allowed. The gating helper
+    /// is pure; the real poll also writes the system clipboard, so the
+    /// throttle is exercised through it.
+    #[test]
+    fn osc52_poll_throttles_repeated_ticks() {
+        let t0 = Instant::now();
+        assert!(
+            osc52_poll_due(None, t0),
+            "the first tick must poll (no prior stamp)"
+        );
+        let t1 = t0 + Duration::from_millis(10);
+        assert!(
+            !osc52_poll_due(Some(t0), t1),
+            "a tick 10ms after the last poll must skip"
+        );
+        let t2 = t0 + Duration::from_millis(60);
+        assert!(
+            osc52_poll_due(Some(t0), t2),
+            "a tick past the interval must poll again"
+        );
     }
 }

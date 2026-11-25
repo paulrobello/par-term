@@ -12,7 +12,7 @@ This index is maintained by hand and is **not** enforced by CI — it is a navig
 - **Existing gate:** `make doc-check` validates documentation *links* — it runs `lychee` over every Markdown file and fails on broken relative paths and broken `#anchor` fragments. The check is local-only; CI does not run it.
 - **Not yet gated:** nothing diffs this index against `cargo doc`'s public-item list, so a renamed or newly added public type will not be flagged. Reviewers should spot-check coverage when public types change.
 - **Stable coverage:** the foundational crates (`par-term-config`, `par-term-fonts`, `par-term-input`, `par-term-keybindings`, `par-term-terminal`, `par-term-tmux`, `par-term-mux`, `par-term-update`, `par-term-acp`, `par-term-ssh`, `par-term-mcp`, `par-term-scripting`) are documented at the public-type level and are not pending reorganization.
-- **Intentionally non-exhaustive:** the `par-term-settings-ui` and `par-term-render` sections are deliberately left lighter. Both are blocked behind the ARC-001 (root-crate extraction) and ARC-002 (`WindowState` decomposition) migrations — their module layouts and public surfaces are expected to move. Rewriting these entries now would immediately drift. They will be (re)written once those refactor lands and the public surface settles.
+- **Rustdoc is the API reference.** This index is a navigation aid over the most-used entry points; for full signatures, generics, and trait impls, generate the rustdoc site with `make doc` and open `target/doc/par_term/index.html`. The `par-term-render` and `par-term-settings-ui` modules carry doc comments on their public items, so treat the generated pages as complete and this index as partial by design.
 
 ## Table of Contents
 
@@ -165,9 +165,7 @@ Configuration loading, saving, and type definitions for the terminal emulator. T
 | `resolve_cursor_shader_config(config, cache)` | Resolve a cursor shader config. |
 | `parse_shader_controls(source)` | Parse `//@control` annotations from GLSL source. |
 | `parse_shader_metadata(source: &str)` | Parse the embedded YAML metadata block out of background shader source text. |
-| `shader_metadata::parse_shader_metadata_from_file(path: &Path)` | Read a background shader file from disk and parse its embedded YAML metadata. Exported from the `shader_metadata` module. |
 | `parse_cursor_shader_metadata(source: &str)` | Parse the embedded YAML metadata block out of cursor shader source text. |
-| `shader_metadata::parse_cursor_shader_metadata_from_file(path: &Path)` | Read a cursor shader file from disk and parse its embedded YAML metadata. Exported from the `shader_metadata` module. |
 
 ### Profiles
 
@@ -335,7 +333,6 @@ Runtime-configurable keybinding registry.
 | Method | Description |
 |--------|-------------|
 | `KeybindingRegistry::from_config(bindings)` | Build a registry from the config `keybindings` list, skipping invalid entries. |
-| `KeybindingRegistry::lookup(event, mods)` | Look up the action name for a key event. |
 | `KeybindingRegistry::lookup_with_options(...)` | Look up with modifier remapping and physical key support. |
 
 ---
@@ -386,6 +383,49 @@ GPU-accelerated rendering engine: cell renderer, inline graphics, and custom sha
 | `compute_visible_separator_marks(...)` | Map absolute scrollback marks to screen rows for the current viewport. |
 | `SeparatorMark` | Re-export of `par_term_config::SeparatorMark`. |
 | `ScrollbackMark` | Re-export of `par_term_config::ScrollbackMark`. |
+
+### Renderer entry points
+
+`Renderer` is the frame-level facade the frontend drives. The multi-pane frame path is
+`render_split_panes`; everything else is state updates between frames plus the
+screenshot path.
+
+| Method | Purpose |
+|--------|---------|
+| `render_split_panes(SplitPanesRenderParams)` | Render one multi-pane frame; returns whether the surface was drawn to. The live path for every window. |
+| `take_screenshot(...)` | Render the pane tree offscreen and return pixels (ignores the dirty flag; no egui overlay). |
+| `update_cells(&[Cell])` / `clear_all_cells()` | Feed the single-terminal (non-pane) cell path. |
+| `update_graphics(...)` / `update_pane_graphics(...)` | Upload or refresh inline graphics (Sixel/iTerm2/Kitty) globally or for one pane. |
+| `clear_sixel_cache()` / `remove_sixel_texture(id)` / `sixel_cache_size()` | Manage the inline-graphic texture cache. |
+| `apply_egui_texture_deltas(...)` | Apply egui's font/atlas texture deltas before the overlay pass. |
+| `resize(PhysicalSize)` / `handle_scale_factor_change(f64)` | Resize the surface and reflow geometry. |
+| `reconfigure_surface()` / `reconfigure_after_display_change(w, h)` | Re-create or reconfigure the wgpu surface after display changes. |
+| `is_dirty()` / `mark_dirty()` | Dirty-flag accessors driving skip-if-clean behavior. |
+| `update_vsync_mode(...)` / `current_vsync_mode()` / `is_vsync_mode_supported(...)` | Query and change vsync. |
+| `update_font_antialias(bool)` / `update_font_hinting(bool)` / `update_font_thin_strokes(...)` / `update_minimum_contrast(f32)` | Apply font-quality settings without rebuilding. |
+| Layout accessors: `size()`, `grid_size()`, `cell_width()`, `cell_height()`, `content_offset_*()`, `content_inset_*()`, `set_content_offset_*()`, `set_egui_*_inset()` | Geometry queries and the setters that recompute the grid; setters return the new grid size when it changed. |
+| Scrollbar helpers: `scrollbar_contains_point()`, `scrollbar_thumb_bounds()`, `scrollbar_track_contains_x()`, `scrollbar_mouse_y_to_scroll_offset()`, `scrollbar_mark_at_position(...)` | Hit-testing and scroll mapping for mouse-driven scrollbar interaction. |
+| `render_debug_overlay(&str)` | Draw debug text via the egui overlay. |
+
+### CellRenderer entry points
+
+`CellRenderer` does the drawing under `Renderer`. Its internal pane batch —
+`begin_pane_batch` → `prepare_pane` → `draw_prepared_panes` — is `pub(crate)`: the
+frontend never calls it directly, it goes through `render_split_panes`.
+`render_pane_to_view` is the public one-pane convenience that opens and closes its own
+batch, for offscreen or embedded uses.
+
+| Method | Purpose |
+|--------|---------|
+| `render_pane_to_view(view, PaneRenderViewParams)` | Render a single pane to a texture view in one call. |
+| `update_cells(&[Cell])` / `clear_all_cells()` | Replace the cached cells behind the glyph/instance path. |
+| `update_graphics(...)` | Upload inline-graphic textures. |
+| `update_cursor(...)`, `clear_cursor()`, `update_cursor_color(...)`, `update_cursor_text_color(...)`, `set_focused(bool)`, `update_unfocused_cursor_style(...)`, `update_cursor_guide(...)`, `update_cursor_shadow(...)`, `update_cursor_boost(...)`, `set_cursor_hidden_for_shader(bool)` | Cursor state and appearance updates. |
+| `set_background_image(...)`, `set_background(...)`, `update_background_image_opacity[_only](...)`, `has_background_image()`, `evict_pane_bg_uniform_cache()` | Pane background images and their caches. |
+| `get_background_as_channel_texture()`, solid-color helpers (`get_solid_color_as_clear()`, `create_solid_color_texture()`, ...) | Expose the background as an `iChannel` texture or clear color for shaders. |
+| `update_font_antialias(bool)` / `update_font_hinting(bool)` / `update_font_thin_strokes(...)` / `update_minimum_contrast(f32)` | Font-quality settings. |
+| `clear_glyph_cache()` | Empty the atlas; visible glyphs re-rasterize on the following frames. |
+| `device()` / `queue()` / `surface_format()` / `keep_text_opaque()` | GPU context accessors. |
 
 ---
 

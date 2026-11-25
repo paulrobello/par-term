@@ -166,7 +166,14 @@ impl Config {
         // of silently defaulting (the 2026-11-01 loss event, card
         // 01a19903da4f). Best-effort: a failed backup never blocks the save.
         backup_existing_config(&config_path, &Self::backup_path());
-        crate::atomic_save::save_yaml_atomic(&config_path, self)
+        // Serialize explicitly so the exact written bytes can be recorded as
+        // this process's own write (ARC-022): the shared watcher's echo guard
+        // needs the text, and `save_yaml_atomic` would keep it internal.
+        let yaml = serde_yaml_ng::to_string(self)?;
+        crate::atomic_save::save_string_atomic(&config_path, &yaml)?;
+        #[cfg(feature = "watcher")]
+        crate::watcher::record_own_write(&yaml);
+        Ok(())
     }
 
     /// Get the configuration file path.

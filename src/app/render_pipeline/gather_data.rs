@@ -28,6 +28,8 @@ impl WindowState {
             cache_generation,
             cache_scroll_offset,
             cache_cursor_pos,
+            cache_cursor_style,
+            cache_shader_cursor_style,
             cache_selection,
             cached_scrollback_len,
             cache_grid_dims,
@@ -54,19 +56,14 @@ impl WindowState {
                 t.active_cache().generation,
                 t.active_cache().scroll_offset,
                 t.active_cache().cursor_pos,
+                t.active_cache().cursor_style,
+                t.active_cache().shader_cursor_style,
                 t.active_cache().selection,
                 t.active_cache().scrollback_len,
                 t.active_cache().grid_dims,
                 t.active_cache().terminal_title.clone(),
                 t.active_mouse().hovered_url.clone(),
             )
-        };
-
-        // Check if shell has exited
-        let _is_running = if let Ok(term) = terminal.try_read() {
-            term.is_running()
-        } else {
-            true // Assume running if locked
         };
 
         // Extract terminal cells using the focused tab_snapshot helper.
@@ -83,6 +80,8 @@ impl WindowState {
             cache_generation,
             cache_scroll_offset,
             cache_cursor_pos,
+            cache_cursor_style,
+            cache_shader_cursor_style,
             cache_selection,
             cache_grid_dims,
             terminal: terminal.clone(),
@@ -131,7 +130,6 @@ impl WindowState {
             && let Some(pane) = pm.focused_pane_mut()
         {
             pane.cache.pane_cells = Some(std::sync::Arc::clone(&cells));
-            pane.cache.pane_cells_wrap_flags = wrap_flags.clone();
             pane.cache.pane_cells_generation = current_generation;
             pane.cache.pane_cells_scroll_offset = scroll_offset;
             pane.cache.pane_cells_selection = mouse_selection;
@@ -140,13 +138,29 @@ impl WindowState {
 
         let mut show_scrollbar = self.should_show_scrollbar();
 
-        let (scrollback_len, terminal_title, shell_lifecycle_events) = self
+        // ARC-001: one snapshot of the focused terminal feeds the gated
+        // scrollback-metadata sweep; on contention the cached values stand in.
+        let focused_snapshot = terminal
+            .try_read()
+            .ok()
+            .and_then(|term| term.try_frame_snapshot());
+        let metadata_gate = self
+            .tab_manager
+            .active_tab()
+            .map(|tab| tab.active_cache().pane_metadata_generation)
+            .unwrap_or(0);
+        let (scrollback_len, terminal_title, shell_lifecycle_events, metadata_gate) = self
             .collect_scrollback_state(
                 &terminal,
+                focused_snapshot.as_ref(),
                 current_cursor_pos,
                 cached_scrollback_len,
                 &cached_terminal_title,
+                metadata_gate,
             );
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.active_cache_mut().pane_metadata_generation = metadata_gate;
+        }
 
         // Fire CommandComplete alert sound for any finished commands.
         if shell_lifecycle_events.iter().any(|e| {
@@ -206,7 +220,9 @@ impl WindowState {
         if marks_override_scrollbar && scrollback_len > 0 && !has_multiple_panes {
             show_scrollbar = true;
         }
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
+        if !self.frame.cache_hit
+            && let Some(tab) = self.tab_manager.active_tab_mut()
+        {
             tab.active_cache_mut().pane_cells_wrap_flags = wrap_flags.clone();
         }
 

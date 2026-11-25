@@ -28,6 +28,10 @@ use super::WindowState;
 use super::budget_notifications::{
     budget_refusal_allowed, budget_refusal_message, budget_store_ordinal,
 };
+use super::notification_delivery::{
+    MAX_MESSAGE_CHARS, MAX_TITLE_CHARS, delivery_gate, log_notification_metadata,
+    truncate_ellipsized,
+};
 use crate::pane::PaneId;
 use crate::tab::TabId;
 use par_term_emu_core_rust::terminal::Urgency;
@@ -139,12 +143,16 @@ impl WindowState {
                 // try_lock: intentional — OSC notification polling in about_to_wait (sync loop).
                 // On miss: notifications are deferred to the next poll frame. Low risk; OSC
                 // notifications are informational and a one-frame delay is imperceptible.
-                // A read lock suffices here: `has_notifications`/`take_notifications` only
-                // require `&self` on `TerminalManager` (they lock the PTY/terminal internally).
-                if let Ok(term) = terminal.try_read()
-                    && term.has_notifications()
-                {
-                    for notif in term.take_notifications() {
+                // A read lock suffices here: the poll only requires `&self` on
+                // `TerminalManager` (it locks the PTY/terminal internally).
+                //
+                // One poll per pane covers OSC notifications and ENH-062 budget
+                // refusals, and returns without taking the terminal lock when the
+                // terminal's update generation has not moved since the last poll:
+                // nothing can be queued without output being processed.
+                if let Ok(term) = terminal.try_read() {
+                    let (notifications, refusals) = term.poll_notifications_and_budget_events();
+                    for notif in notifications {
                         notifications_to_send.push(CollectedNotification {
                             title: notif.title,
                             message: notif.message,
@@ -156,16 +164,7 @@ impl WindowState {
                             actions: notif.actions,
                         });
                     }
-                }
-
-                // ENH-062 budget refusals ride the same per-terminal poll:
-                // refused inline images/transfers surface instead of dropping
-                // silently. Drained even when OSC notifications are pending,
-                // so a refusal never waits behind an unrelated queue.
-                if let Ok(term) = terminal.try_read() {
-                    for refusal in term.take_budget_events() {
-                        budget_refusals.push((tab.id, refusal));
-                    }
+                    budget_refusals.extend(refusals.into_iter().map(|refusal| (tab.id, refusal)));
                 }
             }
         }
@@ -205,16 +204,12 @@ impl WindowState {
         osc_id: Option<String>,
         actions: Vec<String>,
     ) {
-        // Always log notifications (mirrors `deliver_notification_inner`).
-        if !title.is_empty() {
-            log::info!("=== Notification: {} ===", title);
-            log::info!("{}", message);
-            log::info!("===========================");
-        } else {
-            log::info!("=== Notification ===");
-            log::info!("{}", message);
-            log::info!("===================");
-        }
+        // SEC-013: everything here is remote-supplied. Cap the payload, log
+        // bounded metadata (never raw content) at info with the title escaped,
+        // and pass the desktop delivery through the shared rate gate.
+        let title = truncate_ellipsized(title, MAX_TITLE_CHARS);
+        let message = truncate_ellipsized(message, MAX_MESSAGE_CHARS);
+        log_notification_metadata("osc99", &title, &message);
 
         // Skip desktop notification if window is focused and suppression is enabled
         // (OSC 99 notifications respect suppression, same as `deliver_notification_inner`).
@@ -226,9 +221,20 @@ impl WindowState {
             && self.focus_state.is_focused
         {
             log::debug!(
-                "Suppressing desktop notification (window is focused): {}",
+                "Suppressing desktop notification (window is focused): {:?}",
                 title
             );
+            return;
+        }
+
+        // SEC-013: drop desktop delivery past the rate limit before wiring up
+        // click actions, so a dropped notification cannot leak a registered
+        // click token.
+        if !delivery_gate()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .allow(&title, &message)
+        {
             return;
         }
 
@@ -279,8 +285,8 @@ impl WindowState {
         };
         crate::platform::deliver_desktop_notification_request(
             &crate::platform::NotificationRequest {
-                title,
-                message,
+                title: &title,
+                message: &message,
                 timeout_ms: 3000,
                 urgency: platform_urgency,
                 identity: identity.as_deref(),
@@ -708,16 +714,12 @@ impl WindowState {
         force: bool,
         urgency: Urgency,
     ) {
-        // Always log notifications
-        if !title.is_empty() {
-            log::info!("=== Notification: {} ===", title);
-            log::info!("{}", message);
-            log::info!("===========================");
-        } else {
-            log::info!("=== Notification ===");
-            log::info!("{}", message);
-            log::info!("===================");
-        }
+        // SEC-013: cap the payload and log bounded metadata only — the title
+        // escaped via `{:?}`, the message named by length. Raw content is
+        // never written to the log at `info`.
+        let title = truncate_ellipsized(title, MAX_TITLE_CHARS);
+        let message = truncate_ellipsized(message, MAX_MESSAGE_CHARS);
+        log_notification_metadata("app", &title, &message);
 
         // Skip desktop notification if window is focused and suppression is enabled
         // (unless force is set, e.g. for trigger-generated notifications)
@@ -730,9 +732,19 @@ impl WindowState {
             && self.focus_state.is_focused
         {
             log::debug!(
-                "Suppressing desktop notification (window is focused): {}",
+                "Suppressing desktop notification (window is focused): {:?}",
                 title
             );
+            return;
+        }
+
+        // Rate gate for the desktop delivery (SEC-013), after focus
+        // suppression so a suppressed notification does not spend budget.
+        if !delivery_gate()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .allow(&title, &message)
+        {
             return;
         }
 
@@ -742,6 +754,6 @@ impl WindowState {
             Urgency::Normal => crate::platform::NotificationUrgency::Normal,
             Urgency::Critical => crate::platform::NotificationUrgency::Critical,
         };
-        crate::platform::deliver_desktop_notification(title, message, 3000, platform_urgency);
+        crate::platform::deliver_desktop_notification(&title, &message, 3000, platform_urgency);
     }
 }

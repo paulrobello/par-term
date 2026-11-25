@@ -32,8 +32,6 @@
 //   • 3-phase draw ordering: bg instances → text instances → cursor overlays
 //   • `fill_default_bg_cells` controls default-bg skip in bg-image mode
 //   • `skip_solid_background` must NOT be used to gate default-bg rendering
-//
-// Tracking: Issues ARC-005 and ARC-009 in AUDIT.md.
 
 use super::{Cell, CellRenderer, PaneViewport};
 use anyhow::Result;
@@ -54,6 +52,12 @@ use text_render::RowTextParams;
 /// See `PREFERRED_ATLAS_SIZE` in `pipeline.rs` and `atlas_size` on `CellRendererAtlas`.
 pub(crate) const ATLAS_SIZE: f32 = 2048.0;
 
+pub(crate) mod pane_build_cache;
+
+use pane_build_cache::{
+    EmitterDigest, PaneBuildInputs, PaneBuildSignature, PaneSlotCache, mark_written_ranges_dirty,
+};
+
 /// Parameters for rendering a single pane to a surface texture view.
 pub struct PaneRenderViewParams<'a> {
     pub viewport: &'a PaneViewport,
@@ -70,6 +74,8 @@ pub struct PaneRenderViewParams<'a> {
     pub fill_default_bg_cells: bool,
     pub separator_marks: &'a [SeparatorMark],
     pub pane_background: Option<&'a par_term_config::PaneBackground>,
+    /// See `PaneBuildInputs::overlay_applied`.
+    pub overlay_applied: bool,
 }
 
 /// Parameters for building GPU instance buffers for a pane.
@@ -83,16 +89,32 @@ pub(super) struct PaneInstanceBuildParams<'a> {
     pub skip_solid_background: bool,
     pub fill_default_bg_cells: bool,
     pub separator_marks: &'a [SeparatorMark],
+    pub slot_capacity: (usize, usize),
+    /// True when the frontend rewrote this pane's cells into an overlay
+    /// scratch buffer this frame; such panes always rebuild (see
+    /// `PaneBuildInputs::overlay_applied`).
+    pub overlay_applied: bool,
 }
 
 /// Absolute instance ranges one pane occupies in the shared instance buffers.
-pub(super) struct PaneInstanceRanges {
+#[derive(Clone, Debug)]
+pub(crate) struct PaneInstanceRanges {
     /// Phase 1 — viewport fill quad, cell backgrounds and separators.
     pub bg: std::ops::Range<usize>,
     /// Phase 3 — cursor overlays, which sit directly after `bg`.
     pub cursor_overlays: std::ops::Range<usize>,
     /// Phase 2 — glyph and underline quads.
     pub text: std::ops::Range<usize>,
+}
+
+impl PaneInstanceRanges {
+    fn overlaps(&self, bg: std::ops::Range<usize>, text: std::ops::Range<usize>) -> bool {
+        fn intersects(a: std::ops::Range<usize>, b: std::ops::Range<usize>) -> bool {
+            !a.is_empty() && !b.is_empty() && a.start < b.end && b.start < a.end
+        }
+        intersects(self.bg.start..self.cursor_overlays.end, bg)
+            || intersects(self.text.clone(), text)
+    }
 }
 
 /// Scale a straight-alpha color's RGB by `brightness`, keeping alpha.
@@ -105,15 +127,26 @@ pub(crate) fn darken_rgb(color: [f32; 4], brightness: f32) -> [f32; 4] {
     ]
 }
 
-/// Instance capacity one pane needs, given its grid size.
-///
-/// Background: viewport fill + at most one RLE-merged quad per cell + one
-/// separator line per row + the cursor overlay slots.
-pub(crate) fn pane_instance_capacity(cols: usize, rows: usize) -> (usize, usize) {
+/// Upper bound on emissions into a pane's slots.
+pub(crate) fn pane_instance_capacity(
+    cols: usize,
+    rows: usize,
+    separator_count: usize,
+    cell_width: f32,
+    stipple: bool,
+) -> (usize, usize) {
+    use super::block_chars::MAX_BOX_DRAWING_SEGMENTS;
+    use super::instance_buffers::{STIPPLE_OFF_PX, STIPPLE_ON_PX};
+
     let cells = cols * rows;
+    let underline_quads = if stipple {
+        (cell_width / (STIPPLE_ON_PX + STIPPLE_OFF_PX)).ceil() as usize
+    } else {
+        1
+    };
     (
-        1 + cells + rows + super::CURSOR_OVERLAY_SLOTS,
-        cells * super::instance_buffers::PANE_TEXT_INSTANCES_PER_CELL,
+        1 + cells + separator_count + super::CURSOR_OVERLAY_SLOTS,
+        cells * (MAX_BOX_DRAWING_SEGMENTS + underline_quads),
     )
 }
 
@@ -143,6 +176,12 @@ impl CellRenderer {
         }
         self.buffers.pane_bg_cursor = 0;
         self.buffers.pane_text_cursor = 0;
+        self.pane_build_time = std::time::Duration::ZERO;
+    }
+
+    /// Time spent building pane instance buffers since the batch began.
+    pub fn pane_instance_build_time(&self) -> std::time::Duration {
+        self.pane_build_time
     }
 
     /// Build instance buffers for a pane's cells with viewport offset.
@@ -164,7 +203,9 @@ impl CellRenderer {
     /// (use when a custom shader or background image was already rendered full-screen).
     fn build_pane_instance_buffers(
         &mut self,
+        pane_index: usize,
         p: PaneInstanceBuildParams<'_>,
+        cell_owner: Option<&std::sync::Arc<Vec<Cell>>>,
     ) -> Result<PaneInstanceRanges> {
         let PaneInstanceBuildParams {
             viewport,
@@ -176,10 +217,66 @@ impl CellRenderer {
             skip_solid_background,
             fill_default_bg_cells,
             separator_marks,
+            slot_capacity,
+            overlay_applied,
         } = p;
 
+        // ARC-003: each pane owns a fixed slot of `pane_instance_capacity`
+        // size; the batch cursor advances by that stride, not by the used
+        // range, so a pane's slot is identical frame to frame while its grid
+        // size and the panes before it are.
+        let (slot_bg_capacity, slot_text_capacity) = slot_capacity;
         let bg_base = self.buffers.pane_bg_cursor;
         let text_base = self.buffers.pane_text_cursor;
+        let bg_end = bg_base + slot_bg_capacity;
+        let text_end = text_base + slot_text_capacity;
+        debug_assert!(bg_end <= self.bg_instances.len());
+        debug_assert!(text_end <= self.text_instances.len());
+
+        // An unchanged pane reuses last frame's instances: its slot is
+        // disjoint from every other pane's and untouched since its last
+        // upload, so neither the build nor the upload has to run again.
+        let inputs = PaneBuildInputs {
+            cells: cell_owner,
+            cols,
+            rows,
+            cursor_pos,
+            cursor_opacity,
+            viewport,
+            skip_solid_background,
+            fill_default_bg_cells,
+            separator_marks,
+            window_opacity: self.window_opacity,
+            cell_width: self.grid.cell_width,
+            cell_height: self.grid.cell_height,
+            surface_width: self.config.width,
+            surface_height: self.config.height,
+            emitter: EmitterDigest::capture(self),
+            background_color: [
+                self.background_color[0],
+                self.background_color[1],
+                self.background_color[2],
+            ],
+            overlay_applied,
+        };
+        let reused = self
+            .pane_build_cache
+            .get(pane_index)
+            .filter(|cache| {
+                cache.base_bg == bg_base
+                    && cache.base_text == text_base
+                    && cache.ranges.cursor_overlays.end <= bg_end
+                    && cache.ranges.text.end <= text_end
+                    && cache.signature.matches(&inputs)
+            })
+            .map(|cache| cache.ranges.clone());
+        if let Some(ranges) = reused {
+            self.buffers.pane_bg_cursor = bg_end;
+            self.buffers.pane_text_cursor = text_end;
+            return Ok(ranges);
+        }
+
+        let atlas_generation = self.atlas.generation;
 
         // Add a background rectangle covering the entire pane viewport (unless skipped)
         // This ensures the pane has a proper background even when cells are skipped.
@@ -240,6 +337,7 @@ impl CellRenderer {
                     skip_solid_background,
                 },
                 bg_index,
+                bg_end,
             );
 
             // Phase 2: glyphs and underlines — see text_render.rs
@@ -257,6 +355,7 @@ impl CellRenderer {
                     opacity_multiplier,
                 },
                 text_index,
+                text_end,
             );
         }
 
@@ -269,6 +368,7 @@ impl CellRenderer {
             content_y,
             opacity_multiplier,
             bg_index,
+            bg_end,
         );
 
         // --- Cursor overlays (beam/underline bar + hollow borders) ---
@@ -294,6 +394,7 @@ impl CellRenderer {
                     cursor_opacity,
                 },
                 bg_index,
+                bg_end,
             );
         }
 
@@ -309,41 +410,34 @@ impl CellRenderer {
             }
         }
 
-        // Advance the batch cursors past this pane's region.
-        self.buffers.pane_bg_cursor = bg_index;
-        self.buffers.pane_text_cursor = text_index;
+        // Advance the batch cursor past this pane's slot (the stride is the
+        // pane's full capacity, so slots stay fixed across frames).
+        self.buffers.pane_bg_cursor = bg_end;
+        self.buffers.pane_text_cursor = text_end;
 
-        // The emitters' bounds guards drop instances silently once a buffer is
-        // full. Under suballocation that no longer just truncates the tail — a
-        // full buffer starves every later pane — so say so loudly. Reaching the
-        // cap exactly is reported too: it is indistinguishable from a drop here.
-        //
-        // Per-pane budgets assume zero RLE merging while the cursors advance by
-        // actual usage, so a pane exceeding its own budget is harmless as long as
-        // the others underuse theirs. This fires only when the totals do not fit,
-        // which is the case that actually loses content. Logged, never asserted: a
-        // link-heavy row can plausibly exhaust the text budget, and panicking a
-        // debug build over a hover is worse than the missing glyphs it reports.
-        if (bg_index >= self.buffers.max_bg_instances
-            || text_index >= self.buffers.max_text_instances)
-            && !self.buffers.overflow_reported
-        {
-            self.buffers.overflow_reported = true;
-            log::error!(
-                "Instance buffers exhausted while building a pane batch: bg {bg_index}/{} text {text_index}/{}. Later panes in this frame will be missing content.",
-                self.buffers.max_bg_instances,
-                self.buffers.max_text_instances,
-            );
+        // A reflow or capture can write over an old slot even if that pane
+        // later returns to its old base. Invalidate every overwritten range.
+        for entry in &mut self.pane_build_cache {
+            if entry
+                .ranges
+                .overlaps(bg_base..bg_index, text_base..text_index)
+            {
+                entry.base_bg = usize::MAX;
+            }
         }
 
-        // The offscreen screenshot builder (`build_instance_buffers`) keeps a
-        // per-row cache and skips rows it believes are still valid. Those rows
-        // live in the same `bg_instances` / `text_instances` arrays this builder
-        // has just overwritten with pane-relative geometry — pane 0 starts at
-        // index 0, so the overlap is guaranteed — and anything it skips would
-        // draw a pane's leftovers. Force it to rebuild in full; it only runs when
-        // a screenshot is taken, so the cost is not on the frame path.
-        self.dirty_rows.fill(true);
+        // The pub single-grid builder (`instance_buffers.rs`) keeps a per-row
+        // cache over the same arrays and skips rows it believes are valid.
+        // Mark exactly the rows whose slots this pane has just overwritten
+        // instead of every row, so a skipped pane leaves its rows cacheable.
+        // That builder only runs for external consumers, so the cost is not
+        // on the frame path.
+        mark_written_ranges_dirty(
+            &mut self.dirty_rows,
+            self.grid.cols,
+            bg_base..bg_index,
+            text_base..text_index,
+        );
 
         // Upload only this pane's slice of the instance buffers. Panes occupy
         // disjoint ranges, so each write touches only the bytes it owns.
@@ -362,17 +456,67 @@ impl CellRenderer {
             );
         }
 
-        Ok(PaneInstanceRanges {
+        let ranges = PaneInstanceRanges {
             bg: bg_base..cursor_overlay_start,
             cursor_overlays: cursor_overlay_start..bg_index,
             text: text_base..text_index,
-        })
+        };
+        // A rollover while emitting this pane may have replaced earlier glyphs.
+        // Do not retain mixed-atlas ranges for subsequent frames.
+        if self.atlas.generation != atlas_generation {
+            return Ok(ranges);
+        }
+        // Record the build so a following frame with identical inputs can
+        // reuse these ranges and skip both the build and the upload above.
+        while self.pane_build_cache.len() <= pane_index {
+            // Slots fill in order; a filler entry can never be reused (its
+            // base is out of range), it only keeps indices aligned.
+            self.pane_build_cache.push(PaneSlotCache {
+                signature: PaneBuildSignature::capture(&inputs),
+                ranges: ranges.clone(),
+                base_bg: usize::MAX,
+                base_text: usize::MAX,
+            });
+        }
+        self.pane_build_cache[pane_index] = PaneSlotCache {
+            signature: PaneBuildSignature::capture(&inputs),
+            ranges: ranges.clone(),
+            base_bg: bg_base,
+            base_text: text_base,
+        };
+
+        Ok(ranges)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::darken_rgb;
+
+    #[test]
+    fn slot_budget_covers_box_glyphs_stipple_and_duplicate_separators() {
+        let segments = super::super::block_chars::get_box_drawing_geometry('╬', 2.0)
+            .unwrap()
+            .segments
+            .len();
+        let (bg, text) = super::pane_instance_capacity(1, 1, 5, 21.0, true);
+        assert!(bg >= 1 + 1 + 5 + super::super::CURSOR_OVERLAY_SLOTS);
+        assert!(text >= segments + 6);
+    }
+
+    #[test]
+    fn slot_overlap_excludes_adjacent_ranges_and_includes_cursor_overlay() {
+        let slot = super::PaneInstanceRanges {
+            bg: 10..13,
+            cursor_overlays: 13..15,
+            text: 24..48,
+        };
+        assert!(!slot.overlaps(0..10, 0..24));
+        assert!(!slot.overlaps(15..16, 48..49));
+        assert!(!slot.overlaps(12..12, 25..25));
+        assert!(slot.overlaps(14..15, 0..24));
+        assert!(slot.overlaps(15..16, 47..49));
+    }
 
     /// PN9: darkening scales RGB and never touches alpha, so a dimmed
     /// glyph stays as opaque as a focused one.

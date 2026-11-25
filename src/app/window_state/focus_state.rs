@@ -47,6 +47,17 @@ pub(crate) struct FocusState {
     /// rects) as a fallback in case egui's own click detection doesn't fire
     /// (e.g. pointer state was stale when the window was unfocused).
     pub(crate) pending_focus_tab_switch: Option<TabId>,
+    /// Last time the OSC 52 clipboard poll probed the core terminal
+    /// (SEC-014). The probe takes locks and clones the whole stored payload,
+    /// so it is throttled to [`crate::app::window_state::clipboard_sync::
+    /// OSC52_POLL_INTERVAL`] instead of running every event-loop iteration.
+    pub(crate) osc52_last_poll: Option<Instant>,
+    /// Last MCP screenshot request arrival (SEC-004). Arrivals are limited
+    /// to one per
+    /// [`crate::app::window_state::config_watchers::SCREENSHOT_MIN_INTERVAL_SECS`]
+    /// ahead of the per-request approval; the capture itself runs only after
+    /// that approval and its GPU readback stays on the event-loop thread.
+    pub(crate) screenshot_last_capture: Option<Instant>,
 }
 
 impl Default for FocusState {
@@ -64,6 +75,8 @@ impl Default for FocusState {
             focus_click_pending: false,
             focus_click_suppressed_while_unfocused_at: None,
             pending_focus_tab_switch: None,
+            osc52_last_poll: None,
+            screenshot_last_capture: None,
         }
     }
 }

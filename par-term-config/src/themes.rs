@@ -49,29 +49,6 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Get ANSI color by index (0-15)
-    pub fn ansi_color(&self, index: u8) -> Color {
-        match index {
-            0 => self.black,
-            1 => self.red,
-            2 => self.green,
-            3 => self.yellow,
-            4 => self.blue,
-            5 => self.magenta,
-            6 => self.cyan,
-            7 => self.white,
-            8 => self.bright_black,
-            9 => self.bright_red,
-            10 => self.bright_green,
-            11 => self.bright_yellow,
-            12 => self.bright_blue,
-            13 => self.bright_magenta,
-            14 => self.bright_cyan,
-            15 => self.bright_white,
-            _ => self.foreground,
-        }
-    }
-
     /// Dracula theme
     pub fn dracula() -> Self {
         Self {

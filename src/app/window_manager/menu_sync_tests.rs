@@ -222,3 +222,37 @@ fn an_open_dialog_blocks_the_menu() {
     assert!(inputs.state.passes_with(&palette, registry));
     assert!(!inputs.state.passes_with(&new_tab, registry));
 }
+
+#[test]
+fn move_tab_candidates_refresh_on_rename_and_close() {
+    let mut wm = manager();
+    let id = WindowId::from(2u64);
+    let mut ws = WindowState::new(Config::default(), runtime());
+    ws.window_index = 2;
+    let mut tab = Tab::new_stub(3, 3);
+    tab.set_title("first");
+    ws.tab_manager.push_tab_for_test(tab);
+    wm.windows.insert(id, ws);
+
+    wm.sync_move_tab_candidates();
+    assert_eq!(
+        focused(&mut wm).overlay_ui.move_tab_candidates,
+        [(id, "Window 2 - first".to_owned())]
+    );
+    wm.sync_move_tab_candidates();
+    wm.windows
+        .get_mut(&id)
+        .unwrap()
+        .tab_manager
+        .active_tab_mut()
+        .unwrap()
+        .set_title("second");
+    wm.sync_move_tab_candidates();
+    assert_eq!(
+        focused(&mut wm).overlay_ui.move_tab_candidates,
+        [(id, "Window 2 - second".to_owned())]
+    );
+    wm.windows.remove(&id);
+    wm.sync_move_tab_candidates();
+    assert!(focused(&mut wm).overlay_ui.move_tab_candidates.is_empty());
+}

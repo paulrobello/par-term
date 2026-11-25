@@ -364,21 +364,19 @@ impl WindowState {
             }
         };
 
-        // try_lock: intentional — write_to_gateway is called from the sync event loop and
-        // from input handlers. Blocking would stall the GUI or create deadlock risk.
-        // On miss: the tmux command is silently dropped. For input this means a keypress
-        // is lost; for control commands (resize, split) the caller should retry as needed.
         if let Some(tab) = self.tab_manager.get_tab(gateway_tab_id)
             && tab.tmux.tmux_gateway_active
-            && let Ok(term) = tab.terminal.try_read()
         {
-            match term.write(cmd.as_bytes()) {
-                Ok(()) => return true,
+            return match crate::app::input_events::queue_terminal_input(
+                &tab.terminal,
+                cmd.as_bytes().to_vec(),
+            ) {
+                Ok(()) => true,
                 Err(e) => {
-                    crate::debug_error!("TMUX", "PTY write failed (gateway command): {e}");
-                    return false;
+                    log::warn!("tmux gateway command not queued: {e}");
+                    false
                 }
-            }
+            };
         }
 
         crate::debug_trace!("TMUX", "Failed to write to gateway tab");
@@ -473,8 +471,9 @@ impl WindowState {
     /// daemon when a mux transport is attached (the panes live daemon-side
     /// and there is no gateway tab to write to).
     ///
-    /// Returns true if the command was sent successfully.
-    pub fn sync_clipboard_to_tmux(&self, content: &str) -> bool {
+    /// Returns true if the command was queued (or, on the gateway path,
+    /// written) successfully.
+    pub fn sync_clipboard_to_tmux(&mut self, content: &str) -> bool {
         // Check if clipboard sync is enabled
         if !self.config.load().tmux.tmux_clipboard_sync {
             return false;
@@ -489,22 +488,18 @@ impl WindowState {
 
         // par-mux transport: set-buffer is session-wide (the daemon's
         // single default buffer), so the command needs no pane target.
+        // QA-015: queued on the send worker; the reply is only logged and
+        // lands through the drain.
         #[cfg(feature = "mux")]
-        if let Some(transport) = self.tmux_state.transport.as_ref() {
-            return match transport.send_command(&cmd) {
+        if self.tmux_state.transport.is_some() {
+            let content_len = content.len();
+            self.queue_deferred_mux_command(cmd, move |_, result| match result {
                 Ok(_) => {
-                    crate::debug_trace!(
-                        "MUX",
-                        "Synced {} chars to daemon paste buffer",
-                        content.len()
-                    );
-                    true
+                    crate::debug_trace!("MUX", "Synced {content_len} chars to daemon paste buffer")
                 }
-                Err(e) => {
-                    crate::debug_error!("MUX", "set-buffer failed: {e}");
-                    false
-                }
-            };
+                Err(e) => crate::debug_error!("MUX", "set-buffer failed: {e}"),
+            });
+            return true;
         }
 
         if !self.config.load().tmux.tmux_enabled || !self.is_tmux_connected() {
@@ -536,18 +531,18 @@ impl WindowState {
     /// # Arguments
     /// * `is_horizontal_divider` - true if dragging a horizontal divider (changes heights),
     ///   false if dragging a vertical divider (changes widths)
-    pub fn sync_pane_resize_to_tmux(&self, is_horizontal_divider: bool) {
+    pub fn sync_pane_resize_to_tmux(&mut self, is_horizontal_divider: bool) {
         // par-mux transport: the same absolute resize-pane form, sent
         // through the daemon client. Without it a divider drag resized only
         // the native panes — the daemon PTYs kept their old size and never
         // sent SIGWINCH, so htop and friends never reflowed.
         #[cfg(feature = "mux")]
-        let mux_transport = self.tmux_state.transport.as_ref();
+        let mux_attached = self.tmux_state.transport.is_some();
         #[cfg(not(feature = "mux"))]
-        let mux_transport: Option<&Box<dyn super::tmux_state::TmuxTransport>> = None;
+        let mux_attached = false;
 
         // Only sync if tmux gateway is active (or a mux transport is)
-        if !self.is_gateway_active() && mux_transport.is_none() {
+        if !self.is_gateway_active() && !mux_attached {
             return;
         }
 
@@ -562,11 +557,9 @@ impl WindowState {
             },
         };
 
-        // The zoomed pane's daemon identity, captured while sizing panes,
-        // and whether its own resize was accepted — the inputs to the zoom
-        // re-assert after the send loop.
+        // The zoomed pane's daemon identity, captured while sizing panes:
+        // an accepted resize of it re-asserts the zoom after the loop.
         let mut zoomed_tmux_pane: Option<crate::tmux::TmuxPaneId> = None;
-        let mut zoomed_resize_accepted = false;
 
         // Get pane sizes from active tab's pane manager, each pane with its
         // daemon-fed grid: the grid holds the pane's SESSION-scale extent,
@@ -656,27 +649,41 @@ impl WindowState {
             } else {
                 format!("resize-pane -t %{} -x {}\n", tmux_pane_id, cols)
             };
-            let sent = match mux_transport {
-                Some(transport) => match transport.send_command(cmd.trim_end()) {
-                    Ok(lines) => {
-                        // The daemon's reply is an empty body only when it
-                        // accepted the resize (a non-empty one is an %error
-                        // block, which leaves the daemon untouched).
-                        if zoomed_tmux_pane == Some(tmux_pane_id)
-                            && lines.iter().all(|l| l.trim().is_empty())
-                        {
-                            zoomed_resize_accepted = true;
+            // QA-015: each resize rides the send worker in queue order, and
+            // an accepted resize of the ZOOMED pane re-asserts the zoom from
+            // its completion — the `-Z` queues behind every resize above,
+            // so a later sibling resize cannot unzoom again.
+            #[cfg(feature = "mux")]
+            if mux_attached {
+                let axis = if is_horizontal_divider {
+                    "height"
+                } else {
+                    "width"
+                };
+                let amount = if is_horizontal_divider { rows } else { cols };
+                self.queue_deferred_mux_command(cmd.trim_end().to_string(), move |ws, result| {
+                    match result {
+                        Ok(lines) => {
+                            // The daemon's reply is an empty body only when
+                            // it accepted the resize (a non-empty one is an
+                            // %error block, which leaves the daemon
+                            // untouched).
+                            if zoomed_tmux_pane == Some(tmux_pane_id)
+                                && lines.iter().all(|l| l.trim().is_empty())
+                            {
+                                ws.queue_zoom_reassert(tmux_pane_id);
+                            }
+                            crate::debug_info!(
+                                "TMUX",
+                                "Synced pane %{tmux_pane_id} {axis} resize to {amount}"
+                            );
                         }
-                        true
+                        Err(e) => crate::debug_error!("MUX", "resize-pane failed: {e}"),
                     }
-                    Err(e) => {
-                        crate::debug_error!("MUX", "resize-pane failed: {e}");
-                        false
-                    }
-                },
-                None => self.write_to_gateway(&cmd),
-            };
-            if sent {
+                });
+                continue;
+            }
+            if self.write_to_gateway(&cmd) {
                 crate::debug_info!(
                     "TMUX",
                     "Synced pane %{} {} resize to {}",
@@ -690,34 +697,33 @@ impl WindowState {
                 );
             }
         }
+    }
 
-        // The daemon clears a zoom on every accepted non-Z layout mutation
-        // (ARC-090 remedy), so the resizes above left it unzoomed and the
-        // mirror follows the unflagged broadcast. `-Z` toggles: an accepted
-        // resize guarantees the daemon already unzoomed, so re-asserting it
-        // now re-zooms instead of unzooming. Sent after the whole loop so a
-        // later sibling resize cannot unzoom again.
-        if let Some(transport) = mux_transport
-            && let Some(id) = zoomed_tmux_pane
-            && zoomed_resize_accepted
-        {
-            match transport.send_command(&format!("resize-pane -Z -t %{id}")) {
+    /// Re-assert zoom on `id` after an accepted resize: the daemon clears a
+    /// zoom on every accepted non-Z layout mutation (ARC-090 remedy), so
+    /// the resizes left it unzoomed and the mirror follows the unflagged
+    /// broadcast. `-Z` toggles: an accepted resize guarantees the daemon
+    /// already unzoomed, so re-asserting it re-zooms instead of unzooming.
+    /// QA-015: queued on the send worker from the resize's completion.
+    #[cfg(feature = "mux")]
+    fn queue_zoom_reassert(&mut self, id: crate::tmux::TmuxPaneId) {
+        self.queue_deferred_mux_command(format!("resize-pane -Z -t %{id}"), move |_, result| {
+            match result {
                 Ok(lines) if lines.iter().all(|l| l.trim().is_empty()) => {
-                    crate::debug_info!("MUX", "re-asserted zoom on %{} after resize", id);
+                    crate::debug_info!("MUX", "re-asserted zoom on %{id} after resize");
                 }
                 Ok(lines) => {
                     crate::debug_error!(
                         "MUX",
-                        "zoom re-assert on %{} rejected: {}",
-                        id,
+                        "zoom re-assert on %{id} rejected: {}",
                         lines.join("\n")
                     );
                 }
                 Err(e) => {
-                    crate::debug_error!("MUX", "zoom re-assert on %{} failed: {e}", id);
+                    crate::debug_error!("MUX", "zoom re-assert on %{id} failed: {e}");
                 }
             }
-        }
+        });
     }
 
     /// Pixels per cell of the active tab's mirror, from its first pane's

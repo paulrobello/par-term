@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Fail when the gh-pages installer's pinned REF is older than the latest release tag.
 
-SEC-004 pinned gh-pages/install-shell-integration.sh to a release tag so the
-pipe-to-shell installer serves fixed reviewed content. The pin must move with
-every release; this gate owns the reminder (par-term card 01a18e7070,
-"Installer REF pin needs a release-process bump owner"). Runs in `make ci`,
-so the next `make ci` after a release fails until the pin is bumped.
+The release tag selects a checksum manifest and SOURCE_COMMIT selects immutable
+content. Both pins must move with every release. Runs in `make ci`, so the next
+`make ci` after a release fails until the pin is bumped.
 """
 
 import re
@@ -15,6 +13,7 @@ from pathlib import Path
 
 INSTALLER = Path("gh-pages/install-shell-integration.sh")
 REF_LINE = re.compile(r'^REF="([^"]+)"', re.MULTILINE)
+COMMIT_LINE = re.compile(r'^SOURCE_COMMIT="([0-9a-f]{40})"', re.MULTILINE)
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 
@@ -36,6 +35,33 @@ def main() -> int:
     if not TAG_RE.match(pin):
         print(f"error: installer pin {pin!r} is not a vX.Y.Z release tag", file=sys.stderr)
         return 1
+
+    # SEC-021: the manifest binding. The tag and the pinned commit must agree
+    # whenever both are resolvable locally; a stale pairing means the installer
+    # would fail closed (mismatched manifest) or verify content from a commit
+    # the release never shipped.
+    commit_match = COMMIT_LINE.search(INSTALLER.read_text(encoding="utf-8"))
+    if not commit_match:
+        print(f'error: no SOURCE_COMMIT="..." line in {INSTALLER}', file=sys.stderr)
+        return 1
+    try:
+        tag_commit = subprocess.run(
+            ["git", "rev-parse", f"{pin}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except subprocess.CalledProcessError:
+        # Tag not fetched in this checkout; the release-side gate owns it.
+        pass
+    else:
+        if tag_commit != commit_match.group(1):
+            print(
+                f"error: installer commit pin {commit_match.group(1)} is not {pin}'s "
+                f"commit ({tag_commit}); run make bump-installer-ref REF={pin}",
+                file=sys.stderr,
+            )
+            return 1
 
     tags = subprocess.run(
         ["git", "tag", "-l", "v*"], capture_output=True, text=True, check=True

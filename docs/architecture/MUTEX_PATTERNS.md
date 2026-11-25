@@ -27,8 +27,9 @@ par-term straddles two execution environments:
 
 | Environment | Driver |
 |---|---|
-| **Async tasks** | Tokio runtime (`Arc<Runtime>`) — spawned for PTY I/O, mouse reporting, key-send operations |
+| **Async tasks** | Tokio runtime (`Arc<Runtime>`) — spawned for PTY writes, mouse reporting, key-send operations |
 | **Sync event loop** | winit `EventLoop` — runs on the main thread, drives rendering and OS events |
+| **Core reader thread** | `std::thread` inside the core `PtySession` — reads the PTY and parses output under core-internal locks; see [CONCURRENCY.md](CONCURRENCY.md) |
 
 #### `tokio::sync::RwLock`
 
@@ -71,7 +72,7 @@ Use `parking_lot::Mutex` when:
 
 | State is shared with async tasks? | Access pattern | Use |
 |---|---|---|
-| Yes (PTY reader, input sender, resize, etc.) | Read-heavy with occasional writes | `tokio::sync::RwLock` |
+| Yes (PTY writer tasks, input sender, resize, etc.) | Read-heavy with occasional writes | `tokio::sync::RwLock` |
 | Yes | Always exclusive access | `tokio::sync::Mutex` |
 | No (only sync threads / event loop) | Any | `parking_lot::Mutex` |
 
@@ -116,7 +117,7 @@ flowchart TD
 
 | Type | Field | Reason |
 |---|---|---|
-| `Tab` | `terminal: Arc<tokio::sync::RwLock<TerminalManager>>` | Shared with async PTY reader and input tasks; read-heavy. Most mutating methods (`write`, `paste`, mouse encoding) take `&self` — use read locks |
+| `Tab` | `terminal: Arc<tokio::sync::RwLock<TerminalManager>>` | Shared with the core's PTY reader thread and input tasks; read-heavy. Most mutating methods (`write`, `paste`, mouse encoding) take `&self` — use read locks |
 | `Pane` | `terminal: Arc<tokio::sync::RwLock<TerminalManager>>` | Same — each pane has its own PTY; read-heavy |
 
 ### `tokio::sync::Mutex`

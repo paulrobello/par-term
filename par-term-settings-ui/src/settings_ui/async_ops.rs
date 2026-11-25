@@ -8,6 +8,11 @@ use crate::{PluginGitOutcome, ShaderInstallResult, UpdateResult};
 use super::SettingsUI;
 
 impl SettingsUI {
+    /// Whether the host needs to keep polling for worker results.
+    pub fn has_pending_background_operation(&self) -> bool {
+        self.shader_installing || self.update_installing || self.automation_tab.plugin_git_busy
+    }
+
     /// Begin shader install asynchronously with optional force overwrite.
     /// The caller must provide a function that performs the actual installation.
     pub fn start_shader_install_with<F>(&mut self, force_overwrite: bool, install_fn: F)
@@ -46,16 +51,27 @@ impl SettingsUI {
             self.shader_install_receiver = None;
             match result {
                 Ok(res) => {
-                    let detail = if res.skipped > 0 {
+                    // QA-024: name the release the comparison ran against —
+                    // the running binary can be newer than the latest
+                    // release, so a skip-only result must say what was
+                    // compared instead of a bare skip count.
+                    let counts = if res.skipped > 0 {
                         format!(
-                            "Installed {} shaders ({} skipped, {} removed)",
+                            "{} installed, {} skipped, {} removed",
                             res.installed, res.skipped, res.removed
                         )
                     } else {
-                        format!(
-                            "Installed {} shaders ({} removed)",
-                            res.installed, res.removed
-                        )
+                        format!("{} installed, {} removed", res.installed, res.removed)
+                    };
+                    let detail = match res.release_tag.as_deref() {
+                        Some(tag) if res.installed == 0 => {
+                            format!("Installed shaders already match release {tag} ({counts})")
+                        }
+                        Some(tag) => format!(
+                            "Installed {} shaders from release {tag} ({counts})",
+                            res.installed
+                        ),
+                        None => format!("Installed {} shaders ({counts})", res.installed),
                     };
                     self.shader_status = Some(detail);
                     self.shader_error = None;

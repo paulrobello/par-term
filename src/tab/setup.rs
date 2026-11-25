@@ -39,6 +39,8 @@ pub(crate) fn configure_terminal_from_config(terminal: &mut TerminalManager, con
         terminal.set_xterm_resize(true);
     }
 
+    terminal.set_compact_scrollback(config.scrollback.compact_scrollback);
+
     // Opt-in per-code-point emoji widths (default: cluster mode)
     if config.unicode.codepoint_emoji_widths {
         terminal.set_codepoint_widths(true);
@@ -322,4 +324,30 @@ pub(crate) fn create_base_terminal(
     configure_terminal_from_config(&mut terminal, config);
 
     Ok((terminal, cols, rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new terminal takes the scrollback storage setting from the config,
+    /// in both directions.
+    #[test]
+    fn new_terminals_take_the_storage_setting_from_config() {
+        for compact in [true, false] {
+            let mut terminal = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
+            terminal.set_compact_scrollback(!compact);
+            let config = Config {
+                scrollback: par_term_config::config::ScrollbackConfig {
+                    compact_scrollback: compact,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+
+            configure_terminal_from_config(&mut terminal, &config);
+
+            assert_eq!(terminal.compact_scrollback(), compact);
+        }
+    }
 }

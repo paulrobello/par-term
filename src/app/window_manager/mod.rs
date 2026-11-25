@@ -77,6 +77,9 @@ pub(crate) struct MoveTabRequest {
 pub(crate) struct WindowManager {
     /// Per-window state indexed by window ID
     pub(crate) windows: HashMap<WindowId, WindowState>,
+    move_tab_labels: Vec<(WindowId, usize, String)>,
+    pub(crate) workflow_proxy:
+        Option<super::input_events::snippet_actions::workflow::WorkflowProxy>,
     /// Native menu manager
     pub(crate) menu: Option<MenuManager>,
     /// Shared configuration (QA-001: ArcSwap for atomic config swaps across windows)
@@ -99,9 +102,11 @@ pub(crate) struct WindowManager {
     /// Tab, pages, and search the settings window last showed, restored
     /// when it reopens (UX.md B54)
     pub(crate) settings_nav: Option<par_term_settings_ui::SettingsNav>,
-    /// Exact text of the last config.yaml this process wrote, so the file
-    /// watcher's echo of our own write is not treated as an outside edit.
-    pub(crate) last_written_config_yaml: Option<String>,
+    /// ARC-022: one process-wide watcher for config.yaml, serving every
+    /// window; created here, and re-created by `write_config` when config.yaml
+    /// appears for the first time. The own-write echo guard lives in
+    /// `par_term_config::watcher`, where every config writer records its text.
+    pub(crate) config_watcher: Option<par_term_config::watcher::ConfigWatcher>,
     /// Runtime options from CLI
     pub(crate) runtime_options: RuntimeOptions,
     /// When the app started (for timing-based CLI options)
@@ -123,6 +128,11 @@ pub(crate) struct WindowManager {
     pub(crate) update_check_rx: mpsc::Receiver<update_checker::UpdateCheckOutcome>,
     /// Saved window arrangement manager
     pub(crate) arrangement_manager: ArrangementManager,
+    /// ARC-013: the process-wide local-agent roster scan coordinator — one
+    /// scan per interval serves every window's roster.
+    #[cfg(feature = "mux")]
+    pub(crate) roster_scan:
+        crate::app::tmux_handler::notifications::local_roster::RosterScanCoordinator,
     /// Whether auto-restore has been attempted this session
     pub(crate) auto_restore_done: bool,
     /// Dynamic profile manager for fetching remote profiles
@@ -163,6 +173,8 @@ impl WindowManager {
 
         Self {
             windows: HashMap::new(),
+            move_tab_labels: Vec::new(),
+            workflow_proxy: None,
             menu: None,
             config: ArcSwap::from(Arc::new(config)),
             runtime,
@@ -172,7 +184,7 @@ impl WindowManager {
             pending_window_count: 0,
             settings_window: None,
             settings_nav: None,
-            last_written_config_yaml: None,
+            config_watcher: Self::new_config_watcher(),
             runtime_options,
             start_time: None,
             command_sent: false,
@@ -184,6 +196,9 @@ impl WindowManager {
             update_check_rx,
             arrangement_manager,
             auto_restore_done: false,
+            #[cfg(feature = "mux")]
+            roster_scan:
+                crate::app::tmux_handler::notifications::local_roster::RosterScanCoordinator::new(),
             dynamic_profile_manager,
             ui_test: crate::app::ui_test::UiTestRun {
                 report_path: ui_test_report_path,

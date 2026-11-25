@@ -16,6 +16,57 @@ use crate::config::Config;
 use super::WindowManager;
 
 impl WindowManager {
+    /// Drain the process-wide config watcher and, on an outside edit, reload
+    /// the config once and fan it out (ARC-022).
+    ///
+    /// Called once per event-loop iteration from `about_to_wait`, replacing
+    /// the per-window watchers and per-window `Config::load`s this used to
+    /// run. The echo guard compares the on-disk text with the text recorded
+    /// by the process's own writers (`Config::save`, [`Self::write_config`]).
+    pub(crate) fn poll_config_watcher(&mut self) {
+        let Some(watcher) = &self.config_watcher else {
+            return;
+        };
+        if watcher.try_recv().is_none() {
+            return;
+        }
+        // Read the on-disk text first: it is both the echo-guard input and
+        // the reason a real outside edit reloads at all.
+        let on_disk = std::fs::read_to_string(Config::config_path()).ok();
+        if par_term_config::watcher::is_own_write_echo(on_disk.as_deref()) {
+            log::debug!("CONFIG: config.yaml watcher event is our own write; skipping reload");
+            return;
+        }
+        log::info!("CONFIG: config file changed, reloading...");
+        match Config::load() {
+            Ok(config) => {
+                self.apply_shared_config_to_windows(std::sync::Arc::new(config.clone()));
+                self.sync_disk_reload_to_settings(&config);
+            }
+            Err(e) => {
+                log::error!("Failed to reload config: {e}");
+                if let Some(settings_window) = &mut self.settings_window {
+                    settings_window.settings_ui.show_error_banner(format!(
+                        "config.yaml changed on disk but could not be read: {e}"
+                    ));
+                    settings_window.request_redraw();
+                }
+            }
+        }
+    }
+
+    /// Create the shared config.yaml watcher when the file exists (ARC-022).
+    pub(crate) fn new_config_watcher() -> Option<par_term_config::watcher::ConfigWatcher> {
+        let config_path = Config::config_path();
+        match par_term_config::watcher::ConfigWatcher::new(&config_path, 500) {
+            Ok(watcher) => Some(watcher),
+            Err(e) => {
+                debug_info!("CONFIG", "Config watcher not initialized: {e}");
+                None
+            }
+        }
+    }
+
     /// Persist a config change made outside Settings.
     ///
     /// With Settings open: the change lands in Settings' working config and
@@ -25,6 +76,7 @@ impl WindowManager {
     pub(crate) fn persist_config_change(&mut self, change: impl Fn(&mut Config), what: &str) {
         let to_write = if let Some(settings_window) = &mut self.settings_window {
             let to_write = settings_window.settings_ui.apply_external_change(&change);
+            settings_window.request_redraw();
             let live = settings_window.settings_ui.config.clone();
             self.apply_config_to_windows(&live);
             to_write
@@ -45,13 +97,19 @@ impl WindowManager {
         }
     }
 
-    /// Write config.yaml and remember the exact text, so the file watcher's
-    /// echo of this write is not mistaken for an outside edit (SS10).
+    /// Write config.yaml and record the exact text with the shared watcher's
+    /// echo guard, so this write's watcher event is not mistaken for an
+    /// outside edit (SS10, ARC-022).
     fn write_config(&mut self, config: &Config) -> Result<(), String> {
         let yaml = serde_yaml_ng::to_string(config).map_err(|e| format!("{e:#}"))?;
         par_term_config::atomic_save::save_string_atomic(&Config::config_path(), &yaml)
             .map_err(|e| format!("{e:#}"))?;
-        self.last_written_config_yaml = Some(yaml);
+        par_term_config::watcher::record_own_write(&yaml);
+        // config.yaml exists now: the watcher could not have been created
+        // before the first save on a fresh install.
+        if self.config_watcher.is_none() {
+            self.config_watcher = Self::new_config_watcher();
+        }
         Ok(())
     }
 
@@ -67,7 +125,6 @@ impl WindowManager {
     pub(crate) fn persist_window_config_changes(&mut self) {
         let settings_open = self.settings_window.is_some();
         let mut changes: Vec<ExternalConfigChange> = Vec::new();
-        let mut reloaded = false;
         for window_state in self.windows.values_mut() {
             let queued = std::mem::take(&mut window_state.render_loop.external_config_changes);
             if !settings_open && !queued.is_empty() {
@@ -83,7 +140,6 @@ impl WindowManager {
                 }
             }
             changes.extend(queued);
-            reloaded |= std::mem::take(&mut window_state.render_loop.config_reloaded_from_disk);
         }
         if settings_open {
             // Several windows report the same OS theme switch; write it once.
@@ -94,36 +150,29 @@ impl WindowManager {
                     "a window setting change",
                 );
             }
-        }
-        if reloaded {
-            self.sync_disk_reload_to_settings();
+        } else if !changes.is_empty() {
+            // ARC-022: own writes no longer reload from disk (the echo guard
+            // suppresses them), so the shared config — which just took these
+            // changes — is fanned out to the windows that did not make them.
+            let shared = self.config.load_full();
+            self.apply_shared_config_to_windows(shared);
         }
     }
 
-    /// config.yaml changed on disk (SS10). Settings' baseline follows it when
-    /// there are no unsaved edits; otherwise Settings shows a banner offering
-    /// to load it.
-    fn sync_disk_reload_to_settings(&mut self) {
+    /// config.yaml changed on disk (SS10): the shared watcher already ran the
+    /// echo guard and loaded the config (ARC-022). Settings' baseline follows
+    /// it when there are no unsaved edits; otherwise Settings shows a banner
+    /// offering to load it.
+    fn sync_disk_reload_to_settings(&mut self, on_disk: &Config) {
         let Some(settings_window) = &mut self.settings_window else {
             return;
         };
-        // Our own Save fires the watcher too. The file's bytes are then
-        // exactly what we serialized, so compare bytes rather than a
-        // reloaded Config (load migrates, merges defaults, and reads the
-        // state file, which would make our own write look like an edit).
-        let on_disk = std::fs::read_to_string(Config::config_path()).ok();
-        if is_own_write_echo(self.last_written_config_yaml.as_deref(), on_disk.as_deref()) {
-            return;
-        }
-        match Config::load() {
-            Ok(on_disk) => {
-                self.config.store(std::sync::Arc::new(on_disk.clone()));
-                settings_window.settings_ui.config_changed_on_disk(on_disk);
-            }
-            Err(e) => settings_window.settings_ui.show_error_banner(format!(
-                "config.yaml changed on disk but could not be read: {e}"
-            )),
-        }
+        // The shared config already carries this config: `apply_config_to_windows`
+        // stored it before this call. Only the Settings baseline follows here.
+        settings_window
+            .settings_ui
+            .config_changed_on_disk(on_disk.clone());
+        settings_window.request_redraw();
     }
 
     /// Write the config Settings handed over on Save and report the result
@@ -189,27 +238,18 @@ impl WindowManager {
     }
 }
 
-/// Whether config.yaml holds exactly the text this process last wrote, so a
-/// watcher event for it is the echo of our own write, not an outside edit.
-fn is_own_write_echo(last_written: Option<&str>, on_disk: Option<&str>) -> bool {
-    matches!((last_written, on_disk), (Some(written), Some(disk)) if written == disk)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::is_own_write_echo;
-
     #[test]
-    fn own_write_is_recognised_and_outside_edits_are_not() {
-        assert!(is_own_write_echo(
-            Some("font_size: 12\n"),
-            Some("font_size: 12\n")
-        ));
-        assert!(!is_own_write_echo(
-            Some("font_size: 12\n"),
-            Some("font_size: 14\n")
-        ));
-        assert!(!is_own_write_echo(None, Some("font_size: 12\n")));
-        assert!(!is_own_write_echo(Some("font_size: 12\n"), None));
+    fn own_write_recording_and_guard_agree() {
+        // The guard lives in `par_term_config::watcher` with its own tests;
+        // this exercises the root-crate recording path (`write_config`).
+        par_term_config::watcher::record_own_write("font_size: 12\n");
+        assert!(par_term_config::watcher::is_own_write_echo(Some(
+            "font_size: 12\n"
+        )));
+        assert!(!par_term_config::watcher::is_own_write_echo(Some(
+            "font_size: 14\n"
+        )));
     }
 }

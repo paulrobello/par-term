@@ -188,32 +188,31 @@ impl WindowState {
     /// push clears it, so a rejected restart leaves the overlay truthful.
     /// Returns whether a command was sent.
     pub(crate) fn restart_mux_pane(&mut self, pane: TmuxPaneId) -> bool {
-        let Some(transport) = &self.tmux_state.transport else {
+        if self.tmux_state.transport.is_none() {
             return false;
-        };
+        }
         let dead = self.tmux_state.mux_exited_panes.contains_key(&pane);
         let cmd = respawn_command(pane, dead);
-        let result = transport.send_command(&cmd);
-        // Success is an empty body; an %error block (unknown command on a
-        // pre-respawn daemon, "still running", a bad target) arrives as an
-        // Ok body — non-empty IS the failure signal.
-        match result {
-            Ok(body) if body.is_empty() => {
-                log::info!("MUX: sent {cmd}");
-                true
-            }
+        // QA-015: queued on the send worker, the verdict applied by the
+        // drain. Success is an empty body; an %error block (unknown
+        // command on a pre-respawn daemon, "still running", a bad target)
+        // arrives as an Ok body — non-empty IS the failure signal. The
+        // exited chrome is NOT cleared here — only the `%pane-respawned`
+        // push clears it, so a rejected restart leaves the overlay
+        // truthful.
+        self.queue_deferred_mux_command(cmd.clone(), move |ws, result| match result {
+            Ok(body) if body.is_empty() => log::info!("MUX: sent {cmd}"),
             Ok(body) => {
                 let text = body.join("\n");
                 log::error!("par-mux {cmd} rejected: {text}");
-                self.record_mux_error(format!("par-mux: restart failed — {text}"));
-                true
+                ws.record_mux_error(format!("par-mux: restart failed — {text}"));
             }
             Err(e) => {
                 log::error!("par-mux {cmd} failed: {e}");
-                self.record_mux_error(format!("par-mux: restart failed — {e}"));
-                true
+                ws.record_mux_error(format!("par-mux: restart failed — {e}"));
             }
-        }
+        });
+        true
     }
 
     /// Restart the focused daemon pane (palette row, Enter on a held pane).

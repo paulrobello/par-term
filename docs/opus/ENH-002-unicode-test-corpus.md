@@ -1,6 +1,6 @@
 # ENH-002 — Non-ASCII and wide-character test corpus
 
-> **Impact**: high · **Effort**: medium · **Source**: AUDIT.md QA-004 … QA-008, QA-014 (5 Critical + 1 High)
+> **Impact**: high · **Effort**: medium · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) QA-004 … QA-008, QA-014 (5 Critical + 1 High)
 
 ## Goal
 

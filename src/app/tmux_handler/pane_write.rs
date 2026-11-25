@@ -373,6 +373,7 @@ pub(crate) mod tests {
     pub(crate) struct SplitReplyingTransport {
         sent: Arc<Mutex<Vec<String>>>,
         new_pane: u64,
+        replies: std::cell::RefCell<Vec<crate::app::tmux_handler::tmux_state::MuxJobResult>>,
     }
 
     impl SplitReplyingTransport {
@@ -382,6 +383,7 @@ pub(crate) mod tests {
                 Self {
                     sent: Arc::clone(&sent),
                     new_pane,
+                    replies: std::cell::RefCell::new(Vec::new()),
                 },
                 sent,
             )
@@ -389,6 +391,29 @@ pub(crate) mod tests {
     }
 
     impl TmuxTransport for SplitReplyingTransport {
+        fn submit_job(
+            &self,
+            job: crate::app::tmux_handler::tmux_state::MuxJob,
+        ) -> Result<(), crate::app::tmux_handler::tmux_state::MuxJob> {
+            use crate::app::tmux_handler::tmux_state::{MuxJob, MuxJobResult};
+            match job {
+                MuxJob::Query { command, complete } => {
+                    let result = self.send_command(&command);
+                    self.replies.borrow_mut().push(MuxJobResult::Reply {
+                        command,
+                        complete,
+                        result,
+                    });
+                    Ok(())
+                }
+                job => Err(job),
+            }
+        }
+
+        fn take_job_results(&self) -> Vec<crate::app::tmux_handler::tmux_state::MuxJobResult> {
+            self.replies.take()
+        }
+
         fn drain(
             &self,
         ) -> (
@@ -434,6 +459,7 @@ pub(crate) mod tests {
             ),
             "the action must report success"
         );
+        ws.check_mux_notifications();
 
         let commands: Vec<String> = sent
             .lock()

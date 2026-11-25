@@ -372,15 +372,21 @@ fn keyboard_resize_while_zoomed_keeps_the_zoom() {
 
     // The daemon unzoomed on the resize (unflagged `%layout-change`), so a
     // flagged broadcast arriving AFTER one proves the re-assert re-zoomed.
+    // The re-assert is queued from the resize's completion on the drain
+    // (QA-015), so this client keeps pumping while the second client's
+    // channel is watched.
     let deadline = Instant::now() + DAEMON_DEADLINE;
     let mut saw_unzoomed = false;
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
         assert!(
-            !left.is_zero(),
+            Instant::now() < deadline,
             "the daemon never echoed the resize and re-zoomed"
         );
-        match second.notifications().recv_timeout(left) {
+        let _ = ws.check_mux_notifications();
+        match second
+            .notifications()
+            .recv_timeout(std::time::Duration::from_millis(25))
+        {
             Ok(TmuxNotification::LayoutChange {
                 window_raw_flags, ..
             }) => {
@@ -391,6 +397,7 @@ fn keyboard_resize_while_zoomed_keeps_the_zoom() {
                 saw_unzoomed = true;
             }
             Ok(_) => {}
+            Err(e) if e.is_timeout() => {}
             Err(e) => panic!("the daemon never re-zoomed after the resize: {e}"),
         }
     }

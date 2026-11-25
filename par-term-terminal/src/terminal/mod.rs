@@ -7,18 +7,6 @@ use par_term_emu_core_rust::terminal::{Terminal, TriggerEngine};
 use parking_lot::{Mutex, RwLock};
 use std::sync::Arc;
 
-/// Events produced by shell-integration markers for command lifecycle consumers.
-#[derive(Debug, Clone)]
-pub enum ShellLifecycleEvent {
-    /// A command has started executing (OSC 133 C marker).
-    CommandStarted {
-        command: String,
-        absolute_line: usize,
-    },
-    /// A command has finished executing (OSC 133 D marker).
-    CommandFinished { absolute_line: usize },
-}
-
 /// One refusal by the core's unified untrusted-output memory budget (ENH-062),
 /// drained from a terminal: which store hit the budget and how many bytes the
 /// refused/evicted allocation accounted for.
@@ -36,18 +24,23 @@ pub use par_term_emu_core_rust::terminal::{ClipboardEntry, ClipboardSlot};
 pub mod clipboard;
 pub mod graphics;
 pub mod hyperlinks;
+mod input_queue;
 pub(crate) mod marker_tracking;
+pub mod notification_poll;
 pub(crate) mod observers;
 pub(crate) mod processes;
 pub(crate) mod progress;
 pub mod rendering;
 pub mod scrollback;
+pub mod shell_lifecycle;
+pub mod snapshot;
 pub mod spawn;
 pub(crate) mod terminal_config;
 pub(crate) mod tmux_control;
 pub(crate) mod triggers;
 
 // Re-export coprocess_env from spawn so existing callers keep working
+pub use shell_lifecycle::ShellLifecycleEvent;
 pub use spawn::coprocess_env;
 
 /// Terminal manager that wraps the PTY session
@@ -83,6 +76,28 @@ pub struct TerminalManager {
     /// a conservative "this shell has been used" sentinel: any nonzero
     /// count keeps the tab local.
     pty_write_calls: std::sync::atomic::AtomicU64,
+    input_queue: input_queue::InputQueue,
+    /// Generation at which the overwritten-graphics sweep last RAN (ARC-001).
+    ///
+    /// The per-frame snapshot sweeps only when the generation moved, and
+    /// advances this only when the sweep actually acquired the lock — a sweep
+    /// that lost the lock retries next frame instead of being deferred to the
+    /// next content change.
+    last_swept_generation: std::sync::atomic::AtomicU64,
+    /// Set whenever input may have queued a notification or a budget
+    /// refusal, and cleared by the poll that drained them. The poll returns
+    /// before taking the terminal lock while this is clear.
+    ///
+    /// The core reader sets nothing here: its update generation is an atomic
+    /// in the session, so the poll reads that directly. This latch covers the
+    /// paths that feed input without a reader (`process_data` and
+    /// `process_mux_output`), where that generation only moves under `mux`.
+    notification_input_pending: std::sync::atomic::AtomicBool,
+    /// Core update generation at the last poll that took the terminal lock.
+    last_notification_poll_generation: std::sync::atomic::AtomicU64,
+    /// Whether the core event subscription has been narrowed to budget
+    /// refusals. It is set once; the old poll re-set it on every iteration.
+    budget_subscription_set: std::sync::atomic::AtomicBool,
 }
 
 impl TerminalManager {
@@ -126,6 +141,13 @@ impl TerminalManager {
             prev_scrollback_len: Mutex::new(0),
             wrap_flags_cache: Mutex::new(None),
             pty_write_calls: std::sync::atomic::AtomicU64::new(0),
+            input_queue: Default::default(),
+            last_swept_generation: std::sync::atomic::AtomicU64::new(0),
+            notification_input_pending: std::sync::atomic::AtomicBool::new(false),
+            // One less than the core's starting generation, so the first poll
+            // is never skipped.
+            last_notification_poll_generation: std::sync::atomic::AtomicU64::new(u64::MAX),
+            budget_subscription_set: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -248,11 +270,6 @@ impl TerminalManager {
         pty.terminal()
     }
 
-    /// Check if there have been updates since last check
-    pub fn has_updates(&self) -> bool {
-        false
-    }
-
     /// Check if the PTY is still running
     pub fn is_running(&self) -> bool {
         let pty = self.pty_session.lock();
@@ -301,33 +318,6 @@ impl TerminalManager {
         let terminal = pty.terminal();
         let term = terminal.write();
         term.has_notifications()
-    }
-
-    /// Take pending refusals by the core's unified untrusted-output memory
-    /// budget (ENH-062): one aggregate cap over the graphics store, the
-    /// in-flight iTerm2 multipart buffer, and file-transfer payloads. Uses
-    /// the core's subscription-filtered drain so other terminal events stay
-    /// queued for their own consumers.
-    pub fn take_budget_events(&self) -> Vec<BudgetRefusal> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let mut term = terminal.write();
-        term.set_event_subscription(
-            std::iter::once(
-                par_term_emu_core_rust::terminal::TerminalEventKind::OutputBudgetExceeded,
-            )
-            .collect(),
-        );
-        term.poll_subscribed_events()
-            .into_iter()
-            .filter_map(|event| match event {
-                par_term_emu_core_rust::terminal::TerminalEvent::OutputBudgetExceeded {
-                    store,
-                    bytes,
-                } => Some(BudgetRefusal { store, bytes }),
-                _ => None,
-            })
-            .collect()
     }
 
     /// Take a screenshot of the terminal and save to file
@@ -776,6 +766,7 @@ impl TerminalManager {
 
 impl Drop for TerminalManager {
     fn drop(&mut self) {
+        self.input_queue.invalidate();
         log::info!("Shutting down terminal manager");
 
         if let Some(mut pty) = self.pty_session.try_lock() {

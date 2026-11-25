@@ -1,6 +1,6 @@
 # ENH-001 — Validate every documented config value against its type
 
-> **Impact**: high · **Effort**: medium · **Source**: AUDIT.md DOC-001 (Critical), DOC-009, DOC-012, DOC-021
+> **Impact**: high · **Effort**: medium · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) DOC-001 (Critical), DOC-009, DOC-012, DOC-021
 
 ## Goal
 

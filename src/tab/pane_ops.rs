@@ -453,7 +453,7 @@ impl Tab {
         }
     }
 
-    /// Start refresh tasks for all panes that don't already have one.
+    /// Start refresh tasks for panes not already polled by the tab or a pane task.
     ///
     /// Must be called after pane creation (split, restore) to ensure each pane's
     /// terminal output triggers redraws. Without this, only `tab.terminal` is polled
@@ -469,7 +469,18 @@ impl Tab {
             let is_tab_active = self.is_active.load(Ordering::Relaxed);
             for pane in pm.all_panes_mut() {
                 pane.is_active.store(is_tab_active, Ordering::Relaxed);
-                if pane.refresh_task.is_none() {
+                if self
+                    .refresh_task
+                    .as_ref()
+                    .is_some_and(|task| !task.is_finished())
+                    && Arc::ptr_eq(&pane.terminal, &self.terminal)
+                {
+                    pane.stop_refresh_task();
+                } else if pane
+                    .refresh_task
+                    .as_ref()
+                    .is_none_or(|task| task.is_finished())
+                {
                     pane.start_refresh_task(
                         Arc::clone(&runtime),
                         Arc::clone(&window),

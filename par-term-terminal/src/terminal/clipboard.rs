@@ -5,12 +5,18 @@ impl TerminalManager {
     /// Get the OSC 52 clipboard content most recently set by a program.
     ///
     /// Returns `None` when no program has issued an OSC 52 set. The frontend
-    /// polls this each frame to bridge remote clipboard writes (e.g. over SSH)
-    /// to the system clipboard.
+    /// polls this to bridge remote clipboard writes (e.g. over SSH) to the
+    /// system clipboard.
+    ///
+    /// The core getter takes `&self` only, so a **read** lock is enough here
+    /// (SEC-014): the poll no longer contends with the PTY reader for the
+    /// terminal write lock. The payload clone itself happens inside the core
+    /// getter; capping how often it is paid is the caller's job (the frontend
+    /// throttles the poll).
     pub fn get_clipboard(&self) -> Option<String> {
         let pty = self.pty_session.lock();
         let terminal = pty.terminal();
-        let term = terminal.write();
+        let term = terminal.read();
         term.get_clipboard()
     }
 

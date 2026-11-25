@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use par_term_config::ScrollbackMark;
+use par_term_terminal::TerminalFrameSnapshot;
 use par_term_terminal::TerminalManager;
 
 use crate::app::window_state::WindowState;
@@ -19,18 +20,43 @@ impl WindowState {
     /// from the active terminal.  Updates command history from scrollback marks and
     /// the core library.
     ///
-    /// Returns `(scrollback_len, terminal_title, shell_lifecycle_events)`.
-    /// Falls back to cached values when the terminal is locked.
+    /// Returns `(scrollback_len, terminal_title, shell_lifecycle_events,
+    /// metadata_gate)`; the caller stores `metadata_gate` in the focused
+    /// pane's render cache. Falls back to cached values when the terminal is
+    /// locked. ARC-001: the sweep runs only when the snapshot's generation
+    /// moved since its last run — every producer of shell-integration and
+    /// screen-cleared events bumps the generation first, so an unchanged
+    /// generation cannot have queued anything new — and the title and
+    /// scrollback length come from the snapshot, so an unchanged frame takes
+    /// no terminal lock at all.
     pub(super) fn collect_scrollback_state(
         &mut self,
         terminal: &Arc<tokio::sync::RwLock<TerminalManager>>,
+        snapshot: Option<&TerminalFrameSnapshot>,
         current_cursor_pos: Option<(usize, usize)>,
         cached_scrollback_len: usize,
         cached_terminal_title: &str,
-    ) -> (usize, String, Vec<par_term_terminal::ShellLifecycleEvent>) {
-        if let Ok(mut term) = terminal.try_write() {
+        metadata_gate: u64,
+    ) -> (
+        usize,
+        String,
+        Vec<par_term_terminal::ShellLifecycleEvent>,
+        u64,
+    ) {
+        let Some(snapshot) = snapshot else {
+            return (
+                cached_scrollback_len,
+                cached_terminal_title.to_string(),
+                Vec::new(),
+                metadata_gate,
+            );
+        };
+        let sb_len = snapshot.scrollback_len;
+        let title = snapshot.title.clone();
+        if snapshot.generation != metadata_gate
+            && let Ok(mut term) = terminal.try_write()
+        {
             let cursor_row = current_cursor_pos.map(|(_, row)| row).unwrap_or(0);
-            let sb_len = term.scrollback_len();
             term.update_scrollback_metadata(sb_len, cursor_row);
 
             let shell_events = term.drain_shell_lifecycle_events();
@@ -94,14 +120,9 @@ impl WindowState {
                 }
             }
 
-            (sb_len, term.get_title(), shell_events)
-        } else {
-            (
-                cached_scrollback_len,
-                cached_terminal_title.to_string(),
-                Vec::new(),
-            )
+            return (sb_len, title, shell_events, snapshot.generation);
         }
+        (sb_len, title, Vec::new(), metadata_gate)
     }
 
     /// Collect scrollback marks from the terminal and append trigger-generated marks.
@@ -208,7 +229,26 @@ impl WindowState {
         };
 
         if self.overlay_ui.search_ui.visible {
-            if let Some(tab) = self.tab_manager.active_tab()
+            // ARC-004: the conversion is O(scrollback x cols) under the core
+            // write lock, so ask whether the search needs a run BEFORE
+            // materialising any lines. The generation comes from the focused
+            // pane's per-frame snapshot (no new lock); the dimensions from a
+            // try-read on the same terminal the lines are read from.
+            let snapshot_generation = self
+                .tab_manager
+                .active_tab()
+                .and_then(|tab| tab.active_cache().pane_frame_snapshot.as_ref())
+                .map(|snapshot| snapshot.generation);
+            let grid_dims = self
+                .tab_manager
+                .active_tab()
+                .and_then(|tab| tab.try_with_read_terminal(|term| term.dimensions()));
+            let content_key = snapshot_generation
+                .zip(grid_dims)
+                .map(|(generation, (cols, rows))| (generation, cols, rows));
+
+            if content_key.is_some_and(|key| self.overlay_ui.search_ui.should_search(key))
+                && let Some(tab) = self.tab_manager.active_tab()
                 && let Some(lines) = tab.try_with_read_terminal(|term| {
                     crate::app::window_state::search_highlight::get_all_searchable_lines(
                         term,
@@ -216,18 +256,26 @@ impl WindowState {
                     )
                     .collect::<Vec<_>>()
                 })
+                && let Some(content_key) = content_key
             {
-                self.overlay_ui.search_ui.update_search(lines.into_iter());
-            }
+                let reran = self
+                    .overlay_ui
+                    .search_ui
+                    .update_search(lines.into_iter(), content_key);
 
-            // Force GPU cell update when search is visible: highlights are applied to
-            // pane cells every frame, but renderer.update_cells() is skipped on cache
-            // hits, causing the highlighted cells to never reach the GPU.
-            self.frame.cache_hit = false;
-            // Also mark renderer dirty to ensure a full render pass runs (not just the
-            // egui fast-path), so the updated cell buffer is actually drawn to screen.
-            if let Some(renderer) = &mut self.renderer {
-                renderer.mark_dirty();
+                // Force the GPU cell update only when the match set may have
+                // changed: highlights are applied to pane cells per frame, but
+                // renderer.update_cells() is skipped on cache hits, so new or
+                // moved highlights need this frame's upload to reach the screen.
+                if reran {
+                    self.frame.cache_hit = false;
+                    // Also mark renderer dirty to ensure a full render pass runs
+                    // (not just the egui fast-path), so the updated cell buffer is
+                    // actually drawn to screen.
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.mark_dirty();
+                    }
+                }
             }
         }
 

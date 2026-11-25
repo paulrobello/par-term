@@ -63,6 +63,20 @@ pub enum AgentMessage {
         tool_call: Value,
         options: Vec<PermissionOption>,
     },
+    /// The agent asked par-term to write a file via `fs/write_text_file`
+    /// outside the safe roots (SEC-001). The write handler is waiting on the
+    /// user's decision; par-term performs the write and answers the agent's
+    /// RPC itself, so the UI completes this through
+    /// [`JsonRpcClient::complete_write_approval`] rather than by responding
+    /// to the agent directly.
+    WriteApproval {
+        request_id: u64,
+        path: String,
+        content_len: usize,
+        /// First 2 KiB of the content, so the user approves what is actually
+        /// written and not just the target.
+        preview: String,
+    },
     /// The agent finished processing a prompt (flush pending text).
     PromptComplete,
     /// The agent has started processing a prompt (lock acquired, about to send).
@@ -617,6 +631,19 @@ impl Agent {
             .respond(request_id, Some(serde_json::to_value(&result)?), None)
             .await?;
         Ok(())
+    }
+
+    /// Deliver the user's decision on a pending par-term-executed
+    /// `fs/write_text_file` approval (SEC-001).
+    ///
+    /// Returns `true` when `request_id` was a pending write approval. The
+    /// write handler responds to the agent's RPC itself, so the caller must
+    /// not also send a permission response for this id.
+    pub fn complete_write_approval(&self, request_id: u64, approved: bool) -> bool {
+        let Some(client) = &self.client else {
+            return false;
+        };
+        client.complete_write_approval(request_id, approved)
     }
 
     /// Update the agent's status and notify the UI.

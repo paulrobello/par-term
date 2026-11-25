@@ -701,6 +701,7 @@ No `config.yaml` keys. Actions and display only.
 
 - Scrollback lines: — `scrollback_lines`
 - Reflow like xterm.js on resize — `xterm_resize_reflow`
+- Store short lines without trailing blanks — `compact_scrollback`
 
 #### Unicode
 

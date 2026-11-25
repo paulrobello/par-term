@@ -1,7 +1,7 @@
 //! Validated HTTP for shader downloads.
 //!
 //! The implementation lives in [`par_term_update::http`], par-term's single
-//! validated-HTTP surface (AUDIT.md ARC-004): HTTPS-only, a host allowlist
+//! validated-HTTP surface: HTTPS-only, a host allowlist
 //! re-applied at *every* redirect hop, a 50 MB body cap, and URL redaction in
 //! every error. This module owns only the shader downloader's policy,
 //! [`DOWNLOAD_POLICY`], and binds the shared functions to it.

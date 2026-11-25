@@ -16,7 +16,6 @@ use crate::app::window_state::WindowState;
 use std::path::{Path, PathBuf};
 
 pub(crate) use crate::session_picker_mux::MuxPickerAction as MuxSessionRequest;
-use crate::session_picker_mux::MuxPickerAction;
 
 impl WindowState {
     /// The socket directory this window scans and attaches in.
@@ -242,37 +241,41 @@ impl WindowState {
         self.request_redraw();
     }
 
-    /// Run one command against the daemon at `socket`/`daemon` — through
-    /// this window's transport when that is the daemon, else a short-lived
-    /// connect (never a spawn).
-    fn send_to_daemon(
+    /// Queue `command` against the daemon at `socket`/`daemon` on this
+    /// window's attached transport (QA-015); a foreign daemon keeps the
+    /// short-lived inline connect — a picker action against a daemon this
+    /// window is not attached to, never the attached connection's queue.
+    /// `complete` receives the mapped result: an `%error` body is the
+    /// error string, anything else the reply body.
+    fn send_to_daemon_deferred(
         &mut self,
         socket: &Path,
         daemon: &str,
-        command: &str,
-    ) -> Result<Vec<String>, String> {
+        command: String,
+        complete: impl FnOnce(&mut WindowState, &Result<Vec<String>, String>) + Send + 'static,
+    ) {
         let ours = self.tmux_state.transport.is_some()
             && self.tmux_state.mux_daemon.as_deref() == Some(daemon);
-        let reply = if ours {
-            self.tmux_state
-                .transport
-                .as_ref()
-                .map(|t| t.send_command(command))
-                .unwrap_or_else(|| Err(std::io::Error::other("no transport")))
-        } else {
-            par_term_mux::MuxSessionClient::connect(socket).and_then(|mut c| c.send(command))
-        };
-        match reply {
-            Ok(body) if body.iter().any(|l| l.starts_with("%error")) => Err(body.join(" ")),
-            Ok(body) => Ok(body),
-            Err(e) => Err(e.to_string()),
+        if !ours {
+            let reply =
+                par_term_mux::MuxSessionClient::connect(socket).and_then(|mut c| c.send(&command));
+            complete(self, &map_daemon_reply(&reply));
+            return;
         }
+        self.queue_deferred_mux_command(command, move |ws, result| {
+            complete(ws, &map_daemon_reply(result));
+        });
     }
 
-    /// Run one command against the daemon serving `row`.
-    fn send_to_session_daemon(&mut self, row: &MuxSessionRow, command: &str) -> Result<(), String> {
-        self.send_to_daemon(&row.socket, &row.daemon, command)
-            .map(|_| ())
+    /// Queue one command against the daemon serving `row`.
+    fn send_to_session_daemon_deferred(
+        &mut self,
+        row: &MuxSessionRow,
+        command: String,
+        complete: impl FnOnce(&mut WindowState, &Result<Vec<String>, String>) + Send + 'static,
+    ) {
+        let (socket, daemon) = (row.socket.clone(), row.daemon.clone());
+        self.send_to_daemon_deferred(&socket, &daemon, command, complete);
     }
 
     /// Create a workspace on a daemon (`new-workspace -n`): the daemon
@@ -284,13 +287,14 @@ impl WindowState {
             return;
         }
         let command = format!("new-workspace -n {}", par_term_mux::quote_env_value(name));
-        match self.send_to_daemon(socket, daemon, &command) {
+        let name = name.to_owned();
+        self.send_to_daemon_deferred(socket, daemon, command, move |ws, result| match result {
             Ok(_) => {
-                self.show_toast(format!("par-mux: created workspace '{name}'"));
-                self.refresh_mux_directory();
+                ws.show_toast(format!("par-mux: created workspace '{name}'"));
+                ws.refresh_mux_directory();
             }
-            Err(e) => self.record_mux_error(format!("par-mux: new-workspace failed — {e}")),
-        }
+            Err(e) => ws.record_mux_error(format!("par-mux: new-workspace failed — {e}")),
+        });
     }
 
     /// Land on a listed daemon's workspace (`select-workspace -t +N`). For
@@ -300,73 +304,18 @@ impl WindowState {
     fn switch_mux_workspace(&mut self, ws: &MuxWorkspaceRow) {
         let ours = self.tmux_state.transport.is_some()
             && self.tmux_state.mux_daemon.as_deref() == Some(ws.daemon.as_str());
-        match self.send_to_daemon(
-            &ws.socket,
-            &ws.daemon,
-            &format!("select-workspace -t +{}", ws.id),
-        ) {
+        let (socket, daemon, name) = (ws.socket.clone(), ws.daemon.clone(), ws.name.clone());
+        let command = format!("select-workspace -t +{}", ws.id);
+        self.send_to_daemon_deferred(&socket, &daemon, command, move |ws, result| match result {
             Ok(_) => {
-                self.show_toast(format!("par-mux: switched to workspace '{}'", ws.name));
-                self.refresh_mux_directory();
+                ws.show_toast(format!("par-mux: switched to workspace '{name}'"));
+                ws.refresh_mux_directory();
                 if ours {
-                    self.follow_displayed_mux_session();
+                    super::mux_deferred::follow_displayed_mux_session(ws);
                 }
             }
-            Err(e) => self.record_mux_error(format!("par-mux: select-workspace failed — {e}")),
-        }
-    }
-
-    /// After a daemon-side workspace switch, land this window on the
-    /// session the daemon now displays (bare `switch-client` answers its
-    /// id): resolve the id against a fresh directory and run the ordinary
-    /// attach flow. A listing that misses the id keeps the toast's switch
-    /// and skips the follow rather than attaching blind.
-    fn follow_displayed_mux_session(&mut self) {
-        let Some(transport) = self.tmux_state.transport.as_ref() else {
-            return;
-        };
-        let displayed = transport
-            .send_command("switch-client")
-            .ok()
-            .and_then(|lines| lines.into_iter().find(|l| !l.trim().is_empty()))
-            .and_then(|l| {
-                l.trim()
-                    .strip_prefix('$')
-                    .and_then(|r| r.parse::<u64>().ok())
-            });
-        let Some(displayed) = displayed else {
-            return;
-        };
-        // The cached directory may predate the switch: resolve the id
-        // against a live listing of this window's daemon. A session the
-        // listing does not carry keeps the toast's switch and skips the
-        // follow rather than attaching blind.
-        let daemon = self.tmux_state.mux_daemon.clone().unwrap_or_default();
-        let socket = self.tmux_state.mux_attach_socket.clone().or_else(|| {
-            self.mux_socket_dir()
-                .map(|dir| dir.join(format!("par-mux-{daemon}.sock")))
+            Err(e) => ws.record_mux_error(format!("par-mux: select-workspace failed — {e}")),
         });
-        let Some(socket) = socket else {
-            return;
-        };
-        let row = par_term_mux::MuxSessionClient::connect(&socket)
-            .and_then(|mut c| c.list_sessions())
-            .ok()
-            .and_then(|sessions| {
-                sessions.into_iter().find(|s| s.id == displayed).map(|s| {
-                    crate::session_picker_mux::MuxSessionRow {
-                        socket: socket.clone(),
-                        daemon: daemon.clone(),
-                        id: s.id,
-                        name: s.name,
-                        workspace_name: s.workspace_name,
-                    }
-                })
-            });
-        let Some(row) = row else {
-            return;
-        };
-        self.handle_mux_session_request(MuxPickerAction::Attach(row));
     }
 
     /// Rename a listed workspace (`rename-workspace -t +N`).
@@ -380,33 +329,32 @@ impl WindowState {
             ws.id,
             par_term_mux::quote_env_value(new_name)
         );
-        match self.send_to_daemon(&ws.socket, &ws.daemon, &command) {
+        let (socket, daemon, name) = (ws.socket.clone(), ws.daemon.clone(), ws.name.clone());
+        let new_name = new_name.to_owned();
+        self.send_to_daemon_deferred(&socket, &daemon, command, move |ws, result| match result {
             Ok(_) => {
-                self.show_toast(format!(
-                    "par-mux: renamed workspace '{}' to '{new_name}'",
-                    ws.name
+                ws.show_toast(format!(
+                    "par-mux: renamed workspace '{name}' to '{new_name}'"
                 ));
-                self.refresh_mux_directory();
+                ws.refresh_mux_directory();
             }
-            Err(e) => self.record_mux_error(format!("par-mux: rename-workspace failed — {e}")),
-        }
+            Err(e) => ws.record_mux_error(format!("par-mux: rename-workspace failed — {e}")),
+        });
     }
 
     /// End a listed workspace (`kill-workspace -t +N`). When this window's
     /// own session dies with it, the daemon's `%window-close` /
     /// `%sessions-changed` pushes tear the view down, as for End session.
     fn kill_mux_workspace(&mut self, ws: &MuxWorkspaceRow) {
-        match self.send_to_daemon(
-            &ws.socket,
-            &ws.daemon,
-            &format!("kill-workspace -t +{}", ws.id),
-        ) {
+        let command = format!("kill-workspace -t +{}", ws.id);
+        let (socket, daemon, name) = (ws.socket.clone(), ws.daemon.clone(), ws.name.clone());
+        self.send_to_daemon_deferred(&socket, &daemon, command, move |ws, result| match result {
             Ok(_) => {
-                self.show_toast(format!("par-mux: ended workspace '{}'", ws.name));
-                self.refresh_mux_directory();
+                ws.show_toast(format!("par-mux: ended workspace '{name}'"));
+                ws.refresh_mux_directory();
             }
-            Err(e) => self.record_mux_error(format!("par-mux: kill-workspace failed — {e}")),
-        }
+            Err(e) => ws.record_mux_error(format!("par-mux: kill-workspace failed — {e}")),
+        });
     }
 
     /// Capture a daemon's pane tree under a name (`save-layout`). The
@@ -417,13 +365,14 @@ impl WindowState {
             return;
         }
         let command = format!("save-layout {}", par_term_mux::quote_env_value(name));
-        match self.send_to_daemon(socket, daemon, &command) {
+        let name = name.to_owned();
+        self.send_to_daemon_deferred(socket, daemon, command, move |ws, result| match result {
             Ok(_) => {
-                self.show_toast(format!("par-mux: layout saved '{name}'"));
-                self.refresh_mux_directory();
+                ws.show_toast(format!("par-mux: layout saved '{name}'"));
+                ws.refresh_mux_directory();
             }
-            Err(e) => self.record_mux_error(format!("par-mux: save-layout failed — {e}")),
-        }
+            Err(e) => ws.record_mux_error(format!("par-mux: save-layout failed — {e}")),
+        });
     }
 
     /// Replace a daemon's pane tree with a saved layout (`load-layout`).
@@ -440,25 +389,27 @@ impl WindowState {
             "load-layout{force_flag} {}",
             par_term_mux::quote_env_value(name)
         );
-        match self.send_to_daemon(socket, daemon, &command) {
+        let name = name.to_owned();
+        self.send_to_daemon_deferred(socket, daemon, command, move |ws, result| match result {
             Ok(_) => {
-                self.show_toast(format!("par-mux: layout loaded '{name}'"));
-                self.refresh_mux_directory();
+                ws.show_toast(format!("par-mux: layout loaded '{name}'"));
+                ws.refresh_mux_directory();
             }
-            Err(e) => self.record_mux_error(format!("par-mux: load-layout failed — {e}")),
-        }
+            Err(e) => ws.record_mux_error(format!("par-mux: load-layout failed — {e}")),
+        });
     }
 
     /// Delete a saved layout (`kill-layout`).
     fn kill_mux_layout(&mut self, socket: &Path, daemon: &str, name: &str) {
         let command = format!("kill-layout {}", par_term_mux::quote_env_value(name));
-        match self.send_to_daemon(socket, daemon, &command) {
+        let name = name.to_owned();
+        self.send_to_daemon_deferred(socket, daemon, command, move |ws, result| match result {
             Ok(_) => {
-                self.show_toast(format!("par-mux: layout deleted '{name}'"));
-                self.refresh_mux_directory();
+                ws.show_toast(format!("par-mux: layout deleted '{name}'"));
+                ws.refresh_mux_directory();
             }
-            Err(e) => self.record_mux_error(format!("par-mux: kill-layout failed — {e}")),
-        }
+            Err(e) => ws.record_mux_error(format!("par-mux: kill-layout failed — {e}")),
+        });
     }
 
     /// Set a workspace's exit action (`set-exit-action -t +N <action>`).
@@ -466,17 +417,21 @@ impl WindowState {
     /// it out so the choice is confirmed in the user's own words.
     fn set_mux_workspace_exit_action(&mut self, ws: &MuxWorkspaceRow, action: MuxExitAction) {
         let command = format!("set-exit-action -t +{} {}", ws.id, action.name());
-        match self.send_to_daemon(&ws.socket, &ws.daemon, &command) {
+        let (socket, daemon, name, action_name) = (
+            ws.socket.clone(),
+            ws.daemon.clone(),
+            ws.name.clone(),
+            action.name().to_owned(),
+        );
+        self.send_to_daemon_deferred(&socket, &daemon, command, move |ws, result| match result {
             Ok(_) => {
-                self.show_toast(format!(
-                    "par-mux: workspace '{}' exit action: {}",
-                    ws.name,
-                    action.name()
+                ws.show_toast(format!(
+                    "par-mux: workspace '{name}' exit action: {action_name}"
                 ));
-                self.refresh_mux_directory();
+                ws.refresh_mux_directory();
             }
-            Err(e) => self.record_mux_error(format!("par-mux: set-exit-action failed — {e}")),
-        }
+            Err(e) => ws.record_mux_error(format!("par-mux: set-exit-action failed — {e}")),
+        });
     }
 
     /// Set a workspace's restore policy (`set-workspace-restore-policy -t
@@ -490,25 +445,25 @@ impl WindowState {
             ws.id,
             policy.name()
         );
-        match self.send_to_daemon(&ws.socket, &ws.daemon, &command) {
+        let (socket, daemon, name) = (ws.socket.clone(), ws.daemon.clone(), ws.name.clone());
+        self.send_to_daemon_deferred(&socket, &daemon, command, move |ws, result| match result {
             Ok(body)
-                if crate::session_picker_mux::restore_policy_from_reply(&body) == Some(policy) =>
+                if crate::session_picker_mux::restore_policy_from_reply(body) == Some(policy) =>
             {
-                self.show_toast(format!(
-                    "par-mux: workspace '{}' restore policy: {}",
-                    ws.name,
+                ws.show_toast(format!(
+                    "par-mux: workspace '{name}' restore policy: {}",
                     policy.name()
                 ));
-                self.refresh_mux_directory();
+                ws.refresh_mux_directory();
             }
-            Ok(body) => self.record_mux_error(format!(
+            Ok(body) => ws.record_mux_error(format!(
                 "par-mux: set-workspace-restore-policy failed — {}",
                 body.join(" ")
             )),
-            Err(e) => self.record_mux_error(format!(
+            Err(e) => ws.record_mux_error(format!(
                 "par-mux: set-workspace-restore-policy failed — {e}"
             )),
-        }
+        });
     }
 
     /// Rename a listed session (UX.md UP1, `rename-session`).
@@ -522,13 +477,15 @@ impl WindowState {
             row.id,
             par_term_mux::quote_env_value(new_name)
         );
-        match self.send_to_session_daemon(row, &command) {
-            Ok(()) => {
-                self.show_toast(format!("par-mux: renamed '{}' to '{new_name}'", row.name));
-                self.refresh_mux_directory();
+        let name = row.name.clone();
+        let new_name = new_name.to_owned();
+        self.send_to_session_daemon_deferred(row, command, move |ws, result| match result {
+            Ok(_) => {
+                ws.show_toast(format!("par-mux: renamed '{name}' to '{new_name}'"));
+                ws.refresh_mux_directory();
             }
-            Err(e) => self.record_mux_error(format!("par-mux: rename failed — {e}")),
-        }
+            Err(e) => ws.record_mux_error(format!("par-mux: rename failed — {e}")),
+        });
     }
 
     /// End a listed session (UX.md UP2, `kill-session`). When it is this
@@ -536,13 +493,15 @@ impl WindowState {
     /// `%sessions-changed` pushes tear the view down, as for End session
     /// in the last-tab dialog.
     fn kill_mux_session(&mut self, row: &MuxSessionRow) {
-        match self.send_to_session_daemon(row, &format!("kill-session -t ${}", row.id)) {
-            Ok(()) => {
-                self.show_toast(format!("par-mux: ended session '{}'", row.name));
-                self.refresh_mux_directory();
+        let command = format!("kill-session -t ${}", row.id);
+        let name = row.name.clone();
+        self.send_to_session_daemon_deferred(row, command, move |ws, result| match result {
+            Ok(_) => {
+                ws.show_toast(format!("par-mux: ended session '{name}'"));
+                ws.refresh_mux_directory();
             }
-            Err(e) => self.record_mux_error(format!("par-mux: kill-session failed — {e}")),
-        }
+            Err(e) => ws.record_mux_error(format!("par-mux: kill-session failed — {e}")),
+        });
     }
 
     /// M15 / A22: attach this window to `name` without a profile — the CLI
@@ -719,6 +678,16 @@ impl WindowState {
             }
         }
         rows
+    }
+}
+
+/// The `send_to_daemon_deferred` reply mapping: an `%error` body is the
+/// failure string, anything else is success.
+fn map_daemon_reply(reply: &std::io::Result<Vec<String>>) -> Result<Vec<String>, String> {
+    match reply {
+        Ok(body) if body.iter().any(|l| l.starts_with("%error")) => Err(body.join(" ")),
+        Ok(body) => Ok(body.clone()),
+        Err(e) => Err(e.to_string()),
     }
 }
 

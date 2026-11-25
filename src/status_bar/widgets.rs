@@ -79,6 +79,60 @@ impl WidgetContext {
     }
 }
 
+/// The clock widget's text, memoized per second and per format string (QA-008).
+///
+/// The bar renders at frame rate while a second-granular clock only changes
+/// once per second, so the cache skips the timezone read plus format parse on
+/// every in-between frame. Keyed by the format string so a mid-second
+/// settings edit re-formats instead of serving the previous format's output.
+/// The UI runs on one thread, so a single thread-local slot is sufficient.
+/// Whether `fmt` renders subsecond digits (`%f`, `%.f`, `%3f`, `%.3f` —
+/// jiff's fractional-second directives). Such a clock changes within one
+/// second, so the per-second cache must bypass it and format every frame.
+fn format_shows_subseconds(fmt: &str) -> bool {
+    let b = fmt.as_bytes();
+    for i in 0..b.len() {
+        if b[i] != b'%' {
+            continue;
+        }
+        let mut j = i + 1;
+        if j < b.len() && b[j] == b'.' {
+            j += 1;
+        }
+        while j < b.len() && b[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j < b.len() && b[j] == b'f' {
+            return true;
+        }
+    }
+    false
+}
+
+fn cached_clock_text(fmt: &str) -> String {
+    if format_shows_subseconds(fmt) {
+        return jiff::fmt::strtime::format(fmt, &jiff::ZonedDateTime::now()).unwrap_or_default();
+    }
+    use std::cell::RefCell;
+    thread_local! {
+        static CLOCK: RefCell<(u64, String, String)> =
+            const { RefCell::new((u64::MAX, String::new(), String::new())) };
+    }
+    let second = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    CLOCK.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.0 == second && slot.1 == fmt {
+            return slot.2.clone();
+        }
+        let text = jiff::fmt::strtime::format(fmt, &jiff::ZonedDateTime::now()).unwrap_or_default();
+        *slot = (second, fmt.to_string(), text.clone());
+        text
+    })
+}
+
 /// Generate display text for a single widget.
 ///
 /// If `format_override` is `Some`, the format string is interpolated instead
@@ -92,8 +146,7 @@ pub fn widget_text(id: &WidgetId, ctx: &WidgetContext, format_override: Option<&
         WidgetId::Clock => {
             // chrono rendered unknown strftime directives as empty output; jiff
             // errors on them instead, so fall back to empty to keep that behavior.
-            jiff::fmt::strtime::format(&ctx.time_format, &jiff::ZonedDateTime::now())
-                .unwrap_or_default()
+            cached_clock_text(&ctx.time_format)
         }
         WidgetId::UsernameHostname => {
             format!(
@@ -358,6 +411,41 @@ mod tests {
         let text = widget_text(&WidgetId::Clock, &ctx3, None);
         assert!(text.contains(':'));
         assert!(text.contains("AM") || text.contains("PM"));
+    }
+
+    /// QA-008: the per-second clock cache serves the same text for the same
+    /// format within one wall-clock second and re-formats when the format
+    /// string changes (the existing `test_widget_text_clock` covers three
+    /// sequential format switches through the same cache).
+    #[test]
+    fn clock_cache_is_stable_within_a_second_and_busts_on_format_change() {
+        let a = cached_clock_text("%H:%M:%S");
+        let b = cached_clock_text("%H:%M:%S");
+        assert_eq!(a, b, "same second and format must serve the cached text");
+        assert_eq!(a.len(), 8);
+
+        let c = cached_clock_text("%Y");
+        assert_ne!(a, c, "a different format must not reuse the prior text");
+        assert_eq!(c.len(), 4);
+    }
+
+    /// QA-008: formats with a subsecond directive change within one second,
+    /// so they bypass the per-second cache and keep ticking across calls.
+    #[test]
+    fn subsecond_formats_bypass_the_per_second_cache() {
+        assert!(format_shows_subseconds("%f"));
+        assert!(format_shows_subseconds("%.f"));
+        assert!(format_shows_subseconds("%3f"));
+        assert!(format_shows_subseconds("%.3f"));
+        assert!(!format_shows_subseconds("%H:%M:%S"));
+        assert!(!format_shows_subseconds("%I:%M %p"));
+        assert!(!format_shows_subseconds("fluffy %H"));
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let a = cached_clock_text("%f");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let b = cached_clock_text("%f");
+        assert_ne!(a, b, "a subsecond clock must keep ticking");
     }
 
     #[test]

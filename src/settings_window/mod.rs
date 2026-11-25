@@ -44,6 +44,7 @@ pub struct SettingsWindow {
     pub(super) ready: bool,
     /// Flag to indicate window should close
     should_close: bool,
+    pub(super) repaint_at: Option<std::time::Instant>,
     /// Pending paste text from menu accelerator (injected into egui next frame)
     pub(super) pending_paste: Option<String>,
     /// Pending egui events from menu accelerators (Copy, Cut, SelectAll)
@@ -209,6 +210,7 @@ impl SettingsWindow {
             settings_ui,
             ready: true,
             should_close: false,
+            repaint_at: None,
             pending_paste: None,
             pending_events: Vec::new(),
         })
@@ -245,6 +247,7 @@ impl SettingsWindow {
     /// Update the config in the settings UI
     pub fn update_config(&mut self, config: Config) {
         self.settings_ui.update_config(config);
+        self.request_redraw();
     }
 
     /// Force-update the config, bypassing the `has_changes` guard.
@@ -252,16 +255,19 @@ impl SettingsWindow {
     /// the user has pending edits in the settings window.
     pub fn force_update_config(&mut self, config: Config) {
         self.settings_ui.force_update_config(config);
+        self.request_redraw();
     }
 
     /// Set a shader compilation error message
     pub fn set_shader_error(&mut self, error: Option<String>) {
         self.settings_ui.set_shader_error(error);
+        self.request_redraw();
     }
 
     /// Set a cursor shader compilation error message
     pub fn set_cursor_shader_error(&mut self, error: Option<String>) {
         self.settings_ui.set_cursor_shader_error(error);
+        self.request_redraw();
     }
 
     /// Clear shader error
@@ -282,6 +288,8 @@ impl SettingsWindow {
     /// edit, and Revert must not undo it.
     pub fn sync_shader_states(&mut self, custom_shader_enabled: bool, cursor_shader_enabled: bool) {
         let ui = &mut self.settings_ui;
+        let changed = ui.config.shader.custom_shader_enabled != custom_shader_enabled
+            || ui.config.shader.cursor_shader_enabled != cursor_shader_enabled;
         if ui.config.shader.custom_shader_enabled != custom_shader_enabled {
             ui.config.shader.custom_shader_enabled = custom_shader_enabled;
             ui.set_baseline_shader_states(Some(custom_shader_enabled), None);
@@ -289,6 +297,9 @@ impl SettingsWindow {
         if ui.config.shader.cursor_shader_enabled != cursor_shader_enabled {
             ui.config.shader.cursor_shader_enabled = cursor_shader_enabled;
             ui.set_baseline_shader_states(None, Some(cursor_shader_enabled));
+        }
+        if changed {
+            self.request_redraw();
         }
     }
 
@@ -359,6 +370,17 @@ impl SettingsWindow {
         }
 
         SettingsWindowAction::None
+    }
+
+    pub(crate) fn take_due_repaint(
+        &mut self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Instant> {
+        if self.repaint_at.is_some_and(|at| at <= now) {
+            self.repaint_at = None;
+            self.request_redraw();
+        }
+        self.repaint_at
     }
 
     /// Request a redraw

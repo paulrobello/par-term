@@ -2,7 +2,7 @@
 //! the inspector snapshot, exit polling, TUI replay) go through the
 //! daemon-fed mirror, never the tab's hidden login shell.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{

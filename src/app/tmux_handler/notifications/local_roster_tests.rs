@@ -4,10 +4,31 @@
 //! pattern for files near the 800-line line-count gate).
 
 use super::agent_roster::AgentRoster;
-use super::local_roster::{LocalRosterDetector, focus_local_roster_pane};
-use crate::tab::TabManager;
+use super::local_roster::{RosterScanCoordinator, focus_local_roster_pane};
+use crate::app::window_state::WindowState;
+use crate::config::WidgetId;
 use par_term_tmux::TmuxPaneId;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use winit::window::WindowId;
+
+/// A manager holding one focused window (the menu_sync_tests fixture shape).
+fn manager() -> crate::app::window_manager::WindowManager {
+    let rt = Arc::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime"),
+    );
+    let mut wm = crate::app::window_manager::WindowManager::new(
+        crate::config::Config::default(),
+        Arc::clone(&rt),
+        crate::cli::RuntimeOptions::default(),
+    );
+    let ws = WindowState::new(crate::config::Config::default(), rt);
+    wm.windows.insert(WindowId::from(1u64), ws);
+    wm
+}
 
 #[test]
 fn local_namespace_cannot_collide_with_daemon_ids() {
@@ -86,18 +107,83 @@ fn local_rows_render_detected_working_only() {
 
 #[test]
 fn poll_without_local_panes_prunes_the_namespace() {
-    let mut detector = LocalRosterDetector::new();
-    let mut roster = AgentRoster::new();
-    roster.set_local_agents(vec![(9, 9, "claude".to_string())]);
-    let tabs = TabManager::new();
-    let owners: std::collections::HashMap<TmuxPaneId, (crate::tab::TabId, crate::pane::PaneId)> =
-        std::collections::HashMap::new();
-    assert!(detector.poll(&tabs, &owners, &mut roster));
+    let mut wm = manager();
+    let mut coordinator = RosterScanCoordinator::new();
+    let window_id = WindowId::from(1u64);
+    let ws = wm.windows.get_mut(&window_id).expect("test window");
+    ws.tmux_state
+        .agent_roster
+        .set_local_agents(vec![(9, 9, "claude".to_string())]);
+    // Default config has no AgentRoster widget and the palette is closed, so
+    // the readers gate would stop the scan; enable the widget to reach the
+    // prune path.
+    enable_roster_widget(ws);
+    assert!(coordinator.poll(&mut wm.windows));
+    let ws = wm.windows.get(&window_id).expect("test window");
     assert!(
-        !roster.has_local(),
+        !ws.tmux_state.agent_roster.has_local(),
         "nothing local: no synthetic row survives"
     );
-    assert!(!detector.scan_in_flight(), "no worker for an empty scan");
+    assert!(!coordinator.scan_in_flight(), "no worker for an empty scan");
+}
+
+/// With no reader (no AgentRoster widget, palette closed) the scan stops;
+/// enabling the widget in one window unblocks the cycle. A prefilled local
+/// row makes the resumed tick observable through the prune it runs.
+#[test]
+fn no_readers_stop_and_widget_enabled_resumes() {
+    let mut wm = manager();
+    let mut coordinator = RosterScanCoordinator::new();
+    let window_id = WindowId::from(1u64);
+    let ws = wm.windows.get_mut(&window_id).expect("test window");
+    // Force the gate closed: the default config may ship the roster widget
+    // enabled, which would make this window a reader from the start.
+    ws.config.rcu(|old| {
+        let mut new = (**old).clone();
+        new.status_bar.status_bar_widgets.clear();
+        std::sync::Arc::new(new)
+    });
+    assert!(
+        !coordinator.poll(&mut wm.windows),
+        "no readers: no scan cycle runs"
+    );
+    let ws = wm.windows.get_mut(&window_id).expect("test window");
+    ws.tmux_state
+        .agent_roster
+        .set_local_agents(vec![(9, 9, "claude".to_string())]);
+    enable_roster_widget(ws);
+    assert!(
+        coordinator.poll(&mut wm.windows),
+        "the roster reader unblocks the prune tick"
+    );
+}
+
+fn enable_roster_widget(ws: &mut WindowState) {
+    ws.config.rcu(|old| {
+        let mut new = (**old).clone();
+        if !new
+            .status_bar
+            .status_bar_widgets
+            .iter()
+            .any(|w| w.id == WidgetId::AgentRoster)
+        {
+            new.status_bar
+                .status_bar_widgets
+                .push(crate::config::StatusBarWidgetConfig {
+                    id: WidgetId::AgentRoster,
+                    enabled: true,
+                    section: crate::config::StatusBarSection::Left,
+                    order: 0,
+                    format: None,
+                });
+        }
+        for w in &mut new.status_bar.status_bar_widgets {
+            if w.id == WidgetId::AgentRoster {
+                w.enabled = true;
+            }
+        }
+        std::sync::Arc::new(new)
+    });
 }
 
 /// The full poll cycle against a real local pane: a scan starts on the
@@ -105,25 +191,26 @@ fn poll_without_local_panes_prunes_the_namespace() {
 /// wait — the worker is a process-table read, normally milliseconds.
 #[test]
 fn poll_lands_a_scan_and_a_bare_shell_reports_no_agent() {
-    let mut ws = super::mux::tests::manners_state();
+    let mut wm = manager();
+    let mut coordinator = RosterScanCoordinator::new();
+    let window_id = WindowId::from(1u64);
+    let ws = wm.windows.get_mut(&window_id).expect("test window");
     ws.new_tab_local();
     assert!(
         !ws.tab_manager.tabs().is_empty(),
         "test window has a local tab"
     );
+    enable_roster_widget(ws);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let _ = ws.tmux_state.local_roster_detector.poll(
-            &ws.tab_manager,
-            &ws.tmux_state.tmux_pane_owners,
-            &mut ws.tmux_state.agent_roster,
-        );
-        if !ws.tmux_state.local_roster_detector.scan_in_flight() {
+        let _ = coordinator.poll(&mut wm.windows);
+        if !coordinator.scan_in_flight() {
             break;
         }
         assert!(Instant::now() < deadline, "the scan never landed");
         std::thread::sleep(Duration::from_millis(20));
     }
+    let ws = wm.windows.get(&window_id).expect("test window");
     assert!(
         !ws.tmux_state.agent_roster.has_local(),
         "a bare shell is not an agent — detection must not invent rows"

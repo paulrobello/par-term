@@ -22,7 +22,7 @@ pub(crate) mod pane_write;
 pub(crate) mod tmux_state;
 
 /// What [`crate::app::window_state::WindowState::launch_agent_via_mux`]
-/// did with a launch attempt (NotMux / Launched / Failed).
+/// did with a launch attempt (NotMux / Launched).
 #[cfg(feature = "mux")]
 pub(crate) use notifications::mux::MuxLaunchOutcome;
 

@@ -3,7 +3,6 @@
 //! Covers:
 //! - Traversal-safe path validation (`validate_config_path`, `validate_shader_name`)
 //! - Shader directory / file path resolution (`shaders_dir`, `shader_path`, etc.)
-//! - Shader-channel and cubemap accessors
 //! - Shader config overrides
 //! - Shader install-prompt helpers
 
@@ -126,31 +125,6 @@ impl Config {
         Self::shaders_dir().join(shader_name)
     }
 
-    /// Get the full path to a shader file, returning an error if the name
-    /// would escape the shaders directory.
-    ///
-    /// This is a strict variant of [`Self::shader_path`] for callers that
-    /// prefer a hard error over a silent fallback.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ConfigError::PathTraversal`] when a relative `shader_name`
-    /// contains a `..` component. Absolute paths are returned unchanged and are
-    /// never rejected — the caller is trusted to have vetted them.
-    ///
-    /// Hidden (QA-003, audit 2026-10-30): no caller in the workspace; kept
-    /// public because par-term-config is published with external dependents.
-    #[doc(hidden)]
-    pub fn checked_shader_path(shader_name: &str) -> Result<PathBuf, ConfigError> {
-        let path = PathBuf::from(shader_name);
-        if path.is_absolute() {
-            return Ok(path);
-        }
-
-        Self::validate_shader_name(shader_name)?;
-        Ok(Self::shaders_dir().join(shader_name))
-    }
-
     /// Validate a shader path value supplied by an ACP/MCP agent (SEC-003).
     ///
     /// Agents may only activate a background or cursor shader that already
@@ -226,46 +200,6 @@ impl Config {
         }
     }
 
-    /// Get the channel texture paths as an array of Options
-    /// Returns [channel0, channel1, channel2, channel3] for iChannel0-3
-    ///
-    /// Hidden (QA-003, audit 2026-10-30): no caller in the workspace; kept
-    /// public because par-term-config is published with external dependents.
-    #[doc(hidden)]
-    pub fn shader_channel_paths(&self) -> [Option<PathBuf>; 4] {
-        [
-            self.shader
-                .custom_shader_channel0
-                .as_ref()
-                .map(|p| Self::resolve_texture_path(p)),
-            self.shader
-                .custom_shader_channel1
-                .as_ref()
-                .map(|p| Self::resolve_texture_path(p)),
-            self.shader
-                .custom_shader_channel2
-                .as_ref()
-                .map(|p| Self::resolve_texture_path(p)),
-            self.shader
-                .custom_shader_channel3
-                .as_ref()
-                .map(|p| Self::resolve_texture_path(p)),
-        ]
-    }
-
-    /// Get the cubemap path prefix (resolved)
-    /// Returns None if not configured, otherwise the resolved path prefix
-    ///
-    /// Hidden (QA-003, audit 2026-10-30): no caller in the workspace; kept
-    /// public because par-term-config is published with external dependents.
-    #[doc(hidden)]
-    pub fn shader_cubemap_path(&self) -> Option<PathBuf> {
-        self.shader
-            .custom_shader_cubemap
-            .as_ref()
-            .map(|p| Self::resolve_texture_path(p))
-    }
-
     /// Get the user override config for a specific shader (if any)
     pub fn get_shader_override(&self, shader_name: &str) -> Option<&ShaderConfig> {
         self.shader_overrides.shader_configs.get(shader_name)
@@ -307,23 +241,6 @@ impl Config {
             .remove(shader_name);
     }
 
-    /// Check if the shaders folder is missing or empty
-    /// Returns true if user should be prompted to install shaders
-    ///
-    /// Hidden (QA-003, audit 2026-10-30): no caller in the workspace (the app
-    /// uses [`Self::should_prompt_shader_install_versioned`]); kept public
-    /// because par-term-config is published with external dependents.
-    #[doc(hidden)]
-    pub fn should_prompt_shader_install(&self) -> bool {
-        // Only prompt if the preference is set to "ask"
-        if self.integrations.shader_install_prompt != ShaderInstallPrompt::Ask {
-            return false;
-        }
-
-        let shaders_dir = Self::shaders_dir();
-        !shaders_dir.exists() || !Self::has_shader_files(&shaders_dir)
-    }
-
     /// Check if shaders should be prompted (version-aware logic)
     ///
     /// # Arguments
@@ -361,7 +278,7 @@ impl Config {
     /// Check if a directory directly contains any shader files (`.glsl`).
     ///
     /// The single implementation shared with the root crate's shader installer
-    /// (AUDIT.md ARC-005). An unreadable directory counts as having none.
+    /// An unreadable directory counts as having none.
     pub fn has_shader_files(dir: &Path) -> bool {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {

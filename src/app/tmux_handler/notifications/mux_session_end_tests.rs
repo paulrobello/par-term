@@ -1,7 +1,7 @@
 //! par-mux last-tab close, end-session, and last-pane close tests for an attached
 //! par-mux session.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{

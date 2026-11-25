@@ -57,17 +57,17 @@ Install from source (see [From Source](#from-source) below). You need GTK3 and d
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt install libgtk-3-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev
+sudo apt install libgtk-3-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev libssl-dev pkg-config
 ```
 
 **Fedora/RHEL:**
 ```bash
-sudo dnf install gtk3-devel libxkbcommon-devel wayland-devel libxcb-devel alsa-lib-devel
+sudo dnf install gtk3-devel libxkbcommon-devel wayland-devel libxcb-devel alsa-lib-devel openssl-devel pkg-config
 ```
 
 **Arch Linux:**
 ```bash
-sudo pacman -S gtk3 libxkbcommon wayland libxcb alsa-lib
+sudo pacman -S gtk3 libxkbcommon wayland libxcb alsa-lib openssl pkgconf
 ```
 
 ### Windows
@@ -95,7 +95,7 @@ make build
 make run
 ```
 
-> **📝 Note:** See the [README](../../README.md) for full installation details, macOS bundle creation, and troubleshooting Gatekeeper issues.
+> **Note:** See the [README](../../README.md) for full installation details, macOS bundle creation, and troubleshooting Gatekeeper issues.
 
 ## First Launch
 
@@ -122,12 +122,18 @@ graph LR
     Welcome -.->|Optional| Integrate
     Welcome -.->|Optional| Shaders
 
-    style Install fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
-    style Launch fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Welcome fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Shell fill:#2e7d32,stroke:#66bb6a,stroke-width:2px,color:#ffffff
-    style Integrate fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
-    style Shaders fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
+
+    classDef primary fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
+    classDef active fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+    classDef data fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
+    classDef success fill:#2e7d32,stroke:#66bb6a,stroke-width:2px,color:#ffffff
+    classDef neutral fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
+
+    class Install primary
+    class Launch active
+    class Welcome data
+    class Shell success
+    class Integrate,Shaders neutral
 ```
 
 ## Essential Keyboard Shortcuts
@@ -154,7 +160,7 @@ These are the shortcuts you use most often. On macOS they follow iTerm2, with `C
 | **Reload config** | `F5` | `F5` |
 | **Toggle help panel** | `F1` | `F1` |
 
-> **✅ Tip:** Press `F1` at any time to toggle the help panel, which shows your current bindings. The command palette (`Cmd/Ctrl + Shift + P`) lists every action by name, with its chord.
+> **Tip:** Press `F1` at any time to toggle the help panel, which shows your current bindings. The command palette (`Cmd/Ctrl + Shift + P`) lists every action by name, with its chord.
 
 See [Keyboard Shortcuts](KEYBOARD_SHORTCUTS.md) for the complete reference.
 
@@ -181,7 +187,7 @@ par-term install-shell-integration
 
 After installation, restart your shell or source your RC file (for example, `source ~/.zshrc`) for the integration to take effect.
 
-> **📝 Note:** Shell integration scripts are saved to `~/.config/par-term/` and a source line is added to your shell's RC file. You can uninstall at any time with `par-term uninstall-shell-integration`.
+> **Note:** Shell integration scripts are saved to `~/.config/par-term/` and a source line is added to your shell's RC file. You can uninstall at any time with `par-term uninstall-shell-integration`.
 
 ## Installing Shaders
 
@@ -201,7 +207,7 @@ par-term install-shaders
 
 Once installed, enable a background shader in Settings under **Effects & Shaders**, or toggle the active shader with `Cmd + Shift + B` (macOS) or `Ctrl + Alt + B` (Linux/Windows).
 
-> **✅ Tip:** The `custom_shader_brightness` setting controls shader intensity (default 0.15 for readability; raise it to 0.3-0.5 for more vivid effects). You can also install both shell integration and shaders at once with `par-term install-integrations`.
+> **Tip:** The `custom_shader_brightness` setting controls shader intensity (default 0.15 for readability; raise it to 0.3-0.5 for more vivid effects). You can also install both shell integration and shaders at once with `par-term install-integrations`.
 
 ## Customizing Your Terminal
 
@@ -310,15 +316,18 @@ graph TD
     Basics --> Automation
     Basics --> StatusBar
 
-    style Basics fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
-    style CopyMode fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Snippets fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style SSH fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Tmux fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Assistant fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
-    style Shaders fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
-    style Automation fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style StatusBar fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
+
+    classDef primary fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
+    classDef active fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+    classDef data fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
+    classDef external fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
+    classDef accent fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
+
+    class Basics primary
+    class CopyMode,Snippets active
+    class SSH,Tmux data
+    class Assistant,Shaders external
+    class Automation,StatusBar accent
 ```
 
 - **[Copy Mode](../features/COPY_MODE.md)** -- Vi-style keyboard-driven text selection with search, marks, and visual modes

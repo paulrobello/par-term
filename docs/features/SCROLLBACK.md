@@ -66,7 +66,18 @@ The scrollback buffer stores terminal output history for scrolling and searching
 ```yaml
 # Number of lines to retain in scrollback
 scrollback_lines: 10000
+
+# Reflow wrapped lines like xterm.js when the pane resizes (off by default,
+# which keeps par-term's legacy resize: new width, no reflow)
+xterm_resize_reflow: false
+
+# Store short lines without their trailing blank cells (off by default)
+compact_scrollback: false
 ```
+
+> **Note:** Reflow is opt-in. With `xterm_resize_reflow: true`, narrowing the pane re-wraps lines and scrollback lines return when the pane grows again; this re-wraps the buffer on every resize, which is a visible cost with a large scrollback. See [CONFIG_REFERENCE.md](../CONFIG_REFERENCE.md).
+
+With `compact_scrollback: true`, a line that scrolls off the screen is stored without its trailing blank cells, so scrollback memory follows the text on each line. Wrapped lines keep their full width. Lines already in history are not rewritten, and the setting applies live to running panes. In compact mode, text copied or exported from history lines carries no trailing blank padding, where plain storage keeps it. It saves memory only when history fills with shell output: a full-screen TUI writes to the alternate screen, which never enters scrollback.
 
 **Scrolling:**
 

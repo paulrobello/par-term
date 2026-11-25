@@ -348,6 +348,19 @@ impl CellRenderer {
             wgpu::LoadOp::Load
         };
 
+        let drawn = self.encode_background_only(&mut encoder, target_view, load_op, true);
+        self.queue.submit(std::iter::once(encoder.finish()));
+        Ok(drawn)
+    }
+
+    pub(crate) fn encode_background_only(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        load_op: wgpu::LoadOp<wgpu::Color>,
+        draw_image: bool,
+    ) -> bool {
+        let use_bg_image_pipeline = draw_image && self.pipelines.bg_image_bind_group.is_some();
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("background only render pass"),
@@ -377,8 +390,7 @@ impl CellRenderer {
             }
         }
 
-        self.queue.submit(std::iter::once(encoder.finish()));
-        Ok(use_bg_image_pipeline)
+        use_bg_image_pipeline
     }
 
     /// Render terminal content to a view for screenshots.

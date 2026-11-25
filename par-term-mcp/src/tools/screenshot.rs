@@ -110,8 +110,32 @@ pub fn handle_terminal_screenshot(params: &Value) -> Value {
     super::tool_error("Timed out waiting for par-term app screenshot response")
 }
 
+/// Maximum size accepted for a fallback screenshot image file (SEC-018).
+const MAX_FALLBACK_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+
 /// Build an MCP image tool result from an existing image file.
+///
+/// SEC-018: the file size is checked before reading; anything larger than
+/// [`MAX_FALLBACK_IMAGE_BYTES`] is refused instead of being loaded (and
+/// base64-doubled) into memory.
 pub fn image_tool_result_from_file(path: &std::path::Path) -> Value {
+    let size = match std::fs::metadata(path) {
+        Ok(m) => m.len(),
+        Err(e) => {
+            return super::tool_error(&format!(
+                "Failed to stat fallback screenshot {}: {e}",
+                path.display()
+            ));
+        }
+    };
+    if size > MAX_FALLBACK_IMAGE_BYTES {
+        return super::tool_error(&format!(
+            "Fallback screenshot {} is {} bytes, over the {}-byte limit",
+            path.display(),
+            size,
+            MAX_FALLBACK_IMAGE_BYTES
+        ));
+    }
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) => {

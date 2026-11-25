@@ -110,15 +110,21 @@ impl WindowManager {
         // the same enabled plugins, so the focused window's copy is
         // authoritative in the same way the focused tab is for script panels.
         let focused = self.get_focused_window_id();
-        let panels = focused
-            .and_then(|id| self.windows.get(&id))
-            .map(|ws| ws.status_bar_ui.plugin_host().panel_contents().clone())
-            .unwrap_or_default();
-        if let Some(sw) = &mut self.settings_window
-            && sw.settings_ui.plugin_panels != panels
-        {
-            sw.settings_ui.plugin_panels = panels;
-            sw.request_redraw();
+        if let Some(sw) = &mut self.settings_window {
+            let panels = focused
+                .and_then(|id| self.windows.get(&id))
+                .map(|ws| ws.status_bar_ui.plugin_host().panel_contents());
+            match panels {
+                Some(panels) if panels != &sw.settings_ui.plugin_panels => {
+                    sw.settings_ui.plugin_panels.clone_from(panels);
+                    sw.request_redraw();
+                }
+                None if !sw.settings_ui.plugin_panels.is_empty() => {
+                    sw.settings_ui.plugin_panels.clear();
+                    sw.request_redraw();
+                }
+                _ => {}
+            }
         }
     }
 
@@ -159,7 +165,8 @@ impl WindowManager {
         let mut pending_actions: Vec<TaggedAction> = Vec::new();
 
         for (window_id, ws) in self.windows.iter_mut() {
-            let scripts = ws.config.load().automation.scripts.clone();
+            let config = ws.config.load_full();
+            let scripts = &config.automation.scripts;
             let script_count = scripts.len();
             if script_count == 0 {
                 continue;
@@ -329,11 +336,13 @@ impl WindowManager {
             match action {
                 // ── Notify ──────────────────────────────────────────────────
                 PendingScriptAction::Notify { title, body } => {
-                    crate::debug_info!(
-                        "SCRIPT",
-                        "AUDIT Script Notify title={:?} body={:?}",
-                        title,
-                        body
+                    // SEC-022: audit records must be visible by default and
+                    // free of secret-bearing payloads, so the record carries
+                    // the outcome and sizes only.
+                    log::warn!(
+                        "AUDIT Script Notify outcome=executed title_len={} body_len={}",
+                        title.len(),
+                        body.len()
                     );
                     ws.deliver_notification(&title, &body);
                 }
@@ -386,8 +395,10 @@ impl WindowManager {
                     };
 
                     if !allow {
+                        // SEC-022: denial records are part of the audit trail
+                        // (visible by default, payload-free) — never the payload.
                         log::warn!(
-                            "Script[{}] WriteText DENIED: allow_write_text=false",
+                            "AUDIT Script[{}] WriteText outcome=denied reason=allow_write_text=false",
                             config_index
                         );
                         continue;
@@ -459,9 +470,10 @@ impl WindowManager {
                                 );
                             }
                         }
-                        crate::debug_info!(
-                            "SCRIPT",
-                            "AUDIT Script[{}] WriteText wrote {} bytes",
+                        // SEC-022: executed-write audit record — outcome and
+                        // size only, never the payload.
+                        log::warn!(
+                            "AUDIT Script[{}] WriteText outcome=executed bytes={}",
                             config_index,
                             clean.len()
                         );
@@ -496,7 +508,7 @@ impl WindowManager {
 
                     if !allow {
                         log::warn!(
-                            "Script[{}] RunCommand DENIED: allow_run_command=false",
+                            "AUDIT Script[{}] RunCommand outcome=denied reason=allow_run_command=false",
                             config_index
                         );
                         continue;
@@ -504,18 +516,25 @@ impl WindowManager {
 
                     // Tokenise without invoking a shell
                     let Some((program, args)) = tokenise_command(&command) else {
-                        log::warn!("Script[{}] RunCommand DENIED: empty command", config_index);
+                        log::warn!(
+                            "AUDIT Script[{}] RunCommand outcome=denied reason=empty command",
+                            config_index
+                        );
                         continue;
                     };
 
                     // Command denylist check
                     if let Some(pattern) = par_term_config::check_command_denylist(&program, &args)
                     {
+                        // SEC-022: name the program and the matched pattern,
+                        // never the argument values (a denied command can
+                        // still carry secrets in its arguments).
                         log::error!(
-                            "Script[{}] RunCommand DENIED: '{}' matches denylist \
-                                     pattern '{}'",
+                            "AUDIT Script[{}] RunCommand outcome=denied reason=denylist \
+                                     program={:?} arg_count={} pattern={:?}",
                             config_index,
-                            command,
+                            program,
+                            args.len(),
                             pattern
                         );
                         continue;
@@ -531,20 +550,23 @@ impl WindowManager {
                                 .check_run_command_rate(sid, rate_limit)
                         {
                             log::warn!(
-                                "Script[{}] RunCommand RATE-LIMITED: '{}'",
+                                "AUDIT Script[{}] RunCommand outcome=rate-limited program={:?} arg_count={}",
                                 config_index,
-                                command
+                                program,
+                                args.len()
                             );
                             continue;
                         }
                     }
 
-                    crate::debug_info!(
-                        "SCRIPT",
-                        "AUDIT Script[{}] RunCommand program={} args={:?}",
+                    // SEC-022: executed-command audit record — outcome,
+                    // program and argument count. Argument values are
+                    // redacted: commands routinely carry credentials.
+                    log::warn!(
+                        "AUDIT Script[{}] RunCommand outcome=executed program={:?} arg_count={}",
                         config_index,
                         program,
-                        args
+                        args.len()
                     );
 
                     match std::process::Command::new(&program)

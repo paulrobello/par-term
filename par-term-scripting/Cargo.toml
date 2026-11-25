@@ -24,5 +24,11 @@ serde_json.workspace = true
 # Logging
 log.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.186"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Pipes"] }
+
 [dev-dependencies]
 tempfile.workspace = true

@@ -7,6 +7,14 @@ use crate::search::SearchTag;
 use crate::section::collapsing_section;
 use std::collections::HashSet;
 
+/// Combo label for a Unicode version: its table number, or "Auto (latest)".
+fn version_label(version: par_term_config::UnicodeVersion) -> &'static str {
+    match version {
+        par_term_config::UnicodeVersion::Auto => "Auto (latest)",
+        _ => version.version_string(),
+    }
+}
+
 pub(crate) fn show_unicode_section(
     ui: &mut egui::Ui,
     settings: &mut SettingsUI,
@@ -16,39 +24,28 @@ pub(crate) fn show_unicode_section(
     collapsing_section(ui, "Unicode", "terminal_unicode", false, collapsed, |ui| {
         ui.horizontal(|ui| {
             ui.label("Unicode version:");
-            let version_text = match settings.config.unicode.unicode_version {
-                par_term_config::UnicodeVersion::Unicode9 => "9.0",
-                par_term_config::UnicodeVersion::Unicode10 => "10.0",
-                par_term_config::UnicodeVersion::Unicode11 => "11.0",
-                par_term_config::UnicodeVersion::Unicode12 => "12.0",
-                par_term_config::UnicodeVersion::Unicode13 => "13.0",
-                par_term_config::UnicodeVersion::Unicode14 => "14.0",
-                par_term_config::UnicodeVersion::Unicode15 => "15.0",
-                par_term_config::UnicodeVersion::Unicode15_1 => "15.1",
-                par_term_config::UnicodeVersion::Unicode16 => "16.0",
-                par_term_config::UnicodeVersion::Auto => "Auto (latest)",
-            };
+            let version_text = version_label(settings.config.unicode.unicode_version);
             egui::ComboBox::from_id_salt("terminal_unicode_version")
                 .selected_text(version_text)
                 .show_ui(ui, |ui| {
                     let versions = [
-                        (par_term_config::UnicodeVersion::Auto, "Auto (latest)"),
-                        (par_term_config::UnicodeVersion::Unicode16, "16.0"),
-                        (par_term_config::UnicodeVersion::Unicode15_1, "15.1"),
-                        (par_term_config::UnicodeVersion::Unicode15, "15.0"),
-                        (par_term_config::UnicodeVersion::Unicode14, "14.0"),
-                        (par_term_config::UnicodeVersion::Unicode13, "13.0"),
-                        (par_term_config::UnicodeVersion::Unicode12, "12.0"),
-                        (par_term_config::UnicodeVersion::Unicode11, "11.0"),
-                        (par_term_config::UnicodeVersion::Unicode10, "10.0"),
-                        (par_term_config::UnicodeVersion::Unicode9, "9.0"),
+                        par_term_config::UnicodeVersion::Auto,
+                        par_term_config::UnicodeVersion::Unicode16,
+                        par_term_config::UnicodeVersion::Unicode15_1,
+                        par_term_config::UnicodeVersion::Unicode15,
+                        par_term_config::UnicodeVersion::Unicode14,
+                        par_term_config::UnicodeVersion::Unicode13,
+                        par_term_config::UnicodeVersion::Unicode12,
+                        par_term_config::UnicodeVersion::Unicode11,
+                        par_term_config::UnicodeVersion::Unicode10,
+                        par_term_config::UnicodeVersion::Unicode9,
                     ];
-                    for (value, label) in versions {
+                    for value in versions {
                         if ui
                             .selectable_value(
                                 &mut settings.config.unicode.unicode_version,
                                 value,
-                                label,
+                                version_label(value),
                             )
                             .changed()
                         {

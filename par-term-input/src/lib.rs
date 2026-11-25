@@ -11,7 +11,7 @@
 //! and translates each [`winit::event::KeyEvent`] into a `Vec<u8>` suitable
 //! for writing directly to the PTY.
 //!
-//! # Crate layout (AUDIT.md ARC-006)
+//! # Crate layout
 //!
 //! The implementation is split across three `impl InputHandler` modules that
 //! share the same struct defined here:

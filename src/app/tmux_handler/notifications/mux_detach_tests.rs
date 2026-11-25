@@ -2,7 +2,7 @@
 //! local state while the daemon session survives, and every surfaced
 //! string says par-mux, never tmux.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{

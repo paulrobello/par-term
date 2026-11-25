@@ -178,10 +178,11 @@ fn workspaces_create_switch_rename_kill_end_to_end() {
 
     // CREATE: the daemon spawns the workspace's first session named after
     // the workspace, and makes the workspace its active one. The picker
-    // actions here ride the inline-send path, which fails fast when the
-    // daemon's send worker holds the client — a loaded runner can lose the
-    // send, so each op is re-issued between bounded pumps (the switch
-    // steps below retry for the same reason).
+    // actions queue on the daemon's send worker (QA-015) and their
+    // completions land through the pumps below; a loaded runner can still
+    // stretch a completion past the pump window, so each op is re-issued
+    // between bounded pumps (the switch steps below retry for the same
+    // reason).
     retried(
         &mut ws,
         "the created workspace is listed",

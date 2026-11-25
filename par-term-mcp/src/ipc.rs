@@ -137,6 +137,49 @@ pub fn resolve_ipc_path(env_var: &str, default_filename: &str) -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------
+// Bounded reads (SEC-018)
+// ---------------------------------------------------------------------------
+
+/// Maximum size accepted for an IPC request or response file (SEC-018).
+///
+/// Requests are tiny JSON objects and responses are one screenshot at most;
+/// anything near this bound is hostile or corrupt. Reads stop at
+/// `limit + 1` bytes so oversize is detected and the file is rejected whole.
+pub const MAX_IPC_FILE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Read a UTF-8 file bounded at `limit + 1` bytes.
+///
+/// # Errors
+///
+/// Returns [`IpcError::TooLarge`] when the file is longer than `limit`
+/// bytes and the underlying [`std::io::Error`] when it cannot be read.
+pub fn read_bounded(path: &Path, limit: usize) -> Result<String, IpcError> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| IpcError::ReadResponse {
+        path: path.to_path_buf(),
+        source: e,
+    })?;
+    let mut buf = Vec::new();
+    std::io::Read::by_ref(&mut file)
+        .take((limit + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| IpcError::ReadResponse {
+            path: path.to_path_buf(),
+            source: e,
+        })?;
+    if buf.len() > limit {
+        return Err(IpcError::TooLarge {
+            path: path.to_path_buf(),
+            limit,
+        });
+    }
+    String::from_utf8(buf).map_err(|e| IpcError::ReadResponse {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Atomic write helper
 // ---------------------------------------------------------------------------
 
@@ -216,15 +259,21 @@ fn try_read_json_response<T>(path: &Path) -> Result<Option<T>, IpcError>
 where
     T: serde::de::DeserializeOwned,
 {
-    let content = match std::fs::read_to_string(path) {
+    let content = match read_bounded(path, MAX_IPC_FILE_BYTES) {
         Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => {
-            return Err(IpcError::ReadResponse {
-                path: path.to_path_buf(),
-                source,
-            });
+        Err(IpcError::ReadResponse { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            return Ok(None);
         }
+        Err(IpcError::TooLarge { path, limit }) => {
+            log::warn!(
+                "SEC-018: rejecting oversized IPC response file {} (>{limit} bytes)",
+                path.display()
+            );
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
     };
     if content.trim().is_empty() {
         return Ok(None);
@@ -234,4 +283,53 @@ where
         source,
     })?;
     Ok(Some(resp))
+}
+
+#[cfg(test)]
+mod sec018_tests {
+    use super::*;
+
+    /// SEC-018: a file inside the limit reads back whole.
+    #[test]
+    fn read_bounded_accepts_files_within_the_limit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("small.json");
+        std::fs::write(&path, r#"{"ok":true}"#).expect("write");
+        let content = read_bounded(&path, MAX_IPC_FILE_BYTES).expect("read");
+        assert_eq!(content, r#"{"ok":true}"#);
+    }
+
+    /// SEC-018: reading stops at limit + 1 bytes and the file is rejected
+    /// whole rather than silently truncated.
+    #[test]
+    fn read_bounded_rejects_oversized_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("big.json");
+        let limit = 1024;
+        std::fs::write(&path, vec![b'a'; limit + 1]).expect("write");
+        match read_bounded(&path, limit) {
+            Err(IpcError::TooLarge {
+                limit: reported, ..
+            }) => assert_eq!(reported, limit),
+            other => panic!("expected TooLarge, got {:?}", other.map(|_| ())),
+        }
+        // Exactly the limit is accepted.
+        std::fs::write(&path, vec![b'a'; limit]).expect("write");
+        assert!(read_bounded(&path, limit).is_ok());
+    }
+
+    /// SEC-018: a missing file reports NotFound so callers can treat it as
+    /// "no answer yet".
+    #[test]
+    fn read_bounded_reports_missing_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("absent.json");
+        let err = read_bounded(&path, 1024).expect_err("missing file");
+        match err {
+            IpcError::ReadResponse { source, .. } => {
+                assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+            }
+            other => panic!("expected ReadResponse, got {other}"),
+        }
+    }
 }

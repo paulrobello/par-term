@@ -1,5 +1,7 @@
 use super::TerminalManager;
-use par_term_config::{Cell, Theme};
+use par_term_config::{Cell, Grapheme, Theme};
+use par_term_emu_core_rust::grid::Grid;
+use par_term_emu_core_rust::terminal::Terminal;
 use par_term_emu_core_rust::terminal::TriggerEngine;
 
 /// Shared context for row-level cell rendering helpers.
@@ -20,6 +22,71 @@ pub(crate) struct RowRenderContext<'a> {
     pub theme: &'a Theme,
 }
 
+/// How [`TerminalManager::cells_for_line_range`] acquires the core locks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LockStrategy {
+    /// `try_lock()` / `try_write()` only. Returns `None` when either lock is
+    /// held by the PTY reader thread, letting the caller fall back to cached
+    /// cells without stalling the render loop.
+    NonBlocking,
+    /// Blocking `lock()` / `write()`. Cannot fail.
+    Blocking,
+}
+
+/// The absolute line range a viewport scroll offset maps to.
+///
+/// `offset` is clamped to the scrollback length; the range covers the `rows`
+/// lines ending `offset` lines above the bottom of the buffer.
+pub(crate) fn viewport_line_range(
+    grid: &Grid,
+    scroll_offset: usize,
+    rows: usize,
+) -> (usize, usize) {
+    let scrollback_len = grid.scrollback_len();
+    let clamped_offset = scroll_offset.min(scrollback_len);
+    let end_line = (scrollback_len + grid.rows()).saturating_sub(clamped_offset);
+    (end_line.saturating_sub(rows), end_line)
+}
+
+/// Whether visible row `row` (absolute line `line_idx`) continues the line
+/// above it through a soft wrap.
+///
+/// Wrap is a property of the overflowing line, resolved against the scrollback
+/// buffer or the active screen the same way cell generation resolves it. QA-021:
+/// the single copy of this resolution, shared by cell extraction and URL
+/// detection.
+pub(crate) fn wrap_continuation(
+    grid: &Grid,
+    line_idx: usize,
+    scrollback_len: usize,
+    row: usize,
+) -> bool {
+    if row == 0 {
+        return false;
+    }
+    let prev_line = line_idx.saturating_sub(1);
+    if prev_line < scrollback_len {
+        grid.is_scrollback_wrapped(prev_line)
+    } else {
+        grid.is_line_wrapped(prev_line - scrollback_len)
+    }
+}
+
+/// Per-visible-row soft-wrap continuation flags for a line range.
+///
+/// Entry `r` is `true` when visible row `r` is a soft-wrapped continuation of
+/// row `r - 1` (i.e. the line above it overflowed the margin).
+pub(crate) fn wrap_continuation_flags(
+    grid: &Grid,
+    start_line: usize,
+    scrollback_len: usize,
+    rows: usize,
+) -> Vec<bool> {
+    (0..rows)
+        .map(|row| wrap_continuation(grid, start_line + row, scrollback_len, row))
+        .collect()
+}
+
 impl TerminalManager {
     /// Non-blocking variant of [`Self::get_cells_with_scrollback`].
     ///
@@ -33,98 +100,89 @@ impl TerminalManager {
         selection: Option<((usize, usize), (usize, usize))>,
         rectangular: bool,
     ) -> Option<Vec<Cell>> {
-        let pty = self.pty_session.try_lock()?;
+        self.cells_for_line_range(
+            scroll_offset,
+            selection,
+            rectangular,
+            LockStrategy::NonBlocking,
+        )
+    }
+
+    /// The single row-to-cell conversion loop (QA-021).
+    ///
+    /// Converts the viewport for `scroll_offset` into a flat `rows * cols` cell
+    /// vector under `strategy`, applying trigger highlights and capturing the
+    /// viewport wrap flags. Every other extraction entry point delegates here
+    /// or to the per-line [`push_render_line`] helper, so a change to cell
+    /// conversion happens in exactly one place.
+    fn cells_for_line_range(
+        &self,
+        scroll_offset: usize,
+        selection: Option<((usize, usize), (usize, usize))>,
+        rectangular: bool,
+        strategy: LockStrategy,
+    ) -> Option<Vec<Cell>> {
+        let pty = match strategy {
+            LockStrategy::NonBlocking => self.pty_session.try_lock()?,
+            LockStrategy::Blocking => self.pty_session.lock(),
+        };
         let terminal = pty.terminal();
-        let mut term = terminal.try_write()?;
+        let mut term = match strategy {
+            LockStrategy::NonBlocking => terminal.try_write()?,
+            LockStrategy::Blocking => terminal.write(),
+        };
         let grid = term.active_grid();
 
         let rows = grid.rows();
         let cols = grid.cols();
         let scrollback_len = grid.scrollback_len();
-        let clamped_offset = scroll_offset.min(scrollback_len);
-        let total_lines = scrollback_len + rows;
-        let end_line = total_lines.saturating_sub(clamped_offset);
-        let start_line = end_line.saturating_sub(rows);
+        let (start_line, end_line) = viewport_line_range(grid, scroll_offset, rows);
 
         let mut cells = Vec::with_capacity(rows * cols);
-        let mut wrap_flags = Vec::with_capacity(rows);
-
         for line_idx in start_line..end_line {
-            let screen_row = line_idx - start_line;
-            let is_continuation = if screen_row == 0 {
-                false
-            } else {
-                let prev_line = line_idx.saturating_sub(1);
-                if prev_line < scrollback_len {
-                    grid.is_scrollback_wrapped(prev_line)
-                } else {
-                    grid.is_line_wrapped(prev_line - scrollback_len)
-                }
+            let mut ctx = RowRenderContext {
+                cols,
+                dest: &mut cells,
+                screen_row: line_idx - start_line,
+                selection,
+                rectangular,
+                cursor: None,
+                theme: &self.theme,
             };
-            wrap_flags.push(is_continuation);
-
-            if line_idx < scrollback_len {
-                if let Some(line) = grid.scrollback_line(line_idx) {
-                    Self::push_line_from_slice(
-                        line,
-                        &mut RowRenderContext {
-                            cols,
-                            dest: &mut cells,
-                            screen_row,
-                            selection,
-                            rectangular,
-                            cursor: None,
-                            theme: &self.theme,
-                        },
-                    );
-                } else {
-                    Self::push_empty_cells(cols, &mut cells);
-                }
-            } else {
-                let grid_row = line_idx - scrollback_len;
-                Self::push_grid_row(
-                    grid,
-                    grid_row,
-                    &mut RowRenderContext {
-                        cols,
-                        dest: &mut cells,
-                        screen_row,
-                        selection,
-                        rectangular,
-                        cursor: None,
-                        theme: &self.theme,
-                    },
-                );
-            }
+            push_render_line(grid, line_idx, scrollback_len, &mut ctx);
         }
+
+        let wrap_flags = wrap_continuation_flags(grid, start_line, scrollback_len, rows);
         if let Some(mut cache) = self.wrap_flags_cache.try_lock() {
             *cache = Some((scroll_offset, rows, wrap_flags));
         }
-
-        // Apply trigger highlights on top of cell colors
-        let highlights = TriggerEngine::get_trigger_highlights(&term);
-        for highlight in &highlights {
-            let abs_row = scrollback_len + highlight.row;
-            if abs_row < start_line || abs_row >= end_line {
-                continue;
-            }
-            let screen_row = abs_row - start_line;
-
-            for col in highlight.col_start..highlight.col_end.min(cols) {
-                let cell_idx = screen_row * cols + col;
-                if cell_idx < cells.len() {
-                    if let Some((r, g, b)) = highlight.fg {
-                        cells[cell_idx].fg_color = [r, g, b, 255];
-                    }
-                    if let Some((r, g, b)) = highlight.bg {
-                        cells[cell_idx].bg_color = [r, g, b, 255];
-                    }
-                }
-            }
-        }
-        TriggerEngine::clear_expired_highlights(&mut term);
+        apply_trigger_highlights(
+            &mut term,
+            &mut cells,
+            cols,
+            start_line,
+            end_line,
+            scrollback_len,
+        );
 
         Some(cells)
+    }
+
+    /// Get terminal grid with scrollback offset as Cell array for CellRenderer
+    pub fn get_cells_with_scrollback(
+        &self,
+        scroll_offset: usize,
+        selection: Option<((usize, usize), (usize, usize))>,
+        rectangular: bool,
+        _cursor: Option<((usize, usize), f32)>,
+    ) -> Vec<Cell> {
+        self.cells_for_line_range(
+            scroll_offset,
+            selection,
+            rectangular,
+            LockStrategy::Blocking,
+        )
+        .expect("blocking extraction cannot fail")
     }
 
     /// Per-visible-row soft-wrap continuation flags for URL detection.
@@ -155,30 +213,10 @@ impl TerminalManager {
         };
         let grid = term.active_grid();
 
-        let scrollback_len = grid.scrollback_len();
-        let clamped_offset = scroll_offset.min(scrollback_len);
-        let total_lines = scrollback_len + grid.rows();
-        let end_line = total_lines.saturating_sub(clamped_offset);
-        let start_line = end_line.saturating_sub(rows);
-
         // Visible row r (absolute line `start_line + r`) is a continuation iff
-        // the line above it (`start_line + r - 1`) was wrapped. Wrap is a
-        // property of the overflowing line, resolved against scrollback or the
-        // active screen the same way cell generation does.
-        let mut wrapped = Vec::with_capacity(rows);
-        for r in 0..rows {
-            let is_cont = if r == 0 {
-                false
-            } else {
-                let prev_line = (start_line + r).saturating_sub(1);
-                if prev_line < scrollback_len {
-                    grid.is_scrollback_wrapped(prev_line)
-                } else {
-                    grid.is_line_wrapped(prev_line - scrollback_len)
-                }
-            };
-            wrapped.push(is_cont);
-        }
+        // the line above it was wrapped.
+        let (start_line, _) = viewport_line_range(grid, scroll_offset, rows);
+        let wrapped = wrap_continuation_flags(grid, start_line, grid.scrollback_len(), rows);
         if let Some(mut cache) = self.wrap_flags_cache.try_lock() {
             *cache = Some((scroll_offset, rows, wrapped.clone()));
         }
@@ -199,118 +237,15 @@ impl TerminalManager {
         }
     }
 
-    /// Get terminal grid with scrollback offset as Cell array for CellRenderer
-    pub fn get_cells_with_scrollback(
-        &self,
-        scroll_offset: usize,
-        selection: Option<((usize, usize), (usize, usize))>,
-        rectangular: bool,
-        _cursor: Option<((usize, usize), f32)>,
-    ) -> Vec<Cell> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let mut term = terminal.write();
-        let grid = term.active_grid();
-
-        let cursor_with_style = None;
-
-        let rows = grid.rows();
-        let cols = grid.cols();
-        let scrollback_len = grid.scrollback_len();
-        let clamped_offset = scroll_offset.min(scrollback_len);
-        let total_lines = scrollback_len + rows;
-        let end_line = total_lines.saturating_sub(clamped_offset);
-        let start_line = end_line.saturating_sub(rows);
-
-        let mut cells = Vec::with_capacity(rows * cols);
-
-        for line_idx in start_line..end_line {
-            let screen_row = line_idx - start_line;
-
-            if line_idx < scrollback_len {
-                if let Some(line) = grid.scrollback_line(line_idx) {
-                    Self::push_line_from_slice(
-                        line,
-                        &mut RowRenderContext {
-                            cols,
-                            dest: &mut cells,
-                            screen_row,
-                            selection,
-                            rectangular,
-                            cursor: cursor_with_style,
-                            theme: &self.theme,
-                        },
-                    );
-                } else {
-                    Self::push_empty_cells(cols, &mut cells);
-                }
-            } else {
-                let grid_row = line_idx - scrollback_len;
-                Self::push_grid_row(
-                    grid,
-                    grid_row,
-                    &mut RowRenderContext {
-                        cols,
-                        dest: &mut cells,
-                        screen_row,
-                        selection,
-                        rectangular,
-                        cursor: cursor_with_style,
-                        theme: &self.theme,
-                    },
-                );
-            }
-        }
-        let mut wrap_flags = Vec::with_capacity(rows);
-        for screen_row in 0..rows {
-            let is_continuation = if screen_row == 0 {
-                false
-            } else {
-                let prev_line = (start_line + screen_row).saturating_sub(1);
-                if prev_line < scrollback_len {
-                    grid.is_scrollback_wrapped(prev_line)
-                } else {
-                    grid.is_line_wrapped(prev_line - scrollback_len)
-                }
-            };
-            wrap_flags.push(is_continuation);
-        }
-        if let Some(mut cache) = self.wrap_flags_cache.try_lock() {
-            *cache = Some((scroll_offset, rows, wrap_flags));
-        }
-
-        // Apply trigger highlights on top of cell colors
-        let highlights = TriggerEngine::get_trigger_highlights(&term);
-        for highlight in &highlights {
-            let abs_row = scrollback_len + highlight.row;
-            if abs_row < start_line || abs_row >= end_line {
-                continue;
-            }
-            let screen_row = abs_row - start_line;
-
-            for col in highlight.col_start..highlight.col_end.min(cols) {
-                let cell_idx = screen_row * cols + col;
-                if cell_idx < cells.len() {
-                    if let Some((r, g, b)) = highlight.fg {
-                        cells[cell_idx].fg_color = [r, g, b, 255];
-                    }
-                    if let Some((r, g, b)) = highlight.bg {
-                        cells[cell_idx].bg_color = [r, g, b, 255];
-                    }
-                }
-            }
-        }
-        TriggerEngine::clear_expired_highlights(&mut term);
-
-        cells
-    }
-
     pub(crate) fn push_line_from_slice(
         line: &[par_term_emu_core_rust::cell::Cell],
         ctx: &mut RowRenderContext<'_>,
     ) {
         let copy_len = ctx.cols.min(line.len());
-        for (col, cell) in line[..copy_len].iter().enumerate() {
+        // Compact history omits trailing default cells, not their display columns.
+        let blank = (copy_len < ctx.cols).then(par_term_emu_core_rust::cell::Cell::default);
+        let padding = blank.iter().cycle().take(ctx.cols - copy_len);
+        for (col, cell) in line[..copy_len].iter().chain(padding).enumerate() {
             let is_selected =
                 Self::is_cell_selected(col, ctx.screen_row, ctx.selection, ctx.rectangular);
             let cursor_info = ctx.cursor.and_then(|((cx, cy), opacity, style)| {
@@ -326,10 +261,6 @@ impl TerminalManager {
                 cursor_info,
                 ctx.theme,
             ));
-        }
-
-        if copy_len < ctx.cols {
-            Self::push_empty_cells(ctx.cols - copy_len, ctx.dest);
         }
     }
 
@@ -413,7 +344,9 @@ impl TerminalManager {
         let has_colored_bg = bg_rgb != (0, 0, 0);
         let has_reverse = term_cell.flags().reverse();
 
-        if has_colored_bg || has_reverse {
+        // Runs per coloured cell per regeneration: check the level before the
+        // argument expressions are evaluated.
+        if (has_colored_bg || has_reverse) && log::log_enabled!(log::Level::Debug) {
             log::debug!(
                 "Cell with colored BG or REVERSE: '{}' (U+{:04X}): fg={:?} (RGB:{},{},{}), bg={:?} (RGB:{},{},{}), reverse={}, flags={:?}",
                 if term_cell.c().is_control() {
@@ -462,7 +395,7 @@ impl TerminalManager {
                 };
                 (theme_color.r, theme_color.g, theme_color.b)
             }
-            _ => term_cell.fg().to_rgb(),
+            _ => fg_rgb,
         };
 
         let bg = match &term_cell.bg() {
@@ -488,7 +421,7 @@ impl TerminalManager {
                 };
                 (theme_color.r, theme_color.g, theme_color.b)
             }
-            _ => term_cell.bg().to_rgb(),
+            _ => bg_rgb,
         };
 
         let is_reverse = term_cell.flags().reverse();
@@ -537,10 +470,13 @@ impl TerminalManager {
             ([fg.0, fg.1, fg.2, 255], [bg.0, bg.1, bg.2, 255])
         };
 
+        // QA-004: single-codepoint cells (including blanks) must not allocate;
+        // `Grapheme::from(char)` stays inline, multi-codepoint clusters go to
+        // the heap once at their (rare) construction site.
         let grapheme = if term_cell.has_combining_chars() {
-            term_cell.get_grapheme()
+            Grapheme::new(&term_cell.get_grapheme())
         } else {
-            term_cell.base_char().to_string()
+            Grapheme::from(term_cell.base_char())
         };
 
         Cell {
@@ -558,14 +494,73 @@ impl TerminalManager {
     }
 }
 
+/// Push one absolute line's converted cells into `ctx.dest` (QA-021).
+///
+/// Dispatches between a scrollback slice and a live grid row — the body that
+/// used to be copied into every extraction loop. `ctx.screen_row` and `ctx.dest`
+/// must already be set for the row being converted.
+pub(crate) fn push_render_line(
+    grid: &Grid,
+    line_idx: usize,
+    scrollback_len: usize,
+    ctx: &mut RowRenderContext<'_>,
+) {
+    if line_idx < scrollback_len {
+        match grid.scrollback_line(line_idx) {
+            Some(line) => TerminalManager::push_line_from_slice(line, ctx),
+            None => TerminalManager::push_empty_cells(ctx.cols, ctx.dest),
+        }
+    } else {
+        TerminalManager::push_grid_row(grid, line_idx - scrollback_len, ctx);
+    }
+}
+
+/// Apply trigger highlight colors on top of converted cells and expire stale
+/// highlights (QA-021: shared by both cell-extraction lock strategies).
+fn apply_trigger_highlights(
+    term: &mut Terminal,
+    cells: &mut [Cell],
+    cols: usize,
+    start_line: usize,
+    end_line: usize,
+    scrollback_len: usize,
+) {
+    let highlights = TriggerEngine::get_trigger_highlights(term);
+    for highlight in &highlights {
+        let abs_row = scrollback_len + highlight.row;
+        if abs_row < start_line || abs_row >= end_line {
+            continue;
+        }
+        let screen_row = abs_row - start_line;
+
+        for col in highlight.col_start..highlight.col_end.min(cols) {
+            let cell_idx = screen_row * cols + col;
+            if cell_idx < cells.len() {
+                if let Some((r, g, b)) = highlight.fg {
+                    cells[cell_idx].fg_color = [r, g, b, 255];
+                }
+                if let Some((r, g, b)) = highlight.bg {
+                    cells[cell_idx].bg_color = [r, g, b, 255];
+                }
+            }
+        }
+    }
+    TriggerEngine::clear_expired_highlights(term);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::TerminalManager;
+    use super::*;
+
+    fn manager_with_content() -> TerminalManager {
+        let manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
+        manager.process_data(b"123456789");
+        manager
+    }
 
     #[test]
     fn cell_extraction_captures_wrap_flags_for_nonblocking_path() {
-        let manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
-        manager.process_data(b"123456789");
+        let manager = manager_with_content();
 
         let cells = manager
             .try_get_cells_with_scrollback(0, None, false)
@@ -578,13 +573,48 @@ mod tests {
 
     #[test]
     fn cell_extraction_captures_wrap_flags_for_blocking_path() {
-        let manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
-        manager.process_data(b"123456789");
+        let manager = manager_with_content();
 
         let cells = manager.get_cells_with_scrollback(0, None, false, None);
 
         assert_eq!(cells.len(), 24);
         let _pty = manager.pty_session.lock();
         assert_eq!(manager.viewport_wrap_flags(0, 3), vec![false, true, false]);
+    }
+
+    /// QA-021: the try-lock and blocking extraction paths share one conversion
+    /// loop, so the same content must convert to identical cells on both.
+    #[test]
+    fn blocking_and_nonblocking_extraction_agree() {
+        let manager = manager_with_content();
+
+        let blocking = manager.get_cells_with_scrollback(1, None, false, None);
+        let non_blocking = manager
+            .try_get_cells_with_scrollback(1, None, false)
+            .expect("no contention in a single-threaded test");
+        assert_eq!(blocking, non_blocking);
+
+        // Selection state must flow through the shared loop on both paths.
+        let selection = Some(((0, 0), (3, 0)));
+        let blocking_sel = manager.get_cells_with_scrollback(0, selection, false, None);
+        let non_blocking_sel = manager
+            .try_get_cells_with_scrollback(0, selection, false)
+            .unwrap();
+        assert_eq!(blocking_sel, non_blocking_sel);
+    }
+
+    /// QA-021: scrollback_as_cells drives the same per-line helper as viewport
+    /// extraction and pads every row to the grid's column count.
+    #[test]
+    fn scrollback_rows_match_the_shared_helper() {
+        let manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
+        manager.process_data(b"123456789"); // wraps: rows 0-1 hold the content
+        manager.process_data(b"\r\nxyz\r\n");
+
+        let rows = manager.scrollback_as_cells();
+        assert!(!rows.is_empty());
+        for row in &rows {
+            assert_eq!(row.len(), 8, "every scrollback row is padded to cols");
+        }
     }
 }

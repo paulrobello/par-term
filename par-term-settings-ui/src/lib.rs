@@ -16,7 +16,6 @@
 //!   2. Extract automation UI sub-crate (~3K lines): `par-term-automation-ui`
 //!      - automation_tab/*, scripts_tab/*
 //!
-//! Tracking: Issue ARC-010 in AUDIT.md.
 
 use par_term_config::{Config, Profile};
 
@@ -233,6 +232,10 @@ pub struct ShaderInstallResult {
     pub skipped: usize,
     /// Number of obsolete shaders removed
     pub removed: usize,
+    /// The release the files were compared against (QA-024), shown in the
+    /// status line so a skip-only result names what was compared. `None`
+    /// when the release listing carried no tag.
+    pub release_tag: Option<String>,
 }
 
 /// Result of a shader uninstallation operation.

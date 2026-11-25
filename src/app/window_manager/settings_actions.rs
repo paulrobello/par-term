@@ -41,6 +41,7 @@ fn shader_install_wrapper(force: bool) -> Result<ShaderInstallResult, String> {
         installed: r.installed,
         skipped: r.skipped,
         removed: r.removed,
+        release_tag: r.release_tag,
     })
 }
 
@@ -140,6 +141,7 @@ impl WindowManager {
                         .map(|a| (a.identity.clone(), a.name.clone()))
                         .collect();
                 }
+                settings_window.request_redraw();
                 self.settings_window = Some(settings_window);
                 // Sync arrangement data to settings UI
                 self.sync_arrangements_to_settings();
@@ -312,12 +314,5 @@ impl WindowManager {
         }
 
         last_error.map_or(Ok(()), Err)
-    }
-
-    /// Request redraw for settings window
-    pub fn request_settings_redraw(&self) {
-        if let Some(settings_window) = &self.settings_window {
-            settings_window.request_redraw();
-        }
     }
 }

@@ -223,8 +223,19 @@ impl WindowState {
         // A delayed mux paste sends its due chunk here — before the
         // empty-drain early return below, or a quiet daemon would stall
         // the paste mid-line. Off-loop discovery and seed results land
-        // here for the same reason.
-        let paste_sent = self.tick_pending_mux_paste() | self.apply_mux_job_results();
+        // here for the same reason, and so does the telemetry roster
+        // one-shot (QA-015): a quiet daemon must not strand a queued
+        // `list-agents` reply.
+        let paste_sent = self.tick_pending_mux_paste()
+            | self.apply_mux_job_results()
+            | self.collect_agent_roster()
+            | super::mux_deferred::collect_mux_session_follow(self);
+        // A deferred completion ended the view (the gone-session probe's
+        // verdict): stop here, the inline verdict path returned mid-drain —
+        // the rest of this batch belongs to the session that just ended.
+        if std::mem::take(&mut self.tmux_state.mux_deferred_view_end) {
+            return true;
+        }
         if core_notifications.is_empty() && !disconnected {
             self.apply_pending_mux_screen_seeds();
             self.apply_pending_mux_pane_titles();
@@ -298,12 +309,12 @@ impl WindowState {
                 )
             });
         if !session_set_changes.is_empty() {
-            if self.attached_mux_session_is_gone() {
-                self.end_mux_view_for_gone_session();
-                return true;
-            }
-            // Another client created or ended a session: the picker and
-            // palette lists go stale.
+            // QA-015: the re-query that proves whether the attached session
+            // survived runs on the send worker; the verdict lands through a
+            // deferred completion, even when the daemon goes quiet after
+            // the push. Either way the session SET moved, so the picker
+            // and palette lists go stale now.
+            super::mux_deferred::queue_mux_session_gone_probe(self);
             self.refresh_mux_directory();
         }
 
@@ -338,9 +349,10 @@ impl WindowState {
         needs_redraw |= self.apply_agent_pushes(agent_pushes);
         needs_redraw |= self.apply_agent_releases(agent_releases);
         needs_redraw |= self.apply_pane_title_pushes(title_pushes);
-        // The telemetry re-fetch runs after the state pushes: the fresh
-        // `list-agents` reply is the authoritative roster and must land
-        // last, over whatever the batch's per-pane pushes merged.
+        // The telemetry re-fetch queues after the state pushes: the fresh
+        // `list-agents` reply is the authoritative roster and lands on a
+        // later drain (collected beside the job results above), over
+        // whatever the batch's per-pane pushes merged.
         needs_redraw |= self.apply_agent_telemetry(&telemetry);
 
         // Same bucket split as polling.rs — direct handlers TmuxSync cannot
@@ -483,78 +495,6 @@ impl WindowState {
         }
 
         needs_redraw
-    }
-
-    /// Whether `%sessions-changed` proved the attached session gone: the
-    /// re-query is the evidence, the push alone is not (another session may
-    /// be the one that changed). A failed or malformed query proves nothing
-    /// — daemon death is the disconnect path's job, not this one. `false`
-    /// without an attach (no transport, no session id) keeps the drain a
-    /// no-op.
-    ///
-    /// The status read is capability-gated (ENH-043): when the daemon
-    /// advertises `client-snapshot v1` on `list-commands` (asked once per
-    /// transport, lazily) the whole roster arrives in one round trip
-    /// (`client-snapshot -t <window>`); any other case — capability
-    /// absent, no mapped window, the target window just died with the
-    /// session — falls through to the per-fact `list-sessions` query, so a
-    /// daemon without the token never sees a `client-snapshot` line.
-    fn attached_mux_session_is_gone(&mut self) -> bool {
-        let Some(session_id) = self.tmux_state.mux_session_id else {
-            return false;
-        };
-        let Some(transport) = &self.tmux_state.transport else {
-            return false;
-        };
-        if self.tmux_state.mux_snapshot_supported.is_none() {
-            let supported = transport
-                .send_command("list-commands")
-                .map(|lines| par_term_mux::MuxSessionClient::snapshot_supported(&lines))
-                .unwrap_or(false);
-            self.tmux_state.mux_snapshot_supported = Some(supported);
-        }
-        // The snapshot carries every session regardless of which window
-        // names the query, but a mapped window still makes a better target
-        // (it marks the displayed session). When the target has just died
-        // with the session the reply is an error body — no `snapshot 1`
-        // header — and the per-fact query below answers instead.
-        if self.tmux_state.mux_snapshot_supported == Some(true)
-            && let Some(window) = self.a_mapped_mux_window()
-            && let Ok(lines) = transport.send_command(&format!("client-snapshot -t @{window}"))
-            && let Ok(snap) = par_term_mux::ClientSnapshot::parse(&lines)
-        {
-            return !snap.sessions.iter().any(|s| s.id == session_id);
-        }
-        let Ok(lines) = transport.send_command("list-sessions") else {
-            return false;
-        };
-        // `+W: wname: $N: name` rows (the daemon's fixed wire contract,
-        // parsed by the same parser `MuxSessionClient::list_sessions` uses).
-        // Any non-empty line that is not that shape is a daemon reply gone
-        // wrong — treat the whole query as unproven rather than guessing.
-        let mut ids = Vec::with_capacity(lines.len());
-        for line in &lines {
-            if line.trim().is_empty() {
-                continue;
-            }
-            match par_term_mux::parse_session_row(line) {
-                Ok(session) => ids.push(session.id),
-                Err(_) => {
-                    crate::debug_log!("MUX", "sessions-changed re-query got a bad line: {line:?}");
-                    return false;
-                }
-            }
-        }
-        !ids.contains(&session_id)
-    }
-
-    /// A daemon window this window's tabs map, for a window-targeted
-    /// query. Local tabs map nothing, so the first mapped tab wins.
-    fn a_mapped_mux_window(&self) -> Option<u64> {
-        self.tab_manager
-            .tabs()
-            .iter()
-            .find_map(|tab| self.tmux_state.tmux_sync.get_window(tab.id))
     }
 
     /// Feed replayed screens to panes once their mappings exist — panes are

@@ -58,6 +58,27 @@ impl TerminalManager {
         term.xterm_resize()
     }
 
+    /// Store lines entering the scrollback without their trailing blank
+    /// cells, so a scrolled line costs memory in proportion to its text
+    /// instead of the screen width. Wrapped lines keep their full width, and
+    /// lines already stored are left as they are. The setting survives a
+    /// terminal reset.
+    pub fn set_compact_scrollback(&self, on: bool) {
+        let pty = self.pty_session.lock();
+        let terminal = pty.terminal();
+        let mut term = terminal.write();
+        term.set_compact_scrollback(on);
+    }
+
+    /// Whether scrollback lines are stored compactly, the read side of
+    /// [`Self::set_compact_scrollback`].
+    pub fn compact_scrollback(&self) -> bool {
+        let pty = self.pty_session.lock();
+        let terminal = pty.terminal();
+        let term = terminal.read();
+        term.compact_scrollback()
+    }
+
     /// Export the visible screen only (no scrollback) as plain text — the
     /// `capture-pane -p` shape a mux heal invariant compares the mirror
     /// against.

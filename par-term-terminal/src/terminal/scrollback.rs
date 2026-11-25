@@ -321,7 +321,12 @@ impl TerminalManager {
     }
 
     /// Get all scrollback lines as Cell arrays.
+    ///
+    /// QA-021: the per-line conversion is the shared [`push_render_line`]
+    /// helper, the same one viewport extraction drives.
     pub fn scrollback_as_cells(&self) -> Vec<Vec<par_term_config::Cell>> {
+        use crate::terminal::rendering::{RowRenderContext, push_render_line};
+
         let pty = self.pty_session.lock();
         let terminal = pty.terminal();
         let term = terminal.write();
@@ -333,22 +338,16 @@ impl TerminalManager {
 
         for line_idx in 0..scrollback_len {
             let mut row_cells = Vec::with_capacity(cols);
-            if let Some(line) = grid.scrollback_line(line_idx) {
-                Self::push_line_from_slice(
-                    line,
-                    &mut crate::terminal::rendering::RowRenderContext {
-                        cols,
-                        dest: &mut row_cells,
-                        screen_row: 0, // screen_row (unused for our purposes)
-                        selection: None,
-                        rectangular: false,
-                        cursor: None,
-                        theme: &self.theme,
-                    },
-                );
-            } else {
-                Self::push_empty_cells(cols, &mut row_cells);
-            }
+            let mut ctx = RowRenderContext {
+                cols,
+                dest: &mut row_cells,
+                screen_row: 0, // screen_row (unused for our purposes)
+                selection: None,
+                rectangular: false,
+                cursor: None,
+                theme: &self.theme,
+            };
+            push_render_line(grid, line_idx, scrollback_len, &mut ctx);
             result.push(row_cells);
         }
 

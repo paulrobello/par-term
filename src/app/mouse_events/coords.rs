@@ -429,11 +429,13 @@ impl WindowState {
         if !self.tmux_state.mux_file_transfer_supported {
             return false;
         }
-        transport.submit_job(MuxJob::UploadFile {
-            pane,
-            path: path.to_path_buf(),
-            file_name: file_name.to_string(),
-        })
+        transport
+            .submit_job(MuxJob::UploadFile {
+                pane,
+                path: path.to_path_buf(),
+                file_name: file_name.to_string(),
+            })
+            .is_ok()
     }
 }
 

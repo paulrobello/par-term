@@ -15,6 +15,7 @@ pub(super) mod types;
 
 // Re-export public API
 pub use block_elements::get_geometric_block;
+pub(crate) use box_drawing::MAX_BOX_DRAWING_SEGMENTS;
 pub use box_drawing::get_box_drawing_geometry;
 pub use geometric_shapes::get_geometric_shape_rect;
 pub use snapping::{SnapGlyphParams, snap_glyph_to_cell};

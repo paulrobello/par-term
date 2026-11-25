@@ -44,7 +44,8 @@ This guide covers bulk installation, managed configuration, update policies, and
 The standalone binary has no runtime dependencies beyond the GPU driver and system libraries. It is the easiest to deploy, version-pin, and replace.
 
 **Download URL pattern** (substitute the target version and platform):
-```
+
+```text
 https://github.com/paulrobello/par-term/releases/download/v<VERSION>/par-term-<PLATFORM>
 ```
 
@@ -119,7 +120,10 @@ A `cargo install` build ships the library only and does not include the `par-mux
 #!/usr/bin/env bash
 set -euo pipefail
 
-PAR_TERM_VERSION="0.48.0"
+# Pin the version your fleet standardizes on. Check the current release at
+# https://github.com/paulrobello/par-term/releases/latest before deploying;
+# the value below is a placeholder, not a recommendation.
+PAR_TERM_VERSION="<CURRENT_RELEASE>"
 INSTALL_DIR="/usr/local/bin"
 PLATFORM="macos-aarch64"   # adjust: macos-universal, macos-x86_64, linux-x86_64, linux-aarch64
 BINARY="par-term-${PLATFORM}"
@@ -166,7 +170,9 @@ echo "par-term ${PAR_TERM_VERSION} installed successfully."
 
 ```powershell
 # deploy-par-term.ps1
-$Version  = "0.48.0"
+# Pin the version your fleet standardizes on (see the bash script's note;
+# <CURRENT_RELEASE> is a placeholder, not a recommendation).
+$Version  = "<CURRENT_RELEASE>"
 $Platform = "windows-x86_64"
 $InstDir  = "C:\Program Files\par-term"
 $Url      = "https://github.com/paulrobello/par-term/releases/download/v$Version/par-term-$Platform.exe"
@@ -278,7 +284,7 @@ Valid values: `hourly`, `daily`, `weekly`, `monthly`, `never`.
 |----------------|-------------|
 | Homebrew (cask) | Skip `brew upgrade --cask par-term` during upgrade windows (casks cannot be `brew pin`-ned) |
 | Standalone binary | Replace binary file only during planned maintenance windows |
-| Cargo | `cargo install --locked --version 0.48.0 par-term` |
+| Cargo | `cargo install --locked --version <CURRENT_RELEASE> par-term` — substitute the release you pin; check the [latest release](https://github.com/paulrobello/par-term/releases/latest) |
 
 ### Managed Update Workflow
 
@@ -305,13 +311,14 @@ mkdir -p /tmp/par-term-pkg/usr/local/bin
 cp par-term /tmp/par-term-pkg/usr/local/bin/par-term
 chmod 755 /tmp/par-term-pkg/usr/local/bin/par-term
 
-# Build pkg
+# Build pkg (--version is the package's own version, not par-term's;
+# substitute your fleet's pinned version below)
 pkgbuild \
   --root /tmp/par-term-pkg \
   --identifier com.paulrobello.par-term \
-  --version 0.48.0 \
+  --version 1.0 \
   --install-location / \
-  par-term-0.48.0.pkg
+  par-term.pkg
 ```
 
 Upload the `.pkg` to Jamf Pro and deploy via a policy scoped to the target computer group.

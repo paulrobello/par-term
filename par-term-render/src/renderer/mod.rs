@@ -8,8 +8,6 @@
 //
 // The remaining behaviour lives in rendering.rs, render_passes.rs, egui_render.rs,
 // graphics.rs, shaders/, params.rs, and state.rs.
-//
-// Tracking: Issue ARC-009 in AUDIT.md.
 
 use crate::cell_renderer::{CellRenderer, CellRendererConfig};
 use crate::custom_shader_renderer::CustomShaderRenderer;

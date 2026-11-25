@@ -43,6 +43,11 @@ pub(crate) struct AgentState {
     pub(crate) pending_agent_context_replay: Option<String>,
     /// Timestamp of the last command auto-context sent to the agent.
     pub(crate) last_auto_context_sent_at: Option<std::time::Instant>,
+    /// MCP screenshot IPC request lifecycle (SEC-004): the single slot holds
+    /// either an approval prompt bound to one exact request id or the encode
+    /// worker of an approved capture. `None` when idle. All transitions fail
+    /// closed on timeout, denial, or replacement.
+    pub(crate) screenshot_request: Option<super::agent_screenshot::ScreenshotRequestState>,
     /// Available agent configs
     pub(crate) available_agents: Vec<AgentConfig>,
 }
@@ -63,6 +68,7 @@ impl AgentState {
             agent_skill_recovery_attempts: 0,
             pending_agent_context_replay: None,
             last_auto_context_sent_at: None,
+            screenshot_request: None,
             available_agents,
         }
     }

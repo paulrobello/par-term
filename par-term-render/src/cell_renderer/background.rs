@@ -3,8 +3,6 @@
 //
 //   bg_image_pipeline.rs — Background-image texture loading and wgpu pipeline setup
 //   bg_color_pipeline.rs — Solid-color background quad pipeline
-//
-// Tracking: Issue ARC-009 in AUDIT.md.
 
 use super::CellRenderer;
 use crate::custom_shader_renderer::textures::ChannelTexture;
@@ -31,6 +29,7 @@ pub(crate) struct PaneBackgroundEntry {
     pub(crate) sampler: wgpu::Sampler,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    loaded_limit: u32,
 }
 
 /// Cached per-pane uniform buffer and bind group for background rendering.
@@ -525,8 +524,16 @@ impl CellRenderer {
 
     /// Load a per-pane background image into the texture cache.
     /// Returns Ok(true) if the image was newly loaded, Ok(false) if already cached.
-    pub(crate) fn load_pane_background(&mut self, path: &str) -> Result<bool, RenderError> {
-        if self.bg_state.pane_bg_cache.contains_key(path) {
+    pub(crate) fn load_pane_background(
+        &mut self,
+        path: &str,
+        max_dimension: u32,
+    ) -> Result<bool, RenderError> {
+        let max_dimension = max_dimension.clamp(1, self.device.limits().max_texture_dimension_2d);
+        if self.bg_state.pane_bg_cache.get(path).is_some_and(|entry| {
+            entry.loaded_limit >= max_dimension
+                || entry.loaded_limit >= entry.width.max(entry.height)
+        }) {
             return Ok(false);
         }
 
@@ -553,11 +560,23 @@ impl CellRenderer {
             .to_rgba8();
 
         let (width, height) = img.dimensions();
+        let img = if width.max(height) > max_dimension {
+            image::DynamicImage::ImageRgba8(img)
+                .resize(
+                    max_dimension,
+                    max_dimension,
+                    image::imageops::FilterType::Triangle,
+                )
+                .into_rgba8()
+        } else {
+            img
+        };
+        let (upload_width, upload_height) = img.dimensions();
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("pane bg image"),
             size: wgpu::Extent3d {
-                width,
-                height,
+                width: upload_width,
+                height: upload_height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -578,12 +597,12 @@ impl CellRenderer {
             &img,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(4 * width),
-                rows_per_image: Some(height),
+                bytes_per_row: Some(4 * upload_width),
+                rows_per_image: Some(upload_height),
             },
             wgpu::Extent3d {
-                width,
-                height,
+                width: upload_width,
+                height: upload_height,
                 depth_or_array_layers: 1,
             },
         );
@@ -595,6 +614,9 @@ impl CellRenderer {
             ..Default::default()
         });
 
+        self.bg_state
+            .pane_bg_uniform_cache
+            .retain(|_, entry| entry.path != path);
         self.bg_state.pane_bg_cache.insert(
             path.to_string(),
             super::background::PaneBackgroundEntry {
@@ -603,6 +625,7 @@ impl CellRenderer {
                 sampler,
                 width,
                 height,
+                loaded_limit: max_dimension,
             },
         );
 
@@ -733,14 +756,18 @@ impl CellRenderer {
         }
     }
 
-    /// Evict per-pane uniform cache entries whose paths are no longer in the texture cache.
-    ///
-    /// Call this when a pane is destroyed or its background image changes, so that stale
-    /// GPU buffers are freed.
-    pub fn evict_pane_bg_uniform_cache(&mut self) {
-        let textures = &self.bg_state.pane_bg_cache;
+    /// Drop textures not used by the current frame and bind groups whose pane
+    /// index no longer selects the same path.
+    pub(crate) fn retain_pane_backgrounds(
+        &mut self,
+        panes: &[crate::renderer::PaneRenderInfo<'_>],
+    ) {
+        let path_at = |index: usize| panes.get(index)?.background.as_ref()?.image_path.as_deref();
         self.bg_state
             .pane_bg_uniform_cache
-            .retain(|_, entry| textures.contains_key(entry.path.as_str()));
+            .retain(|index, entry| path_at(*index) == Some(entry.path.as_str()));
+        self.bg_state
+            .pane_bg_cache
+            .retain(|path, _| (0..panes.len()).any(|index| path_at(index) == Some(path.as_str())));
     }
 }

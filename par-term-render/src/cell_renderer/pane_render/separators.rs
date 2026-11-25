@@ -24,6 +24,7 @@ impl CellRenderer {
         content_y: f32,
         opacity_multiplier: f32,
         mut bg_index: usize,
+        bg_end: usize,
     ) -> usize {
         if !self.separator.enabled || separator_marks.is_empty() {
             return bg_index;
@@ -33,7 +34,7 @@ impl CellRenderer {
         let height_f = self.config.height as f32;
 
         for &(screen_row, exit_code, custom_color) in separator_marks {
-            if screen_row < rows && bg_index < self.buffers.max_bg_instances {
+            if screen_row < rows && bg_index < bg_end {
                 let x0 = content_x;
                 let x1 = content_x + cols as f32 * self.grid.cell_width;
                 let y0 = content_y + screen_row as f32 * self.grid.cell_height;

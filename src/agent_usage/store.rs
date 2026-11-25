@@ -28,7 +28,7 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// The store's view of the records directory at the last rescan.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct UsageSnapshot {
     /// Displayable records (parse-ok, ready, not hidden), filename order.
     pub records: Vec<AgentUsageRecord>,
@@ -55,6 +55,10 @@ pub(crate) struct UsageStore {
     hidden: HashSet<String>,
     /// When the last rescan ran; `None` before the first.
     last_rescan: Option<Instant>,
+    /// Bumped on every rescan (a rescan is also how hidden-set and
+    /// extra-dirs changes land), so a poll-task gate can detect visible
+    /// usage output changes without comparing snapshots (ARC-010).
+    version: u64,
 }
 
 impl UsageStore {
@@ -71,6 +75,7 @@ impl UsageStore {
             snapshot: UsageSnapshot::default(),
             hidden: HashSet::new(),
             last_rescan: None,
+            version: 0,
         };
         store.attach_watcher_for_new_dirs();
         store.rescan();
@@ -193,6 +198,7 @@ impl UsageStore {
     /// exists the snapshot clears — a deleted records dir hides the widget,
     /// it does not freeze the last data on screen.
     fn rescan(&mut self) {
+        let first = self.last_rescan.is_none();
         self.last_rescan = Some(Instant::now());
         // (filename, path) across every dir, filename order for
         // deterministic snapshots and stable first-appearance merge order.
@@ -214,36 +220,52 @@ impl UsageStore {
                 );
             }
         }
-        if !any_dir {
-            self.snapshot = UsageSnapshot::default();
-            return;
-        }
-        entries.sort();
 
         let mut records: Vec<AgentUsageRecord> = Vec::new();
         let mut errors = Vec::new();
-        for (filename, path) in entries {
-            match fs::read_to_string(&path)
-                .ok()
-                .and_then(|json| records::parse_record(&json))
-            {
-                Some(record) => match records.iter().position(|r| r.id == record.id) {
-                    // Same account seen again (a synced second copy or an
-                    // extra dir): widest-value merge into the first
-                    // appearance.
-                    Some(index) => {
-                        records[index] = records::merge_records(records[index].clone(), record);
-                    }
-                    None => {
-                        if records::should_display(&record, &self.hidden) {
-                            records.push(record);
+        if any_dir {
+            entries.sort();
+            for (filename, path) in entries {
+                match fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|json| records::parse_record(&json))
+                {
+                    Some(record) => match records.iter().position(|r| r.id == record.id) {
+                        // Same account seen again (a synced second copy or an
+                        // extra dir): widest-value merge into the first
+                        // appearance.
+                        Some(index) => {
+                            records[index] = records::merge_records(records[index].clone(), record);
                         }
-                    }
-                },
-                None => errors.push(format!("{filename}: parse failed")),
+                        None => {
+                            if records::should_display(&record, &self.hidden) {
+                                records.push(record);
+                            }
+                        }
+                    },
+                    None => errors.push(format!("{filename}: parse failed")),
+                }
             }
         }
-        self.snapshot = UsageSnapshot { records, errors };
+
+        // The version advances only when the visible snapshot actually
+        // changed (ARC-010): an interval-tick rescan over identical records
+        // must not wake an idle window for an identical frame. The first
+        // rescan always bumps so consumers never see the pre-init state, and
+        // hidden-set or extra-dir changes land through the same compare —
+        // they alter the result, so the bump follows the difference.
+        let new_snapshot = UsageSnapshot { records, errors };
+        if first || self.snapshot != new_snapshot {
+            self.version = self.version.wrapping_add(1);
+        }
+        self.snapshot = new_snapshot;
+    }
+
+    /// Monotonic version of the visible snapshot; advances when a rescan
+    /// changes the records or errors (including the first rescan, and
+    /// hidden-set or extra-dirs changes that alter the result).
+    pub(crate) fn version(&self) -> u64 {
+        self.version
     }
 
     /// Watch every records directory not yet watched, creating the watcher
@@ -629,5 +651,42 @@ mod tests {
         store.set_hidden(["claude".to_string()].into());
         assert!(store.snapshot().records.is_empty());
         assert_eq!(store.summary_line(), None);
+    }
+
+    /// ARC-010: the version drives the upkeep poll's redraw request, so it
+    /// must advance only when the visible snapshot actually changed. Two
+    /// rescans over unchanged records leave it untouched; a record change
+    /// and a result-altering hidden-set change each move it.
+    #[test]
+    fn rescan_bumps_version_only_on_visible_change() {
+        let dir = TempDir::new().expect("tempdir");
+        write(&dir, "claude.json", READY_RECORD);
+        let mut store = UsageStore::new(dir.path().to_path_buf());
+        let v1 = store.version();
+        assert_ne!(v1, 0, "the first rescan bumps from the zero state");
+
+        // Interval-tick rescan over identical records: no change, no bump.
+        store.rescan();
+        assert_eq!(store.version(), v1);
+
+        // A new record changes the snapshot and must bump.
+        write(
+            &dir,
+            "codex.json",
+            r#"{"id":"codex","ready":true,"updatedAt":"2026-09-20T17:06:14Z"}"#,
+        );
+        store.rescan();
+        let v2 = store.version();
+        assert_eq!(v2, v1 + 1);
+
+        // A hidden-set change that alters the result bumps through the same
+        // compare path (hiding the newly added agent clears it).
+        store.set_hidden(["codex".to_string()].into());
+        assert_eq!(store.version(), v2 + 1);
+        assert!(store.snapshot().records.len() == 1, "only claude remains");
+
+        // Hiding the same set again is a no-op: no rescan, no bump.
+        store.set_hidden(["codex".to_string()].into());
+        assert_eq!(store.version(), v2 + 1);
     }
 }

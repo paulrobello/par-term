@@ -93,7 +93,8 @@ Navigation index for all par-term documentation. Start with the [Getting Started
 | [Logging](LOGGING.md) | Debug logging configuration, log levels, and custom debug macros |
 | [Agent UI Verification](guides/AGENT_UI_VERIFICATION.md) | Drive par-term's UI and observe overlay state with `--ui-test`, without host permissions |
 | [ACP Harness](ACP_HARNESS.md) | CLI debugging tool for reproducing ACP agent behavior outside the GUI |
-| [Troubleshooting](guides/TROUBLESHOOTING.md) | Solutions for common issues and error messages |
+| [Troubleshooting](guides/TROUBLESHOOTING.md) | Solutions for common issues and error messages, including known performance limits |
+| [Measuring Performance](guides/MEASURING_PERFORMANCE.md) | Frame-timing log, FPS overlay, shader bench, profiling, and the recorded baseline |
 | [Enterprise Deployment](ENTERPRISE_DEPLOYMENT.md) | Managed deployment, configuration distribution, and fleet management |
 | [Quick Start: Fonts](guides/QUICK_START_FONTS.md) | Set up font families, CJK, emoji, and math symbols in 5 minutes |
 | [Documentation Style Guide](DOCUMENTATION_STYLE_GUIDE.md) | Standards and best practices for project documentation |

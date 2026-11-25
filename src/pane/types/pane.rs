@@ -93,6 +93,13 @@ pub struct Pane {
     pub is_active: Arc<AtomicBool>,
     /// When true, Drop impl skips cleanup (terminal Arcs are dropped on background threads)
     pub(crate) shutdown_fast: bool,
+    /// Last cell dimensions pushed to the core via `set_cell_dimensions`.
+    ///
+    /// ARC-001: the per-frame layout pass used to push these every frame —
+    /// each call takes the blocking core locks — so the pane caches the last
+    /// value and only calls the terminal when it actually changed. A `Cell`
+    /// because the resize paths hold `&self`.
+    pub(crate) last_cell_dims: std::cell::Cell<Option<(u32, u32)>>,
 }
 
 impl Pane {
@@ -163,6 +170,7 @@ impl Pane {
             launch: None,
             is_active: Arc::new(AtomicBool::new(false)),
             shutdown_fast: false,
+            last_cell_dims: std::cell::Cell::new(None),
         })
     }
 
@@ -276,6 +284,7 @@ impl Pane {
             launch: None,
             is_active,
             shutdown_fast: false,
+            last_cell_dims: std::cell::Cell::new(None),
         }
     }
 
@@ -336,6 +345,7 @@ impl Pane {
             launch: None,
             is_active: Arc::new(AtomicBool::new(false)),
             shutdown_fast: false,
+            last_cell_dims: std::cell::Cell::new(None),
         })
     }
 

@@ -15,7 +15,6 @@
 //! - `Disabled`: clear composition state.
 
 use crate::app::window_state::WindowState;
-use std::sync::Arc;
 use winit::event::Ime;
 
 impl WindowState {
@@ -73,74 +72,10 @@ impl WindowState {
     /// mux/tmux gateway first via `send_input_via_tmux`, then the focused
     /// pane's terminal.
     pub(crate) fn send_typed_bytes(&mut self, bytes: Vec<u8>) {
-        if self.send_input_via_tmux(&bytes) {
-            if let Some(tab) = self.tab_manager.active_tab_mut() {
-                tab.activity.anti_idle_last_activity = std::time::Instant::now();
-            }
+        if super::key_handler::dispatch_phases::route_bytes_via_tmux(self, &bytes) {
             return;
         }
-
-        // Gateway lock contention: send_input_via_tmux can fail because the
-        // gateway terminal's RwLock is held. Do NOT fall through to the direct
-        // PTY write — that writes to the wrong terminal. Retry asynchronously,
-        // exactly like the keystroke path in handle_key_event.
-        if self.is_tmux_connected() {
-            crate::debug_info!(
-                "IME",
-                "Gateway lock contention — queuing {} bytes for async delivery",
-                bytes.len()
-            );
-            let cmd = if let Some(session) = &self.tmux_state.tmux_session {
-                match session.format_send_keys(&bytes) {
-                    Some(c) => c,
-                    None => {
-                        let args = crate::tmux::send_keys_arguments(&bytes);
-                        format!("send-keys {}\n", args)
-                    }
-                }
-            } else {
-                let args = crate::tmux::send_keys_arguments(&bytes);
-                format!("send-keys {}\n", args)
-            };
-            if let Some(gateway_tab_id) = self.tmux_state.tmux_gateway_tab_id
-                && let Some(tab) = self.tab_manager.get_tab(gateway_tab_id)
-            {
-                let terminal_clone = Arc::clone(&tab.terminal);
-                let cmd_bytes = cmd.into_bytes();
-                self.runtime.spawn(async move {
-                    let term = terminal_clone.read().await;
-                    if let Err(e) = term.write(&cmd_bytes) {
-                        crate::debug_error!("INPUT", "PTY write failed (typed send-keys): {e}");
-                    }
-                });
-            }
-            if let Some(tab) = self.tab_manager.active_tab_mut() {
-                tab.activity.anti_idle_last_activity = std::time::Instant::now();
-            }
-            return;
-        }
-
-        // Local pane: write to the focused pane's terminal (or the tab's main
-        // terminal for single-pane tabs). read() not write(): TerminalManager's
-        // write takes &self — see the locking note in handle_key_event.
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.activity.anti_idle_last_activity = std::time::Instant::now();
-            let terminal_clone = if let Some(ref pane_manager) = tab.pane_manager {
-                if let Some(focused_pane) = pane_manager.focused_pane() {
-                    Arc::clone(&focused_pane.terminal)
-                } else {
-                    Arc::clone(&tab.terminal)
-                }
-            } else {
-                Arc::clone(&tab.terminal)
-            };
-            self.runtime.spawn(async move {
-                let term = terminal_clone.read().await;
-                if let Err(e) = term.write(&bytes) {
-                    crate::debug_error!("INPUT", "PTY write failed (typed input): {e}");
-                }
-            });
-        }
+        super::key_handler::dispatch_phases::write_bytes_to_active_tab(self, bytes);
     }
 
     /// Tell the OS where the text caret is so the IME candidate window and the

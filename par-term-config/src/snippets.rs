@@ -238,20 +238,6 @@ pub struct ActionBase {
     pub description: Option<String>,
 }
 
-impl ActionBase {
-    /// Create a minimal base with just an id and title.
-    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            title: title.into(),
-            keybinding: None,
-            prefix_char: None,
-            keybinding_enabled: true,
-            description: None,
-        }
-    }
-}
-
 /// Split direction for a custom action pane split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -1336,6 +1322,40 @@ mod tests {
         assert!(!action.is_split_pane());
         assert_eq!(action.keybinding(), Some("Ctrl+Shift+G"));
         assert_eq!(action.normalized_prefix_char(), Some('g'));
+    }
+
+    /// A copy keeps every field except what must stay unique: its id, title
+    /// suffix, chord and prefix char.
+    #[test]
+    fn a_copy_keeps_its_fields_and_drops_its_chord() {
+        let action = CustomActionConfig::NewTab {
+            id: "new-tab-lazygit".to_string(),
+            title: "Open lazygit tab".to_string(),
+            command: Some("lazygit".to_string()),
+            keybinding: Some("Ctrl+Shift+G".to_string()),
+            prefix_char: Some('g'),
+            keybinding_enabled: false,
+            description: Some("opens the git UI".to_string()),
+        };
+
+        let copy = action.into_copy();
+
+        assert_ne!(copy.id(), action.id());
+        assert_eq!(copy.title(), "Open lazygit tab-copy");
+        assert_eq!(copy.keybinding(), None);
+        assert_eq!(copy.normalized_prefix_char(), None);
+        let CustomActionConfig::NewTab {
+            command,
+            keybinding_enabled,
+            description,
+            ..
+        } = copy
+        else {
+            panic!("expected NewTab");
+        };
+        assert_eq!(command.as_deref(), Some("lazygit"));
+        assert!(!keybinding_enabled);
+        assert_eq!(description.as_deref(), Some("opens the git UI"));
     }
 
     #[test]

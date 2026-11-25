@@ -40,11 +40,16 @@ pub(crate) const SEND_LOCK_BUSY: &str =
 /// them for the health event.
 const OUTBOX_CAPACITY: usize = 512;
 
-/// One unit of send-worker work: a fire-and-forget command, or a
-/// multi-command [`MuxJob`] whose result the event loop collects later.
+/// One unit of send-worker work: a fire-and-forget command, a
+/// multi-command [`MuxJob`] whose result the event loop collects later, or
+/// a single reply-needing command answered on a one-shot (QA-015).
 enum WorkItem {
     Send(String),
     Job(MuxJob),
+    Command {
+        command: String,
+        reply: Sender<io::Result<Vec<String>>>,
+    },
 }
 
 /// The daemon transport: a par-mux client behind the [`TmuxTransport`]
@@ -54,8 +59,11 @@ enum WorkItem {
 /// Sends split by need: commands whose reply nobody reads (keystrokes,
 /// size pushes, pastes) are queued to the send worker, which alone waits
 /// on daemon replies — the event loop never does. Reply-needing commands
-/// still run inline under a bounded lock, and the worker shares the
-/// client behind the same mutex, so replies stay strictly ordered.
+/// queue as [`MuxJob::Query`] jobs whose completions the drain applies
+/// (QA-015); the inline `send_command` under its bounded lock remains for
+/// attach-time calls that run before the loop is interactive, and the
+/// worker shares the client behind the same mutex, so replies stay
+/// strictly ordered.
 /// Discovery queries ([`MuxJob`]) also run on the worker; their results
 /// wait in `job_results` for the event loop's drain.
 pub(crate) struct MuxTransport {
@@ -208,6 +216,11 @@ fn spawn_send_worker(
                     {
                         return;
                     }
+                }
+                WorkItem::Command { command, reply } => {
+                    // The worker stays the only daemon-reply waiter (QA-015);
+                    // a dropped receiver just means the caller gave up.
+                    let _ = reply.send(send(&command));
                 }
             }
         }
@@ -385,6 +398,16 @@ fn run_job(
     send_checked: CheckedSend<'_>,
 ) -> MuxJobResult {
     match job {
+        MuxJob::Query { command, complete } => {
+            // The worker stays the only daemon-reply waiter (QA-015): the
+            // completion runs later, on the event loop, from the drained
+            // result.
+            MuxJobResult::Reply {
+                result: send(&command),
+                command,
+                complete,
+            }
+        }
         MuxJob::UploadFile {
             pane,
             path,
@@ -618,8 +641,26 @@ impl TmuxTransport for MuxTransport {
                 self.health.count_dropped();
                 Ok(())
             }
-            // Worker gone (transport being dropped): fall back inline.
-            Err(TrySendError::Disconnected(_)) => self.send_command(command).map(|_| ()),
+            Err(TrySendError::Disconnected(_)) => {
+                Err(io::Error::other("mux send worker disconnected"))
+            }
+        }
+    }
+
+    fn send_command_deferred(
+        &self,
+        command: &str,
+    ) -> io::Result<std::sync::mpsc::Receiver<io::Result<Vec<String>>>> {
+        let (reply_tx, reply_rx) = channel();
+        match self.outbox.try_send(WorkItem::Command {
+            command: command.to_string(),
+            reply: reply_tx,
+        }) {
+            Ok(()) => Ok(reply_rx),
+            // Full outbox or gone worker: refuse rather than fall back
+            // inline — a caller that queues (QA-015 semantics) treats an
+            // error as "keep the current state", so never waits inline.
+            Err(_) => Err(io::Error::other("mux send worker not accepting commands")),
         }
     }
 
@@ -646,8 +687,15 @@ impl TmuxTransport for MuxTransport {
             })
     }
 
-    fn submit_job(&self, job: MuxJob) -> bool {
-        self.outbox.try_send(WorkItem::Job(job)).is_ok()
+    fn submit_job(&self, job: MuxJob) -> Result<(), MuxJob> {
+        match self.outbox.try_send(WorkItem::Job(job)) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(WorkItem::Job(job))) => Err(job),
+            Err(TrySendError::Disconnected(WorkItem::Job(job))) => Err(job),
+            // The outbox carries Send, Command, and Job items; this
+            // submission is a Job.
+            Err(_) => unreachable!("submit_job enqueues only Job items"),
+        }
     }
 
     fn take_job_results(&self) -> Vec<MuxJobResult> {
@@ -695,7 +743,11 @@ mod tests {
             .expect("the daemon answers before the job starts");
         // Far longer than SEND_LOCK_WAIT even on a fast machine: each
         // command is a full daemon round-trip.
-        assert!(transport.submit_job(MuxJob::SeedPanes(vec![0; 200_000])));
+        assert!(
+            transport
+                .submit_job(MuxJob::SeedPanes(vec![0; 200_000]))
+                .is_ok()
+        );
         // The sends must compete with a RUNNING job, or they prove nothing.
         wait_until("the job's first command is in flight", || {
             transport
@@ -746,11 +798,13 @@ mod tests {
         let file = std::env::temp_dir().join("par-term-upload-e2e.txt");
         std::fs::write(&file, b"upload body").expect("write fixture");
         assert!(
-            transport.submit_job(MuxJob::UploadFile {
-                pane: 0,
-                path: file.clone(),
-                file_name: "uploaded-body.txt".to_string(),
-            }),
+            transport
+                .submit_job(MuxJob::UploadFile {
+                    pane: 0,
+                    path: file.clone(),
+                    file_name: "uploaded-body.txt".to_string(),
+                })
+                .is_ok(),
             "the worker accepted the upload job"
         );
 
@@ -801,6 +855,49 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// QA-015: a reply-needing command queued with
+    /// `send_command_deferred` runs on the send worker — the caller gets a
+    /// one-shot receiver and the event loop thread never waits on the
+    /// daemon for the reply.
+    #[test]
+    fn deferred_command_answers_on_the_worker() {
+        use super::super::mux_test_seams::DAEMON_DEADLINE;
+        let path = socket_path("deferred-command");
+        spawn_daemon(&path);
+        let transport = connect(&path);
+        transport
+            .send_command("new-session -s dq")
+            .expect("new-session");
+
+        let rx = transport
+            .send_command_deferred("list-sessions")
+            .expect("the worker accepted the deferred command");
+        let deadline = std::time::Instant::now() + DAEMON_DEADLINE;
+        let reply = loop {
+            match rx.try_recv() {
+                Ok(result) => break result.expect("the worker's list-sessions reply is ok"),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the deferred reply never landed"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    panic!("the worker dropped the reply channel before answering")
+                }
+            }
+        };
+        assert!(
+            reply
+                .iter()
+                .any(|line| par_term_mux::parse_session_row(line).is_ok_and(|s| s.id == 0)),
+            "the deferred reply carries the session roster: {reply:?}"
+        );
+
         let _ = std::fs::remove_file(&path);
     }
 }

@@ -46,10 +46,15 @@ pub fn install_shaders_cli(skip_prompt: bool) -> anyhow::Result<()> {
 
     const REPO: &str = "paulrobello/par-term";
     let api_url = format!("https://api.github.com/repos/{}/releases/latest", REPO);
-    let (zip_url, checksum_url) = shader_installer::get_shaders_download_url(&api_url, REPO)
-        .map_err(|e| anyhow::anyhow!(e))?;
+    let (zip_url, checksum_url, release_tag) =
+        shader_installer::get_shaders_download_url(&api_url, REPO)
+            .map_err(|e| anyhow::anyhow!(e))?;
 
-    println!("Downloading shaders from: {}", zip_url);
+    println!(
+        "Downloading shaders from release {}: {}",
+        release_tag.as_deref().unwrap_or("(unknown tag)"),
+        zip_url
+    );
     println!();
 
     // Download the zip file (with optional checksum verification)

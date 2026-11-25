@@ -2,7 +2,7 @@
 """Fail the build when the WindowState hub grows past its frozen budget.
 
 `WindowState` (`src/app/window_state/mod.rs`) is the app layer's hub type.
-AUDIT.md ARC-001 (audit 2026-10-30) measured its `impl WindowState` surface
+The 2026-10-30 audit measured the `impl WindowState` surface
 growing 37% in three months (89 to 122 raw grep hits) while a remediation item
 asking for decomposition sat open. Awareness did not stop the growth, so this gate
 enforces a budget instead.
@@ -31,7 +31,7 @@ a sub-struct behind the facade instead of opening another `impl WindowState`.
 Counting is textual over comment- and string-stripped source, so a scratch
 file under `src/` counts even if no module declares it.
 
-Advisory section (AUDIT.md ARC-007): `SettingsUI`
+Advisory section (2026-10-30 audit): `SettingsUI`
 (`par-term-settings-ui/src/settings_ui/mod.rs`) is a second hub of the same
 shape. It is measured the same way -- inherent `impl SettingsUI` blocks across
 `par-term-settings-ui/src/`, fields declared directly on the struct -- against
@@ -53,7 +53,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = REPO_ROOT / "src"
 HUB_FILE = SRC_DIR / "app" / "window_state" / "mod.rs"
 
-# Frozen 2026-10-30 (AUDIT.md ARC-001). Lower these as the hub shrinks; never raise them.
+# Frozen at the 2026-10-30 audit. Lower these as the hub shrinks; never raise them.
 IMPL_BLOCK_CEILING = 117
 FIELD_CEILING = 48
 
@@ -65,7 +65,7 @@ GOOD_EXAMPLES = (
 SETTINGS_UI_SRC_DIR = REPO_ROOT / "par-term-settings-ui" / "src"
 SETTINGS_UI_HUB_FILE = SETTINGS_UI_SRC_DIR / "settings_ui" / "mod.rs"
 
-# ADVISORY (AUDIT.md ARC-007), measured 2026-10-30: exceeding these warns and
+# ADVISORY, measured 2026-10-30: exceeding these warns and
 # never fails. Lower them as the hub shrinks.
 SETTINGS_UI_IMPL_BLOCK_CEILING = 16
 SETTINGS_UI_FIELD_CEILING = 134
@@ -139,7 +139,7 @@ def count_hub_fields() -> int:
 
 def report_settings_ui_advisory() -> None:
     """Print SettingsUI growth against advisory ceilings. Never fails."""
-    print("\nSettingsUI hub (ADVISORY, AUDIT.md ARC-007 -- warns, never fails):")
+    print("\nSettingsUI hub (ADVISORY, from the 2026-10-30 audit -- warns, never fails):")
     try:
         per_file = count_impl_blocks(SETTINGS_UI_SRC_DIR, "SettingsUI")
         fields = (
@@ -213,7 +213,7 @@ def main() -> int:
     report_settings_ui_advisory()
 
     if failures:
-        print("\nFAIL: the WindowState hub budget (AUDIT.md ARC-001) is exceeded:")
+        print("\nFAIL: the WindowState hub budget (frozen after the 2026-10-30 audit) is exceeded:")
         for failure in failures:
             print(f"  {failure}")
         print("\nFiles with the most `impl WindowState` blocks:")

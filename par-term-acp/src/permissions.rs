@@ -126,6 +126,18 @@ pub fn is_safe_write_path(tool_call: &serde_json::Value, safe_paths: &SafePaths)
         return false;
     };
 
+    is_safe_write_target(path_str, safe_paths)
+}
+
+/// Whether an absolute path string targets a directory that can be
+/// auto-approved for agent writes.
+///
+/// This is the shared policy behind both authorization routes (SEC-001): the
+/// `session/request_permission` route extracts the path from a tool_call JSON
+/// and calls [`is_safe_write_path`]; the `fs/write_text_file` RPC route calls
+/// this function directly with the path from the RPC params. Both share the
+/// canonicalize-then-compare implementation so the two routes cannot drift.
+pub fn is_safe_write_target(path_str: &str, safe_paths: &SafePaths) -> bool {
     // Quick absolute-path check before acquiring the lock.
     if !std::path::Path::new(path_str).is_absolute() {
         return false;
@@ -622,6 +634,63 @@ mod tests {
             "title": format!("Write {}", path.display())
         });
         assert!(is_safe_write_path(&tool_call, &safe_paths));
+    }
+
+    // SEC-001: the fs/write_text_file RPC route shares one policy with the
+    // permission route through is_safe_write_target. Auto-approval covers
+    // exactly the safe roots and nothing else.
+    #[test]
+    fn safe_write_target_covers_safe_roots_only() {
+        let safe_paths = make_safe_paths();
+
+        let tmp_target = std::env::temp_dir().join("par-term-sec001.txt");
+        assert!(is_safe_write_target(
+            &tmp_target.to_string_lossy(),
+            &safe_paths
+        ));
+        let shader_target = safe_paths.shaders_dir.join("crt.glsl");
+        assert!(is_safe_write_target(
+            &shader_target.to_string_lossy(),
+            &safe_paths
+        ));
+        let update_target = safe_paths.config_dir.join(".config-update.json");
+        assert!(is_safe_write_target(
+            &update_target.to_string_lossy(),
+            &safe_paths
+        ));
+
+        for denied in [
+            dirs::home_dir().expect("home dir").join(".gitconfig"),
+            dirs::home_dir()
+                .expect("home dir")
+                .join(".cargo")
+                .join("config.toml"),
+            std::path::PathBuf::from("/etc/hosts"),
+            std::path::PathBuf::from("relative/path.txt"),
+        ] {
+            assert!(
+                !is_safe_write_target(&denied.to_string_lossy(), &safe_paths),
+                "{} must not be auto-approved",
+                denied.display()
+            );
+        }
+    }
+
+    // SEC-001: a path inside the config directory that is NOT the MCP
+    // config-update handoff file is not auto-approved by the RPC route either.
+    #[test]
+    fn safe_write_target_rejects_config_dir_files() {
+        let base = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("tempdir");
+        let config_dir = base.path().join("config");
+        let shaders_dir = config_dir.join("shaders");
+        std::fs::create_dir_all(&shaders_dir).expect("create shaders dir");
+        let safe_paths = SafePaths {
+            config_dir: config_dir.clone(),
+            shaders_dir,
+        };
+
+        let yaml = config_dir.join("config.yaml");
+        assert!(!is_safe_write_target(&yaml.to_string_lossy(), &safe_paths));
     }
 
     #[test]

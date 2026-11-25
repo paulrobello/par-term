@@ -1,6 +1,6 @@
 # ENH-007 — Drain `Config` (238 fields) into its 14 existing sub-config structs
 
-> **Impact**: medium · **Effort**: large · **Source**: AUDIT.md **ARC-003** (High) — deferred out of the
+> **Impact**: medium · **Effort**: large · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) **ARC-003** (High) — deferred out of the
 > remediation cycle
 
 > **Status: largely done.** `Config` is now **70 members — 41 flattened sub-configs and 29 leaf fields**,

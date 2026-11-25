@@ -14,6 +14,7 @@ from pathlib import Path
 
 INSTALLER = Path("gh-pages/install-shell-integration.sh")
 REF_LINE = re.compile(r'^REF="([^"]+)"', re.MULTILINE)
+COMMIT_LINE = re.compile(r'^SOURCE_COMMIT="([0-9a-f]{40})"', re.MULTILINE)
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 # The installer downloads, from <tag>/shell_integration/: the per-shell
 # integration scripts plus the pt-dl / pt-ul / pt-imgcat transfer utils.
@@ -60,14 +61,23 @@ def main() -> int:
         )
         return 1
 
+    # SEC-021: the manifest the installer verifies is bound to one commit.
+    # The tag selects the release manifest, the commit selects the content, so
+    # both lines move together or verification fails closed at install time.
+    commit = run_git("rev-parse", f"{ref}^{{commit}}").strip()
     text = INSTALLER.read_text(encoding="utf-8")
     new_text, count = REF_LINE.subn(f'REF="{ref}"', text, count=1)
     if count != 1:
         print(f'error: no REF="..." line in {INSTALLER}', file=sys.stderr)
         return 1
+    new_text, count = COMMIT_LINE.subn(f'SOURCE_COMMIT="{commit}"', new_text, count=1)
+    if count != 1:
+        print(f'error: no SOURCE_COMMIT="..." line in {INSTALLER}', file=sys.stderr)
+        return 1
     INSTALLER.write_text(new_text, encoding="utf-8")
-    print(f"installer pin moved to {ref}")
+    print(f"installer pin moved to {ref} (commit {commit})")
     print("next: commit gh-pages/install-shell-integration.sh as part of the release")
+    print("the selected release must publish shell-integration-SHA256SUMS before installation")
     return 0
 
 

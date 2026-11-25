@@ -39,7 +39,7 @@ make checkall-ci    # CI-parity gate: `ci` + cargo-deny — the gate that must p
 make doc-check      # Validate markdown links and anchors (needs lychee)
 make docs-settings  # Regenerate SETTINGS.md and the Settings column of CONFIG_REFERENCE.md (that column is generated — never hand-edit; the rest of CONFIG_REFERENCE.md incl. the Default column is hand-maintained; the settings-ui doc-freshness test fails on drift)
 make check-line-counts  # Fail on production .rs files over 800 lines (warn over 500)
-make check-window-state-budget  # Fail when WindowState's impl-block or field count exceeds its frozen ceiling (AUDIT.md ARC-001)
+make check-window-state-budget  # Fail when WindowState's impl-block or field count exceeds its frozen ceiling (set after the 2026-10-30 audit)
 make check-nomux    # cargo check --workspace --no-default-features (the no-mux build; only ci and push CI run it)
 make check-terminology  # UX.md T1-T8 vocabulary gate: "session" only means a par-mux/tmux session in UI text and docs
 cargo test -- --include-ignored  # Run all tests including PTY-dependent ones
@@ -64,9 +64,9 @@ crate::debug_info!("CATEGORY", "message {}", var);   // DEBUG_LEVEL=2+
 crate::debug_log!("CATEGORY", "message");            // DEBUG_LEVEL=3+
 crate::debug_trace!("CATEGORY", "message");          // DEBUG_LEVEL=4
 ```
-Use these for high-frequency render/input logging: they cost nothing at the default `DEBUG_LEVEL=0`, and the category tag makes the output filterable.
+Use these for high-frequency render/input logging: after initialization, disabled calls check an atomic level without locking or evaluating arguments. Category tags make the output filterable.
 
-**2. The standard `log` crate** — `log::info!()`, `log::warn!()`, etc. **These do reach the debug log.** `src/debug.rs` defines `LogCrateBridge` (an `impl log::Log`) and `src/main.rs` installs it via `init_log_bridge()`. Level precedence is CLI/config override → `RUST_LOG` → `Warn` default (fault warns are visible without any config; see docs/LOGGING.md "Precedence"). Setting `RUST_LOG` additionally mirrors output to stderr — but note it is parsed as a single token, so per-module syntax such as `RUST_LOG=par_term=debug` silently falls back to the default. Third-party crates (wgpu, tokio, egui) emit through this path too, and noisy targets are level-capped in `LogCrateBridge::new()`.
+**2. The standard `log` crate** — `log::info!()`, `log::warn!()`, etc. **These do reach the debug log.** `src/debug.rs` defines `LogCrateBridge` (an `impl log::Log`) and `src/main.rs` installs it via `init_log_bridge()`. At startup the bridge uses the CLI override, then `RUST_LOG`, then `Info`. Once config loads, `log_level` (default `Warn`) replaces the startup level unless the CLI set one. See [logging precedence](docs/LOGGING.md#precedence). Setting `RUST_LOG` additionally mirrors output to stderr — but note it is parsed as a single token, so per-module syntax such as `RUST_LOG=par_term=debug` silently falls back to the default. Third-party crates (wgpu, tokio, egui) emit through this path too, and noisy targets are level-capped in `LogCrateBridge::new()`.
 
 **Sub-crates must use `log::`.** `crate::debug_info!` resolves against the *calling* crate's root, so it does not exist anywhere under `par-term-*/src/`. In a sub-crate, `log::` is the only option — and it works.
 
@@ -90,6 +90,7 @@ See `docs/ACP_HARNESS.md` for usage, transcript capture, and troubleshooting.
 make test-graphics     # Test graphics with debug logging
 make test-fonts        # Run comprehensive text shaping test suite
 make profile           # CPU profiling with flamegraph
+make bench-frame-path  # Time viewport cell extraction headlessly (needs a quiet host)
 make clean             # Clean build artifacts
 make doc-open          # Generate and open documentation
 make bundle            # Create macOS .app bundle (macOS only)
@@ -263,7 +264,7 @@ See `docs/features/CUSTOM_SHADERS.md` for full shader documentation including un
 ## Critical Gotchas
 
 - `tab.terminal` and `pane.terminal` are `Arc<tokio::sync::RwLock<TerminalManager>>` — **not** a `Mutex`. From the sync event loop use `try_read()` / `try_write()`; for user-initiated operations that must not be dropped (start/stop coprocess) use `blocking_read()` / `blocking_write()`. Prefer a **read** lock: most mutating methods (`write`, `paste`, `encode_mouse_event`) take `&self` and serialize internally. `try_lock()` and `blocking_lock()` do not exist on `tokio::sync::RwLock` and will not compile. See `docs/architecture/MUTEX_PATTERNS.md`.
-- **Both logging systems reach the debug log** — `log::info!()` etc. are routed to `<temp_dir>/par_term_debug.log` by `LogCrateBridge` (`src/debug.rs`, installed from `src/main.rs`, default level `Info`). They are not stdout-only. Prefer `crate::debug_info!()` for high-frequency root-crate logging because it is gated on `DEBUG_LEVEL` (default off); in sub-crates `log::` is the *only* option, since `crate::debug_info!` resolves to the sub-crate's own root
+- **Both logging systems reach the debug log** — `log::info!()` etc. are routed to `<temp_dir>/par_term_debug.log` by `LogCrateBridge` (`src/debug.rs`, installed from `src/main.rs`; `Info` until config loads, then the configured `log_level`). They are not stdout-only. Prefer `crate::debug_info!()` for high-frequency root-crate logging because it is gated on `DEBUG_LEVEL` (default off); in sub-crates `log::` is the *only* option, since `crate::debug_info!` resolves to the sub-crate's own root
 - The core library (`par-term-emu-core-rust`) has a `CoprocessManager` wired into the PTY reader thread; don't create separate managers in the frontend
 - **Single rendering path (pane)**: All *live* rendering goes through `render_split_panes_with_data()` → `CellRenderer::build_pane_instance_buffers()` in `pane_render/mod.rs` — including when a custom or cursor shader is active. Per-cell overlays (search highlights, URL detection) are applied to `pane_data[].cells` AFTER `gather_pane_render_data()` in `gpu_submit.rs`. The **offscreen screenshot** chain — `Renderer::take_screenshot()` → `composite_panes_offscreen()` → the same `composite_panes()` in `par-term-render/src/renderer/rendering.rs` that `render_split_panes()` drives — is the only other consumer of that path: it renders to an offscreen texture instead of the surface, ignores the `dirty` flag, and the egui overlay is absent from captures. Do not treat it as a second live path.
 - **Render 3-phase ordering**: Cursor overlays MUST render in phase 3 (after text), otherwise beam/underline cursors are hidden under text glyphs. All three callers use `emit_three_phase_draw_calls()` in `render.rs` — the single source of truth for draw call sequencing.

@@ -99,6 +99,63 @@ impl IncomingMessage {
 // Client
 // ---------------------------------------------------------------------------
 
+/// Registry of pending par-term-executed `fs/write_text_file` approvals
+/// (SEC-001), keyed by the agent's request id.
+///
+/// The write handler registers a sender before escalating to the UI; the UI
+/// completes it with the user's decision, and the write handler then performs
+/// (or refuses) the write and responds to the agent's RPC itself. The
+/// registry lives on [`JsonRpcClient`] so both sides reach it through the
+/// client handle they already share.
+#[derive(Default)]
+pub struct WriteApprovals {
+    pending: std::sync::Mutex<HashMap<u64, oneshot::Sender<bool>>>,
+}
+
+impl WriteApprovals {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a pending approval for `id` and return the receiver for the
+    /// user's decision. Re-registering an id drops the previous sender, so an
+    /// earlier waiter resolves as denied rather than hanging on a stale
+    /// approval.
+    pub fn register(&self, id: u64) -> oneshot::Receiver<bool> {
+        let (tx, rx) = oneshot::channel();
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        pending.insert(id, tx);
+        rx
+    }
+
+    /// Complete a pending approval with the user's decision.
+    ///
+    /// Returns `true` when `id` was a pending write approval (the caller is
+    /// then responsible for *not* also answering the agent directly — the
+    /// write handler responds to the agent's RPC itself). `false` means the
+    /// id was not a write approval and the caller should use the ordinary
+    /// permission-response path.
+    pub fn complete(&self, id: u64, approved: bool) -> bool {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The id counts as a write approval even if the waiter is already
+        // gone (handler dropped or re-registered): the caller must not also
+        // answer the agent directly for the same RPC.
+        match pending.remove(&id) {
+            Some(tx) => {
+                let _ = tx.send(approved);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
 /// A JSON-RPC 2.0 client that communicates over line-delimited JSON on the
 /// stdin/stdout of a child process.
 pub struct JsonRpcClient {
@@ -108,6 +165,12 @@ pub struct JsonRpcClient {
     next_id: Arc<AtomicU64>,
     /// Pending requests awaiting a response, keyed by request id.
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Response>>>>,
+    /// Pending par-term-executed `fs/write_text_file` approvals (SEC-001),
+    /// keyed by the agent's request id. The write handler registers a sender
+    /// before escalating to the UI; the UI completes it with the user's
+    /// decision, and par-term then performs (or refuses) the write and
+    /// responds to the agent's RPC itself.
+    write_approvals: Arc<WriteApprovals>,
     /// Receiver side — handed out exactly once via `take_incoming()`.
     incoming_rx: Option<mpsc::UnboundedReceiver<IncomingMessage>>,
 }
@@ -206,6 +269,7 @@ impl JsonRpcClient {
             writer: Arc::new(Mutex::new(stdin)),
             next_id: Arc::new(AtomicU64::new(1)),
             pending,
+            write_approvals: Arc::new(WriteApprovals::new()),
             incoming_rx: Some(incoming_rx),
         }
     }
@@ -215,6 +279,26 @@ impl JsonRpcClient {
     /// This can only be called once — subsequent calls return `None`.
     pub fn take_incoming(&mut self) -> Option<mpsc::UnboundedReceiver<IncomingMessage>> {
         self.incoming_rx.take()
+    }
+
+    /// Register a pending `fs/write_text_file` approval for `id` and return
+    /// the receiver for the user's decision (SEC-001).
+    ///
+    /// Re-registering an id drops the previous sender, so an earlier waiter
+    /// resolves as denied rather than hanging on a stale approval.
+    pub fn register_write_approval(&self, id: u64) -> oneshot::Receiver<bool> {
+        self.write_approvals.register(id)
+    }
+
+    /// Complete a pending write approval with the user's decision.
+    ///
+    /// Returns `true` when `id` was a pending write approval (the caller is
+    /// then responsible for *not* also answering the agent directly — the
+    /// write handler responds to the agent's RPC itself). `false` means the
+    /// id was not a write approval and the caller should use the ordinary
+    /// permission-response path.
+    pub fn complete_write_approval(&self, id: u64, approved: bool) -> bool {
+        self.write_approvals.complete(id, approved)
     }
 
     /// Send a JSON-RPC request and wait for the matching response.
@@ -386,5 +470,34 @@ mod tests {
         assert_eq!(resp.id, Some(42));
         assert!(resp.result.is_some());
         assert!(resp.error.is_none());
+    }
+
+    /// SEC-001: the write-approval registry hands the user's decision to the
+    /// write handler and removes the entry, so a second completion is refused.
+    #[test]
+    fn test_write_approval_registry_roundtrip() {
+        let approvals = WriteApprovals::new();
+        let mut rx = approvals.register(7);
+        assert!(approvals.complete(7, true));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(true),
+            "the write handler must receive the approved decision"
+        );
+        assert!(
+            !approvals.complete(7, true),
+            "a second completion for the same request must be refused"
+        );
+    }
+
+    /// SEC-001: a decision delivered after the waiter is dropped still
+    /// consumes the registration, so the caller never answers the agent
+    /// twice for the same RPC.
+    #[test]
+    fn test_write_approval_completes_without_waiter() {
+        let approvals = WriteApprovals::new();
+        let rx = approvals.register(8);
+        drop(rx);
+        assert!(approvals.complete(8, false));
     }
 }

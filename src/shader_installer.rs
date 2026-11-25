@@ -24,6 +24,12 @@ pub struct InstallResult {
     pub needs_confirmation: Vec<String>,
     /// Files that were removed (no longer in bundle)
     pub removed: usize,
+    /// The release the files were compared against (QA-024). `None` when
+    /// the release listing carried no tag. Surfaced in the Settings status
+    /// line so a skip-only result names what was compared — the running
+    /// binary may be newer than the latest release, and its bundled
+    /// shaders then intentionally stay newer than what was checked.
+    pub release_tag: Option<String>,
 }
 
 /// Result of shader uninstallation
@@ -45,7 +51,7 @@ pub fn install_shaders() -> Result<usize, String> {
 
     // Fetch latest release info
     let api_url = format!("https://api.github.com/repos/{}/releases/latest", REPO);
-    let (download_url, checksum_url) = get_shaders_download_url(&api_url, REPO)?;
+    let (download_url, checksum_url, _release_tag) = get_shaders_download_url(&api_url, REPO)?;
 
     // Download the zip file with optional SHA256 verification.
     let zip_data = download_and_verify(&download_url, checksum_url.as_deref())?;
@@ -65,12 +71,13 @@ pub fn install_shaders() -> Result<usize, String> {
 
 /// Get the download URL (and optional `.sha256` URL) for shaders.zip from the latest release.
 ///
-/// Returns `(zip_url, Option<sha256_url>)`. The SHA256 URL is present only when a
-/// `shaders.zip.sha256` asset exists in the release.
+/// Returns `(zip_url, Option<sha256_url>, Option<tag_name>)`. The SHA256 URL is present
+/// only when a `shaders.zip.sha256` asset exists in the release; the tag names the
+/// release the assets came from, for the status line (QA-024).
 pub fn get_shaders_download_url(
     api_url: &str,
     repo: &str,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(String, Option<String>, Option<String>), String> {
     let mut body = crate::http::get_validated(api_url, None)?.into_body();
 
     let body_str = body
@@ -97,14 +104,30 @@ pub fn get_shaders_download_url(
         }
     }
 
+    let tag = extract_release_tag(&body_str);
+
     match zip_url {
-        Some(url) => Ok((url, sha256_url)),
+        Some(url) => Ok((url, sha256_url, tag)),
         None => Err(format!(
             "Could not find shaders.zip in the latest release.\n\
              Please check https://github.com/{}/releases",
             repo
         )),
     }
+}
+
+/// The release's `tag_name` from a GitHub releases API response body
+/// (QA-024). Parsed as JSON so field-spacing variants (pretty-printed
+/// bodies) match; pure so it is unit-testable without the network.
+fn extract_release_tag(body: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|release| {
+            release
+                .get("tag_name")
+                .and_then(|tag| tag.as_str())
+                .map(str::to_string)
+        })
 }
 
 /// Download `zip_url` and, when `checksum_url` is provided, fetch and verify
@@ -376,7 +399,7 @@ pub fn install_shaders_with_manifest(force_overwrite: bool) -> Result<InstallRes
 
     // Fetch latest release info
     let api_url = format!("https://api.github.com/repos/{}/releases/latest", REPO);
-    let (download_url, checksum_url) = get_shaders_download_url(&api_url, REPO)?;
+    let (download_url, checksum_url, release_tag) = get_shaders_download_url(&api_url, REPO)?;
 
     // Download the zip file with optional SHA256 verification.
     let zip_data = download_and_verify(&download_url, checksum_url.as_deref())?;
@@ -455,6 +478,10 @@ pub fn install_shaders_with_manifest(force_overwrite: bool) -> Result<InstallRes
 
     // Save the new manifest
     new_manifest.save(&shaders_dir)?;
+
+    // QA-024: name the release the comparison ran against, so a skip-only
+    // result says what was compared.
+    result.release_tag = release_tag;
 
     Ok(result)
 }
@@ -623,6 +650,25 @@ fn cleanup_empty_dirs(dir: &Path) {
 mod tests {
     use super::*;
 
+    /// QA-024: the tag extraction names the release the comparison ran
+    /// against; a body without a tag stays `None`.
+    #[test]
+    fn extract_release_tag_reads_the_tag_name_field() {
+        let minified =
+            r#"{"url":"…","tag_name":"v0.57.0","name":"0.57.0","assets":[{"name":"shaders.zip"}]}"#;
+        assert_eq!(
+            extract_release_tag(minified).as_deref(),
+            Some("v0.57.0"),
+            "the tag comes from tag_name, not the release name"
+        );
+        // The API also serves pretty-printed bodies; spacing must not matter.
+        let pretty = "{\n  \"tag_name\": \"v0.58.0\",\n  \"assets\": []\n}";
+        assert_eq!(extract_release_tag(pretty).as_deref(), Some("v0.58.0"));
+        assert_eq!(extract_release_tag("{}"), None);
+        assert_eq!(extract_release_tag(""), None);
+        assert_eq!(extract_release_tag("not json"), None);
+    }
+
     /// Live check that the release-API lookup still works now that it goes
     /// through [`crate::http::get_validated`], which enforces the host allowlist
     /// and follows redirects itself instead of letting the agent do it.
@@ -635,7 +681,7 @@ mod tests {
         const REPO: &str = "paulrobello/par-term";
         let api_url = format!("https://api.github.com/repos/{}/releases/latest", REPO);
 
-        let (zip_url, checksum_url) = get_shaders_download_url(&api_url, REPO)
+        let (zip_url, checksum_url, _release_tag) = get_shaders_download_url(&api_url, REPO)
             .expect("the release API lookup must survive allowlist validation");
 
         assert!(

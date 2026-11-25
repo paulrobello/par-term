@@ -16,14 +16,13 @@ mod shell_command;
 mod split_pane;
 #[cfg(test)]
 mod tests;
-mod workflow;
+pub(crate) mod workflow;
 
 // Re-export items used by tests and by the prefix-key handler below.
 pub(crate) use key_sequence::extract_prefix_action_char;
 
 use crate::app::window_state::WindowState;
 use crate::config::snippets::{CustomActionConfig, normalize_action_prefix_char};
-use std::sync::Arc;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key, NamedKey};
 
@@ -315,41 +314,9 @@ impl WindowState {
             CustomActionConfig::KeySequence { keys, title, .. } => {
                 self.execute_key_sequence_action(keys, title)
             }
-            CustomActionConfig::Sequence { steps, .. } => {
-                let ctx = Arc::clone(&self.last_workflow_context);
-                self.execute_sequence_sync(steps, &ctx);
-                true
-            }
-            CustomActionConfig::Condition {
-                check,
-                on_true_id,
-                on_false_id,
-                ..
-            } => {
-                let on_true = on_true_id.as_deref().map(|s| s.to_string());
-                let on_false = on_false_id.as_deref().map(|s| s.to_string());
-                self.execute_condition_standalone(&check, on_true.as_deref(), on_false.as_deref());
-                true
-            }
-            CustomActionConfig::Repeat {
-                action_id,
-                count,
-                delay_ms,
-                stop_on_success,
-                stop_on_failure,
-                ..
-            } => {
-                let ctx = Arc::clone(&self.last_workflow_context);
-                self.execute_repeat(
-                    &action_id,
-                    count,
-                    delay_ms,
-                    stop_on_success,
-                    stop_on_failure,
-                    ctx,
-                );
-                true
-            }
+            workflow @ (CustomActionConfig::Sequence { .. }
+            | CustomActionConfig::Condition { .. }
+            | CustomActionConfig::Repeat { .. }) => self.enqueue_workflow(workflow),
         }
     }
 }

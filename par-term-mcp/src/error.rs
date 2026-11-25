@@ -51,6 +51,17 @@ pub enum IpcError {
         source: std::io::Error,
     },
 
+    /// An IPC file exceeded the maximum accepted size (SEC-018). The file is
+    /// rejected whole: reads stop at `limit + 1` bytes so an oversized
+    /// payload is detected rather than silently truncated.
+    #[error("IPC file {} exceeds the {}-byte limit", path.display(), limit)]
+    TooLarge {
+        /// File that was too large.
+        path: PathBuf,
+        /// The limit that was exceeded.
+        limit: usize,
+    },
+
     /// Owner-only permissions could not be applied to an IPC file (Unix only).
     #[error("Failed to set permissions on {}: {source}", path.display())]
     SetPermissions {

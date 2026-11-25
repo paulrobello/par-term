@@ -90,6 +90,7 @@ fn test_merge_config_overrides_multiple_non_default_fields() {
         scrollback: ScrollbackConfig {
             scrollback_lines: 50000,
             xterm_resize_reflow: false,
+            compact_scrollback: false,
         },
         ..Config::default()
     };

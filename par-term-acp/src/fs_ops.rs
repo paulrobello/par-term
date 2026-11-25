@@ -89,8 +89,13 @@ fn is_sensitive_path(canonical: &std::path::Path) -> bool {
             return true;
         }
     }
-    // System credential and configuration directories.
-    canonical.starts_with("/etc/") || canonical == std::path::Path::new("/etc")
+    // System credential and configuration directories. The protected root is
+    // canonicalized before comparing (SEC-016): on macOS `/etc` is a symlink
+    // to `/private/etc`, so a literal `/etc/` prefix never matched the
+    // canonicalized incoming path and `/etc/hosts` was readable despite the
+    // stated policy.
+    let etc = canonical_or_raw(std::path::Path::new("/etc"));
+    canonical.starts_with(&etc)
 }
 
 /// Resolve `path` to an absolute, symlink-free path suitable for comparison
@@ -642,7 +647,21 @@ mod tests {
     fn credential_paths_stay_read_protected() {
         assert!(is_sensitive_path(&home().join(".ssh").join("id_ed25519")));
         assert!(is_sensitive_path(&home().join(".aws").join("credentials")));
-        assert!(is_sensitive_path(Path::new("/etc/passwd")));
+        // The predicate takes an already-canonical path; on macOS `/etc` is a
+        // symlink to `/private/etc`, so the literal path would not match the
+        // canonicalized root (SEC-016 fixed exactly that for the real path).
+        assert!(is_sensitive_path(&canonical_or_raw(Path::new(
+            "/etc/passwd"
+        ))));
+    }
+
+    /// SEC-016: `/etc` must stay refused through the public entry point even
+    /// after canonicalization maps it to `/private/etc` on macOS.
+    #[test]
+    fn etc_is_refused_through_the_public_path_after_canonicalization() {
+        let err = read_file_with_range("/etc/hosts", None, None)
+            .expect_err("/etc/hosts must be refused despite canonicalization");
+        assert!(err.contains("Access denied"), "unexpected message: {err}");
     }
 
     #[test]

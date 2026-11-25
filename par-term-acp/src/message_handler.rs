@@ -98,6 +98,7 @@ pub async fn handle_incoming_messages(
                         msg.params.clone(),
                         Arc::clone(&client),
                         &safe_paths,
+                        &ui_tx,
                     )
                     .await;
                 }

@@ -16,6 +16,44 @@ use std::path::Path;
 // crossbeam; its TryRecvError is deliberately not named here so this crate
 // needs no crossbeam-channel dependency of its own.
 
+/// One step of a notification drain: a notification, an empty channel, or a
+/// dead channel.
+enum DrainStep<T> {
+    Note(T),
+    Empty,
+    Disconnected,
+}
+
+/// Maximum notifications drained from the core channel per call (SEC-012).
+///
+/// The channel between the core's reader task and the UI thread is created
+/// unbounded in the pinned core; bounding it is an upstream change. What the
+/// par-term side can bound is how much the UI thread converts and applies in
+/// one tick: while the thread was blocked (a modal save dialog, a hung
+/// plugin), a fast pane could queue thousands of notifications, and one
+/// unbounded drain turned all of them into a single blocking pass. At most
+/// this many are taken per call; the rest stays queued and drains on the
+/// next tick.
+const MAX_NOTIFICATIONS_PER_TICK: usize = 256;
+
+/// Take up to `cap` notifications from `next`, stopping early when the
+/// source reports empty or disconnected.
+fn drain_capped<T>(mut next: impl FnMut() -> DrainStep<T>, cap: usize) -> (Vec<T>, bool) {
+    let mut notes = Vec::new();
+    let mut disconnected = false;
+    while notes.len() < cap {
+        match next() {
+            DrainStep::Note(note) => notes.push(note),
+            DrainStep::Empty => break,
+            DrainStep::Disconnected => {
+                disconnected = true;
+                break;
+            }
+        }
+    }
+    (notes, disconnected)
+}
+
 /// A par-term client attached to a par-mux daemon.
 pub struct MuxSessionClient {
     client: MuxClient,
@@ -75,27 +113,38 @@ impl MuxSessionClient {
     /// polling.rs drains raw notifications and runs the sync itself.
     /// `disconnected` means the notification channel died without `%exit`
     /// (daemon killed abruptly); callers surface that as `SessionEnded`.
+    ///
+    /// At most [`MAX_NOTIFICATIONS_PER_TICK`] notifications are drained per
+    /// call (SEC-012): while the UI thread was blocked, a fast pane could
+    /// queue thousands at once, and one unbounded drain turned that into one
+    /// unbounded convert-and-apply pass. Leftovers stay queued and drain on
+    /// the next tick. The channel itself is created unbounded in the pinned
+    /// core (`par-mux` `client.rs`); bounding it needs an upstream change.
     pub fn drain_core_notifications(
         &mut self,
     ) -> (
         Vec<par_term_emu_core_rust::tmux_control::TmuxNotification>,
         bool,
     ) {
-        let mut core_notes = Vec::new();
-        let mut disconnected = false;
-        loop {
-            match self.client.notifications().try_recv() {
-                Ok(note) => core_notes.push(note),
+        let (notes, disconnected) = drain_capped(
+            || {
                 // The channel is crossbeam's (core 0.77.0); its error type is
                 // never named — the predicates carry the distinction.
-                Err(err) if err.is_empty() => break,
-                Err(_disconnected) => {
-                    disconnected = true;
-                    break;
+                match self.client.notifications().try_recv() {
+                    Ok(note) => DrainStep::Note(note),
+                    Err(err) if err.is_empty() => DrainStep::Empty,
+                    Err(_disconnected) => DrainStep::Disconnected,
                 }
-            }
+            },
+            MAX_NOTIFICATIONS_PER_TICK,
+        );
+        if notes.len() == MAX_NOTIFICATIONS_PER_TICK {
+            log::debug!(
+                "mux client: hit the {MAX_NOTIFICATIONS_PER_TICK}-notification \
+                 per-tick drain cap; the rest stays queued for the next tick"
+            );
         }
-        (core_notes, disconnected)
+        (notes, disconnected)
     }
 
     /// Drain pushed notifications and convert them to app actions.
@@ -373,6 +422,42 @@ fn enabled_sync() -> TmuxSync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SEC-012: a drain stops at the per-tick cap and leaves the remainder
+    /// queued, so a blocked UI thread cannot be handed an unbounded batch.
+    #[test]
+    fn drain_capped_stops_at_the_cap_and_keeps_the_rest() {
+        let queue: Vec<usize> = (0..MAX_NOTIFICATIONS_PER_TICK + 50).collect();
+        let mut pos = 0;
+        let (notes, disconnected) = drain_capped(
+            || {
+                pos += 1;
+                if pos <= queue.len() {
+                    DrainStep::Note(pos - 1)
+                } else {
+                    DrainStep::Empty
+                }
+            },
+            MAX_NOTIFICATIONS_PER_TICK,
+        );
+        assert_eq!(notes.len(), MAX_NOTIFICATIONS_PER_TICK);
+        assert!(!disconnected);
+        // The loop stops at the cap without polling again, so the source was
+        // read exactly `cap` times; the remaining 50 stay queued.
+        assert_eq!(pos, MAX_NOTIFICATIONS_PER_TICK);
+    }
+
+    /// SEC-012: the drain cap does not swallow a disconnect — a channel that
+    /// dies within the first `cap` steps still reports it.
+    #[test]
+    fn drain_capped_reports_disconnection() {
+        let (notes, disconnected) = drain_capped(
+            || DrainStep::<usize>::Disconnected,
+            MAX_NOTIFICATIONS_PER_TICK,
+        );
+        assert!(notes.is_empty());
+        assert!(disconnected);
+    }
 
     #[test]
     fn file_transfer_support_starts_at_core_0_68() {

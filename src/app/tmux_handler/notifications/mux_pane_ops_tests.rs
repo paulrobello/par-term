@@ -1,7 +1,7 @@
 //! par-mux pane operation tests for an attached par-mux window: split, swap,
 //! close, two windows' pane maps, and a failed split's error path.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{
@@ -63,20 +63,20 @@ fn split_pane_via_mux_splits_daemon_side_and_moves_focus() {
         "daemon-side split must succeed"
     );
 
-    // The daemon grew to two panes — the split went over the wire.
+    // The daemon grew to two panes — the split went over the wire. The
+    // split is queued (QA-015), so the drain consumes its reply first;
+    // focus follows the reply's new pane id so input lands there.
     let mut probe = par_term_mux::MuxSessionClient::connect(&path).expect("probe client");
+    let focused = poll_until(|| {
+        ws.check_mux_notifications();
+        ws.tmux_state.mux_focused_pane == Some(1)
+    });
+    assert!(focused, "focus must move to the reply's new pane id");
     let panes = probe.list_panes().expect("list panes");
     assert_eq!(
         panes.len(),
         2,
         "the daemon must gain the split pane, got {panes:?}"
-    );
-
-    // Focus followed the reply's new pane id so input lands there.
-    assert_eq!(
-        ws.tmux_state.mux_focused_pane,
-        Some(1),
-        "focus must move to the reply's new pane id"
     );
 
     // The install path recorded the session id, so the split stamped
@@ -180,6 +180,12 @@ fn swap_pane_via_mux_swaps_daemon_side_and_the_mirror_follows() {
         ws.swap_pane_via_mux(NavigationDirection::Left),
         "daemon-side swap must be consumed"
     );
+    // The swap is queued (QA-015): drain its reply before reading the
+    // daemon's pane order again.
+    wait_until("the deferred swap's reply lands", || {
+        ws.check_mux_notifications();
+        ws.tmux_state.mux_queries_in_flight == 0
+    });
     let after = probe.list_panes().expect("list-panes");
     assert_ne!(
         before, after,
@@ -423,6 +429,12 @@ fn close_pane_via_mux_kills_daemon_side_and_reconciles_the_mapping() {
         ws.close_pane_via_mux(),
         "a focused mux pane close must be consumed daemon-side"
     );
+    // The close is queued (QA-015): drain its reply — the killed pane's
+    // mapping is dropped by the %layout-change reconciliation it drives.
+    wait_until("the deferred close's reply lands", || {
+        ws.check_mux_notifications();
+        !ws.tmux_state.tmux_pane_owners.contains_key(&1)
+    });
 
     // The daemon's pane count dropped — the kill went over the wire.
     let mut probe = par_term_mux::MuxSessionClient::connect(&path).expect("probe client");

@@ -1,7 +1,7 @@
 //! Per-frame update logic for WindowState (`about_to_wait`).
 //!
 //! `about_to_wait` runs once per event-loop iteration as a fixed sequence of
-//! phase functions (AUDIT.md ARC-002):
+//! phase functions:
 //!
 //! 1. [`drain_queues`] — consume everything that arrived since the last
 //!    iteration. Its call order is the queue-priority contract; see there.
@@ -14,8 +14,7 @@
 //! 6. [`self_heal_redraw`] — re-arm a frame stranded by the FPS gate. Runs
 //!    after every phase above because it reads their `needs_redraw`.
 //! 7. [`trigger_and_report`] — issue the redraw and build the
-//!    [`WakeRequest`]. Last, because the idle-sleep cap reads the final
-//!    redraw state.
+//!    [`WakeRequest`]. Last, because it reads the final redraw state.
 //!
 //! Nothing here touches `ControlFlow`: each window reports a
 //! [`WakeRequest`] and `WindowManager::about_to_wait` reduces them (see
@@ -32,10 +31,15 @@ use crate::app::window_state::WindowState;
 
 use poll_tasks::{DrainOutcome, FrameBudget, TaskEffects, WakeSchedule};
 
-/// Longest explicit sleep taken per idle iteration when the window is focused.
+/// macOS only: longest explicit sleep taken per idle iteration when the window
+/// is focused. `WaitUntil` does not stop the loop from spinning there (see
+/// `crate::app::handler::wake`), so an idle iteration sleeps instead.
+#[cfg(target_os = "macos")]
 const FOCUSED_IDLE_SPIN_SLEEP_MS: u64 = 50;
-/// Longest explicit sleep taken per idle iteration when the window is unfocused.
-const UNFOCUSED_IDLE_SPIN_SLEEP_MS: u64 = 100;
+
+/// macOS only: the same cap for an unfocused window.
+#[cfg(target_os = "macos")]
+pub(super) const UNFOCUSED_IDLE_SPIN_SLEEP_MS: u64 = 100;
 
 impl WindowState {
     /// Process per-window updates in about_to_wait.
@@ -137,7 +141,8 @@ fn drain_queues(ws: &mut WindowState) -> DrainOutcome {
     }
 
     // Config file changes (e.g. from an ACP agent) and the MCP request files.
-    ws.check_config_reload();
+    // The config.yaml reload itself is process-wide (`poll_config_watcher` on
+    // the WindowManager, ARC-022); these MCP request files stay per-window.
     ws.check_config_update_file();
     ws.check_screenshot_request_file();
     ws.check_shader_diagnostics_request_file();
@@ -414,24 +419,29 @@ fn self_heal_redraw(ws: &mut WindowState, budget: FrameBudget, schedule: &mut Wa
 ///
 /// `needs_poll`: `WaitUntil` prevents `RedrawRequested` delivery on macOS
 /// while PTY events keep the loop busy. `idle_sleep_cap`: on macOS
-/// `WaitUntil` does not always stop the loop spinning (CVDisplayLink /
-/// NSRunLoop), so an idle window offers an explicit sleep — only a cap, the
-/// reducer sleeps once for the shortest span any window tolerates. The cap
-/// is independent of `max_fps`: tying it to the frame interval wakes idle
-/// focused windows at render cadence.
+/// `WaitUntil` does not stop the loop from spinning (see
+/// `crate::app::handler::wake`), so an idle window offers an explicit sleep:
+/// only a cap, the reducer sleeps once for the shortest span any window
+/// tolerates. The cap is independent of `max_fps`: tying it to the frame
+/// interval wakes idle focused windows at render cadence.
 fn trigger_and_report(
     ws: &mut WindowState,
     should_delay_render: bool,
     effects: TaskEffects,
     schedule: WakeSchedule,
 ) -> WakeRequest {
+    #[cfg(target_os = "macos")]
     let mut redraw_requested = false;
     if ws.focus_state.needs_redraw && (!should_delay_render || effects.bypass_render_delay) {
         ws.request_redraw();
         ws.focus_state.needs_redraw = false;
-        redraw_requested = true;
+        #[cfg(target_os = "macos")]
+        {
+            redraw_requested = true;
+        }
     }
 
+    #[cfg(target_os = "macos")]
     let idle_sleep_cap = (!ws.focus_state.needs_redraw && !redraw_requested).then(|| {
         let max_idle_spin_sleep = if ws.focus_state.is_focused {
             FOCUSED_IDLE_SPIN_SLEEP_MS
@@ -444,6 +454,7 @@ fn trigger_and_report(
     WakeRequest {
         needs_poll: effects.needs_poll,
         wake_at: schedule.next_wake,
+        #[cfg(target_os = "macos")]
         idle_sleep_cap,
     }
 }

@@ -42,10 +42,32 @@ pub fn is_failed_tool(title: &str, status: &str) -> bool {
 }
 
 /// Apply a map of key/value updates to `config` and persist it to disk.
+///
+/// SEC-017: the harness previously merged ANY keys the agent sent, which
+/// let a prompt-injected agent persist `scripts`, `plugins`, or trigger
+/// configuration past the session. The same cosmetic-key allowlist the MCP
+/// `config_update` tool and the GUI apply is enforced here: keys outside
+/// `par_term_mcp::ALLOWED_CONFIG_KEYS` are rejected and the batch fails
+/// before any disk write.
 pub fn apply_updates_to_config(
     config: &mut Config,
     updates: &HashMap<String, serde_json::Value>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let rejected: Vec<&str> = updates
+        .keys()
+        .filter(|k| !par_term_mcp::ALLOWED_CONFIG_KEYS.contains(&k.as_str()))
+        .map(String::as_str)
+        .collect();
+    if !rejected.is_empty() {
+        let err = format!(
+            "Rejected unknown config key(s): [{}]. Allowed keys: [{}]",
+            rejected.join(", "),
+            par_term_mcp::ALLOWED_CONFIG_KEYS.join(", ")
+        );
+        println!("[config_update] {err}");
+        return Err(err.into());
+    }
+
     let mut root = serde_json::to_value(&*config)?;
     let obj = root
         .as_object_mut()
@@ -203,6 +225,22 @@ pub async fn handle_agent_message(
             };
             let _ = reply.send(result.map_err(|e| e.to_string()));
         }
+        AgentMessage::WriteApproval {
+            request_id,
+            path,
+            content_len,
+            preview: _,
+        } => {
+            // SEC-001: the harness has no interactive approval prompt, so a
+            // write outside the safe roots is denied (fail closed). Completing
+            // the registry answers the agent's RPC from the write handler.
+            println!(
+                "[write-approval] id={request_id} path={path} ({content_len} bytes) — \
+                 denied (outside the safe write roots; no interactive approval \
+                 available in the harness)"
+            );
+            agent.complete_write_approval(request_id, false);
+        }
         AgentMessage::ClientReady(_) => {
             println!("[client] ready");
         }
@@ -219,4 +257,45 @@ pub async fn handle_agent_message(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SEC-017: the harness config-update path rejects keys outside the
+    /// shared cosmetic allowlist BEFORE any disk write, so a prompt-injected
+    /// agent cannot persist `scripts`, `plugins`, or trigger configuration.
+    #[test]
+    fn harness_rejects_non_cosmetic_config_keys() {
+        let mut config = Config::default();
+        for denied in [
+            "scripts",
+            "plugins",
+            "triggers",
+            "automation",
+            "bypassPermissions",
+        ] {
+            let mut updates = HashMap::new();
+            updates.insert(denied.to_string(), serde_json::json!([]));
+            let result = apply_updates_to_config(&mut config, &updates);
+            let err = result.expect_err("{denied} must be rejected");
+            assert!(
+                err.to_string().contains("Rejected unknown config key"),
+                "unexpected error for {denied}: {err}"
+            );
+        }
+    }
+
+    /// An allowlisted cosmetic key passes the filter. Only the filter itself
+    /// is exercised: the apply path writes the real user config, which no
+    /// unit test may do.
+    #[test]
+    fn harness_allows_cosmetic_config_keys_through_the_filter() {
+        let allowed: Vec<&str> = ["font_size", "custom_shader", "window_opacity"]
+            .into_iter()
+            .filter(|k| par_term_mcp::ALLOWED_CONFIG_KEYS.contains(k))
+            .collect();
+        assert_eq!(allowed, ["font_size", "custom_shader", "window_opacity"]);
+    }
 }

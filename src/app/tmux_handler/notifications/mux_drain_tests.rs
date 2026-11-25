@@ -52,14 +52,22 @@ mod tests {
             parser: RefCell::new(TmuxControlParser::new(true)),
             commands: std::rc::Rc::clone(&commands),
         }));
+        // The push QUEUES the re-fetch (QA-015; the default trait impl of
+        // `send_command_deferred` answers the one-shot inline) — the drain
+        // that saw the push reports no change yet, and the NEXT drain
+        // collects the reply into the roster cache.
         assert!(
-            ws.check_mux_notifications_with(|_, _, _| ()),
-            "a telemetry push is a roster change"
+            !ws.check_mux_notifications_with(|_, _, _| ()),
+            "the push only queues the re-fetch; no roster change lands yet"
         );
         assert_eq!(
             commands.borrow().as_slice(),
             ["list-agents"],
             "the push carries no values, so the reaction is the re-fetch"
+        );
+        assert!(
+            ws.check_mux_notifications_with(|_, _, _| ()),
+            "the collected refill is the roster change"
         );
         let snapshot: Vec<_> = ws
             .tmux_state
@@ -167,5 +175,227 @@ mod tests {
             ws.tmux_state.mux_health,
             crate::session_chip::MuxHealth::Connected
         );
+    }
+
+    /// QA-015 regression: a deferred command queued against a LIVE daemon
+    /// completes through the drain alone — no notification, no user
+    /// activity, just the poll loop draining the worker's reply. The queue
+    /// goes to the worker (counted in flight), never inline.
+    #[test]
+    fn deferred_completion_lands_on_a_quiet_connection() {
+        use super::super::mux_test_seams::{poll_until, quiesce};
+        use crate::app::tmux_handler::notifications::mux::tests::{socket_path, spawn_daemon};
+        let path = socket_path("deferred-quiet");
+        spawn_daemon(&path);
+        let core_client = par_term_emu_core_rust::mux::MuxClient::connect(&path).expect("connect");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(core_client)).unwrap();
+        drop(tx);
+        let mut ws = crate::app::tmux_handler::notifications::mux::tests::manners_state();
+        ws.tmux_state.mux_attach_pending = Some(
+            crate::app::tmux_handler::notifications::mux::MuxAttachPending {
+                name: "deferred-quiet".to_string(),
+                rx,
+            },
+        );
+        ws.poll_mux_attach();
+        assert!(ws.tmux_state.transport.is_some(), "attach must install");
+        ws.handle_tmux_window_add(0);
+        quiesce(&mut ws);
+
+        ws.queue_deferred_mux_command("list-sessions", |ws, result| {
+            debug_assert!(result.is_ok(), "the quiet daemon answered");
+            ws.show_toast("DEFERRED-LANDED".to_string());
+        });
+        assert_eq!(
+            ws.tmux_state.mux_queries_in_flight, 1,
+            "the query is outstanding on the worker, not run inline"
+        );
+
+        let landed = poll_until(|| {
+            ws.check_mux_notifications();
+            ws.last_toast_text()
+                .is_some_and(|t| t.contains("DEFERRED-LANDED"))
+        });
+        assert!(landed, "the deferred completion never ran on the drain");
+        // The reply is applied: the queue drains back to empty (a live
+        // daemon may legitimately queue a gone-session probe along the
+        // way, so poll rather than assert an instant zero).
+        let drained = poll_until(|| {
+            ws.check_mux_notifications();
+            ws.tmux_state.mux_queries_in_flight == 0
+        });
+        assert!(drained, "the applied reply never drained the queue");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// QA-015 regression: against a daemon that accepts but never answers,
+    /// a queued deferred command leaves the event loop free — drains
+    /// return at once, the query stays outstanding, and the poll gate
+    /// (`mux_jobs_in_flight`) keeps the loop polling for the reply.
+    #[test]
+    fn a_deferred_command_never_waits_on_a_silent_daemon() {
+        use crate::app::tmux_handler::notifications::mux::tests::{
+            connect, socket_path, spawn_silent_daemon,
+        };
+        let path = socket_path("deferred-silent");
+        spawn_silent_daemon(&path);
+        let mut ws = crate::app::tmux_handler::notifications::mux::tests::manners_state();
+        ws.tmux_state.transport = Some(Box::new(connect(&path)));
+
+        let started = std::time::Instant::now();
+        ws.queue_deferred_mux_command("list-sessions", |_ws, _result| {
+            panic!("a silent daemon must never answer");
+        });
+        for _ in 0..5 {
+            ws.check_mux_notifications();
+        }
+        let took = started.elapsed();
+        assert!(
+            took < std::time::Duration::from_millis(500),
+            "the deferred queue blocked the event loop for {took:?}"
+        );
+        assert!(
+            ws.tmux_state.mux_jobs_in_flight(),
+            "the outstanding reply keeps the poll loop polling"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// QA-015 regression: a deferred reply that outlives its view is
+    /// dropped — detach drops the transport, the pending counter clears,
+    /// and the (never-arriving) reply cannot surface an error on the
+    /// torn-down window.
+    #[test]
+    fn a_deferred_reply_after_detach_is_dropped_silently() {
+        use super::super::mux_test_seams::quiesce;
+        use crate::app::tmux_handler::notifications::mux::tests::{socket_path, spawn_daemon};
+        let path = socket_path("deferred-detach");
+        spawn_daemon(&path);
+        let core_client = par_term_emu_core_rust::mux::MuxClient::connect(&path).expect("connect");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(core_client)).unwrap();
+        drop(tx);
+        let mut ws = crate::app::tmux_handler::notifications::mux::tests::manners_state();
+        ws.tmux_state.mux_attach_pending = Some(
+            crate::app::tmux_handler::notifications::mux::MuxAttachPending {
+                name: "deferred-detach".to_string(),
+                rx,
+            },
+        );
+        ws.poll_mux_attach();
+        assert!(ws.tmux_state.transport.is_some(), "attach must install");
+        ws.handle_tmux_window_add(0);
+        quiesce(&mut ws);
+
+        ws.queue_deferred_mux_command("list-sessions", |ws, _result| {
+            ws.record_mux_error("a dead session's reply must not run".to_string());
+        });
+        assert!(ws.detach_mux_session(), "detach drops the attach");
+        assert_eq!(
+            ws.tmux_state.mux_queries_in_flight, 0,
+            "detach clears the outstanding deferred queries"
+        );
+        ws.check_mux_notifications();
+        assert!(
+            ws.tmux_state.mux_last_error.is_none(),
+            "no completion ran after the view ended: {:?}",
+            ws.tmux_state.mux_last_error
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// QA-015 regression, the gone-session probe end to end: a
+    /// `%sessions-changed` push queues the re-verification on the worker,
+    /// and the verdict — the session really was killed — ends the view
+    /// through the drain, on a connection that sends nothing else.
+    #[test]
+    fn the_gone_session_verdict_ends_the_view_through_the_drain() {
+        use super::super::mux_test_seams::{poll_until, quiesce};
+        use crate::app::tmux_handler::notifications::mux::tests::{socket_path, spawn_daemon};
+        // A distinct socket tag: `socket_path` UNLINKS on every call, so a
+        // tag shared with the sibling gone-session test in tab_ops would
+        // delete its live socket when the suite runs the two in parallel.
+        let path = socket_path("deferred-gone-session");
+        spawn_daemon(&path);
+        let core_client = par_term_emu_core_rust::mux::MuxClient::connect(&path).expect("connect");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(core_client)).unwrap();
+        drop(tx);
+        let mut ws = crate::app::tmux_handler::notifications::mux::tests::manners_state();
+        ws.tmux_state.mux_attach_pending = Some(
+            crate::app::tmux_handler::notifications::mux::MuxAttachPending {
+                name: "gone-session".to_string(),
+                rx,
+            },
+        );
+        ws.poll_mux_attach();
+        assert!(ws.tmux_state.transport.is_some(), "attach must install");
+        ws.handle_tmux_window_add(0);
+        quiesce(&mut ws);
+        let session_id = ws.tmux_state.mux_session_id.expect("attached session id");
+
+        // Another client kills the attached session: the push reaches the
+        // drain, the deferred re-query proves it, the view ends.
+        let mut killer = par_term_mux::MuxSessionClient::connect(&path).expect("killer client");
+        killer
+            .send(&format!("kill-session -t ${session_id}"))
+            .expect("kill the attached session");
+
+        let ended = poll_until(|| {
+            ws.check_mux_notifications();
+            ws.tmux_state.transport.is_none()
+        });
+        assert!(
+            ended,
+            "the deferred gone-session verdict never ended the view"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The control: a `%sessions-changed` for a session created ELSEWHERE
+    /// (the attached session survives) ends nothing — the deferred verdict
+    /// proves the session present and the attach stays.
+    #[test]
+    fn a_session_created_elsewhere_does_not_end_the_view() {
+        use super::super::mux_test_seams::{poll_until, quiesce};
+        use crate::app::tmux_handler::notifications::mux::tests::{socket_path, spawn_daemon};
+        let path = socket_path("other-session");
+        spawn_daemon(&path);
+        let core_client = par_term_emu_core_rust::mux::MuxClient::connect(&path).expect("connect");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(core_client)).unwrap();
+        drop(tx);
+        let mut ws = crate::app::tmux_handler::notifications::mux::tests::manners_state();
+        ws.tmux_state.mux_attach_pending = Some(
+            crate::app::tmux_handler::notifications::mux::MuxAttachPending {
+                name: "other-session".to_string(),
+                rx,
+            },
+        );
+        ws.poll_mux_attach();
+        assert!(ws.tmux_state.transport.is_some(), "attach must install");
+        ws.handle_tmux_window_add(0);
+        quiesce(&mut ws);
+
+        let mut bystander =
+            par_term_mux::MuxSessionClient::connect(&path).expect("bystander client");
+        bystander
+            .send("new-session -s other")
+            .expect("create a session");
+
+        let probed = poll_until(|| {
+            ws.check_mux_notifications();
+            ws.tmux_state.mux_snapshot_supported.is_some()
+        });
+        assert!(
+            probed,
+            "the deferred re-query never resolved the capability"
+        );
+        assert!(
+            ws.tmux_state.transport.is_some(),
+            "a surviving attached session must not end the view"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }

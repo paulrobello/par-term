@@ -5,7 +5,7 @@
 //! workaround (`sync_modifier_from_key_event`) and the translation of that
 //! state into the shared encoder's modifier bits, including the `ALT_RIGHT`
 //! side bit that selects the right Option-key mode. Split from `lib.rs` for
-//! organization (AUDIT.md ARC-006); the key-encoding cluster in
+//! organization; the key-encoding cluster in
 //! `key_encoding.rs` reads this state via shared `impl InputHandler` methods.
 
 use par_term_emu_core_rust::keyboard::{modifiers as term_mods, option_modes};

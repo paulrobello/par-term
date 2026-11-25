@@ -53,6 +53,8 @@ mod mux_attach_torture_tests;
 pub(crate) mod mux_attention;
 #[cfg(all(test, feature = "mux", unix))]
 mod mux_attention_tests;
+#[cfg(feature = "mux")]
+mod mux_deferred;
 #[cfg(all(test, feature = "mux"))]
 mod mux_detach_tests;
 #[cfg(feature = "mux")]

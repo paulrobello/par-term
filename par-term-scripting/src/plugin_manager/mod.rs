@@ -269,6 +269,12 @@ pub struct PluginHost {
     /// with the current one even when the theme *name* is unchanged; the
     /// remembered name alone would skip delivery.
     theme_greet_due: HashSet<String>,
+    /// Monotonic version of the host's visible output (widget texts, panel
+    /// contents, overlay scenes, and their removals). Bumped by the
+    /// supervision poll when it drained commands and by stop paths when they
+    /// cleared display state, so a poll-task gate can detect visible plugin
+    /// output changes without cloning the maps (ARC-010).
+    output_version: u64,
 }
 
 /// A plugin whose supervisor gave up: the entry crash-looped past
@@ -295,6 +301,11 @@ impl PluginHost {
     /// [`apply_enabled`](Self::apply_enabled) say otherwise.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Monotonic version of the host's visible output; see the field doc.
+    pub fn output_version(&self) -> u64 {
+        self.output_version
     }
 
     /// Re-scan a plugins root, replacing the discovery cache. Running

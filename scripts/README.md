@@ -52,7 +52,7 @@ make test-fonts
 - Performance: Should render smoothly without lag
 
 ### `benchmark_text_shaping.sh`
-Performance benchmark for text shaping vs non-shaped rendering.
+A shell-level PTY write stress test. Despite its name, it does **not** measure par-term's shaping or render cost: the script times a shell `echo` loop between two `date +%s%N` calls while a par-term pane is attached, so it exercises shell-to-PTY write throughput only. Use it as a stress generator for lag diagnosis (does the terminal keep up under continuous output?); to measure par-term's frame path, see [Measuring Performance](../docs/guides/MEASURING_PERFORMANCE.md).
 
 **Usage:**
 ```bash
@@ -63,45 +63,7 @@ Performance benchmark for text shaping vs non-shaped rendering.
 make benchmark-shaping
 ```
 
-**Benchmarks 14 content types:**
-1. Pure ASCII (baseline)
-2. ASCII with symbols
-3. CJK characters
-4. Simple emoji
-5. Emoji with skin tones (complex graphemes)
-6. Flag emoji (Regional Indicators)
-7. ZWJ sequences (complex emoji)
-8. Arabic text (RTL + contextual shaping)
-9. Devanagari text (complex ligatures)
-10. Thai text (non-spacing marks)
-11. Mixed content (stress test)
-12. Heavy emoji load
-13. Combining diacritics
-14. Wide character mix
-
-**Comparison workflow:**
-1. Run benchmark with `enable_text_shaping: true` (default)
-2. Edit `~/.config/par-term/config.yaml` and set `enable_text_shaping: false`
-3. Reload config (F5) or restart par-term
-4. Run benchmark again
-5. Compare throughput (lines/sec) for each test
-
-**Expected Results:**
-- ASCII: Minimal difference (simple caching either way)
-- CJK: Similar performance (direct glyph lookup)
-- Complex scripts: Shaped rendering may be slightly slower
-- Multi-component emoji: Shaped rendering much better quality
-- Overall: Text shaping overhead should be minimal (<10%)
-- Cache warmup: Second run should be faster (LRU cache)
-
-**Debug Analysis:**
-```bash
-# Monitor performance logs
-RUST_LOG=debug ./target/release/par-term 2>&1 | grep "PERF:"
-
-# Analyze cache hit rates
-RUST_LOG=debug ./target/release/par-term 2>&1 | grep "shaped" | grep "cache"
-```
+**What it runs:** the script prints 14 content-type blocks (ASCII, CJK, emoji, complex scripts, and mixes) in a timed loop and reports lines per second for each. The numbers measure the writing side — the shell and the pty — not the parse, shape, or render cost on par-term's side. There is no meaningful comparison between shaping on and off: the renderer ignores `enable_text_shaping`, `enable_ligatures`, and `enable_kerning` (see [CONFIG_REFERENCE.md](../docs/CONFIG_REFERENCE.md)).
 
 ## Graphics Tests
 
@@ -123,10 +85,11 @@ Tests bell notification system (visual, audio, desktop notifications).
 
 ## Configuration
 
-All tests assume default par-term configuration with text shaping enabled:
+All tests assume default par-term configuration:
 
 ```yaml
-# Text shaping (enabled by default)
+# Text shaping keys — accepted in config but currently have no effect on
+# rendering; the renderer always shapes with default options.
 enable_text_shaping: true
 enable_ligatures: true
 enable_kerning: true
@@ -198,13 +161,11 @@ For best results with comprehensive tests, install appropriate fonts:
 - Ensure color emoji support in system
 
 ### Complex scripts not shaping correctly
-- Verify `enable_text_shaping: true` in config
-- Check that appropriate font is installed
+- Check that the appropriate font is installed and assigned in `font_ranges`
 - Try `RUST_LOG=debug` to see shaping details
 
 ### Performance issues
-- Run benchmark to identify slow content types
-- Check cache hit rates in debug logs
+- Use [Measuring Performance](../docs/guides/MEASURING_PERFORMANCE.md) to measure the frame path; `benchmark_text_shaping.sh` stresses pty writes, it does not measure par-term's render cost
 - Consider adjusting `font_size` or reducing content complexity
 
 ### Programming ligatures not displaying

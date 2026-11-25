@@ -60,6 +60,12 @@ pub struct SettingsUI {
     /// Last opacity value that was forwarded for live updates
     pub last_live_opacity: f32,
 
+    /// Whether something replaced the working config outside the controls —
+    /// Save, Revert, Reset to Defaults — so the next panel frame hands it to
+    /// the host for the live re-apply. Controls carry their own per-frame
+    /// change signal; a quiet frame hands over no config at all (QA-023).
+    pub live_update_pending: bool,
+
     /// Whether config has unsaved changes
     pub has_changes: bool,
 

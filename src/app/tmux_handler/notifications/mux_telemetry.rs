@@ -72,24 +72,45 @@ impl WindowState {
             "agent telemetry push for {} pane(s); re-fetching roster",
             pushes.len()
         );
-        let fetched = self
-            .tmux_state
-            .transport
-            .as_ref()
-            .and_then(|transport| transport.send_command("list-agents").ok())
-            .map(|lines| {
-                lines
+        // QA-015: the re-fetch runs on the transport's send worker, and the
+        // drain phase collects the one-shot reply on a later iteration
+        // ([`Self::collect_agent_roster`]) — the event loop never waits on
+        // the daemon for it. A refused queue keeps the current roster: a
+        // push is a hint, not evidence.
+        if self.tmux_state.pending_agent_roster.is_none()
+            && let Some(transport) = self.tmux_state.transport.as_ref()
+            && let Ok(rx) = transport.send_command_deferred("list-agents")
+        {
+            self.tmux_state.pending_agent_roster = Some(rx);
+        }
+        false
+    }
+
+    /// Collect a queued telemetry re-fetch: refill the roster from the
+    /// worker's reply once it lands. `true` when the roster was refilled.
+    pub(super) fn collect_agent_roster(&mut self) -> bool {
+        let Some(rx) = self.tmux_state.pending_agent_roster.as_ref() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(Ok(lines)) => {
+                self.tmux_state.pending_agent_roster = None;
+                let agents = lines
                     .iter()
                     .filter(|line| !line.trim().is_empty())
                     .filter_map(|line| AgentEntry::parse_list_line(line))
-                    .collect::<Vec<_>>()
-            });
-        match fetched {
-            Some(agents) => {
+                    .collect::<Vec<_>>();
                 self.tmux_state.agent_roster.fill_from_list(agents);
                 true
             }
-            None => false,
+            // Reply not ready yet: keep it pending for a later drain.
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            // The worker failed the command or the transport is dropping:
+            // keep the current roster, same manners as a failed re-query.
+            Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.tmux_state.pending_agent_roster = None;
+                false
+            }
         }
     }
 }

@@ -199,7 +199,9 @@ impl PluginHost {
             return;
         };
 
+        let mut drained_commands = false;
         for cmd in self.manager.read_commands(sid) {
+            drained_commands = true;
             match cmd {
                 ScriptCommand::SetWidget { text }
                     if slot == KindSlot::Widget || slot == KindSlot::Action =>
@@ -336,6 +338,13 @@ impl PluginHost {
                 RestartAction::Wait | RestartAction::Idle => {}
             }
         }
+
+        // Drained commands may have rewritten widget/panel/overlay display
+        // state; advance the visible-output version so the poll-task gate
+        // notices (ARC-010). Stop paths bump on the removal itself.
+        if drained_commands {
+            self.output_version = self.output_version.wrapping_add(1);
+        }
     }
 
     /// Stop one plugin entirely: every kind slot plus all shared state.
@@ -385,13 +394,19 @@ impl PluginHost {
         self.restart_map(slot).remove(id);
         match slot {
             KindSlot::Widget => {
-                self.widget_texts.remove(id);
+                if self.widget_texts.remove(id).is_some() {
+                    self.output_version = self.output_version.wrapping_add(1);
+                }
             }
             KindSlot::Panel => {
-                self.panel_contents.remove(id);
+                if self.panel_contents.remove(id).is_some() {
+                    self.output_version = self.output_version.wrapping_add(1);
+                }
             }
             KindSlot::Overlay => {
-                self.overlays.remove(id);
+                if self.overlays.remove(id).is_some() {
+                    self.output_version = self.output_version.wrapping_add(1);
+                }
                 self.overlay_update_times.remove(id);
                 self.clear_focus_if(id);
             }

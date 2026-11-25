@@ -4,6 +4,7 @@
 //! cache and the GPU upload path that populates it.
 
 use crate::error::RenderError;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 use wgpu::*;
 
@@ -18,7 +19,37 @@ const MAX_TEXTURE_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Pixel bytes held by one cached texture (Rgba8Unorm = 4 bytes per pixel).
 pub(super) fn texture_bytes(info: &SixelTextureInfo) -> u64 {
-    u64::from(info.width) * u64::from(info.height) * 4
+    rgba_bytes(info.width, info.height)
+}
+
+/// Pixel bytes for an RGBA8 image of the given dimensions
+/// (Rgba8Unorm = 4 bytes per pixel).
+fn rgba_bytes(width: u32, height: u32) -> u64 {
+    u64::from(width) * u64::from(height) * 4
+}
+
+/// Byte ledger for the texture cache: total cached pixel bytes. Kept in sync
+/// at every mutation (insert, evict, remove, clear); releases saturate at
+/// zero so a bookkeeping regression cannot wrap the eviction arithmetic.
+#[derive(Default)]
+pub(super) struct TextureByteLedger(u64);
+
+impl TextureByteLedger {
+    pub(super) fn charge(&mut self, bytes: u64) {
+        self.0 += bytes;
+    }
+
+    pub(super) fn release(&mut self, bytes: u64) {
+        self.0 = self.0.saturating_sub(bytes);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0 = 0;
+    }
+
+    pub(super) fn total(&self) -> u64 {
+        self.0
+    }
 }
 
 /// Compute which cache entries to evict (oldest `last_used` first) so that a new
@@ -66,6 +97,34 @@ pub(super) struct CachedTexture {
     pub(super) texture: SixelTextureInfo,
     /// Timestamp of last access for LRU eviction
     pub(super) last_used: Instant,
+    /// Identity of the pixel buffer last uploaded: a `Weak` to the graphic's
+    /// `Arc<Vec<u8>>` plus the upload dimensions. Animated graphics receive
+    /// a fresh `Arc` per frame, so a live, pointer-identical match means the
+    /// pixels are unchanged and the upload can be skipped. The Weak holds no
+    /// payload memory, and the upgrade guard means a freed-then-reused
+    /// allocation address can never produce a false match.
+    uploaded_pixels: Weak<Vec<u8>>,
+    uploaded_width: u32,
+    uploaded_height: u32,
+}
+
+/// Whether a cached texture already holds `pixels`: the recorded `Weak`
+/// still upgrades (proving the last-uploaded allocation is alive, so a
+/// reused address cannot alias it) and points at the same allocation, and
+/// the upload dimensions match. Pure so the allocation-replacement case is
+/// unit-testable without a device.
+fn uploaded_pixels_unchanged(
+    last: &Weak<Vec<u8>>,
+    last_width: u32,
+    last_height: u32,
+    pixels: &Arc<Vec<u8>>,
+    width: u32,
+    height: u32,
+) -> bool {
+    last.upgrade()
+        .is_some_and(|live| Arc::ptr_eq(&live, pixels))
+        && last_width == width
+        && last_height == height
 }
 
 impl super::GraphicsRenderer {
@@ -83,10 +142,11 @@ impl super::GraphicsRenderer {
         device: &Device,
         queue: &Queue,
         id: u64,
-        rgba_data: &[u8],
+        pixels: &Arc<Vec<u8>>,
         width: u32,
         height: u32,
     ) -> Result<(), RenderError> {
+        let rgba_data: &[u8] = pixels.as_slice();
         // Check if texture already exists in cache
         // For animations, we need to update the texture data even if it exists
         if let Some(cached) = self.texture_cache.get_mut(&id) {
@@ -115,6 +175,20 @@ impl super::GraphicsRenderer {
                 });
             }
 
+            // Skip the re-upload when the GPU already holds this exact pixel
+            // buffer: static graphics hit this on every frame, while animated
+            // graphics get a fresh `Arc` per frame and still take the upload.
+            if uploaded_pixels_unchanged(
+                &cached.uploaded_pixels,
+                cached.uploaded_width,
+                cached.uploaded_height,
+                pixels,
+                width,
+                height,
+            ) {
+                return Ok(());
+            }
+
             // Update existing texture with new pixel data (for animations)
             queue.write_texture(
                 TexelCopyTextureInfo {
@@ -136,6 +210,10 @@ impl super::GraphicsRenderer {
                 },
             );
 
+            cached.uploaded_pixels = Arc::downgrade(pixels);
+            cached.uploaded_width = width;
+            cached.uploaded_height = height;
+
             return Ok(());
         }
 
@@ -156,14 +234,16 @@ impl super::GraphicsRenderer {
             .iter()
             .map(|(id, cached)| (*id, cached.last_used, texture_bytes(&cached.texture)))
             .collect();
-        for lru_id in plan_lru_evictions(&entries, incoming_bytes, self.texture_cache_bytes) {
+        for lru_id in plan_lru_evictions(&entries, incoming_bytes, self.texture_cache_bytes.total())
+        {
             if let Some(evicted) = self.texture_cache.remove(&lru_id) {
-                self.texture_cache_bytes -= texture_bytes(&evicted.texture);
+                self.texture_cache_bytes
+                    .release(texture_bytes(&evicted.texture));
                 log::debug!(
                     "[GRAPHICS] Evicting LRU texture: id={}, freed={} bytes, cache_bytes={}",
                     lru_id,
                     texture_bytes(&evicted.texture),
-                    self.texture_cache_bytes
+                    self.texture_cache_bytes.total()
                 );
             }
         }
@@ -235,8 +315,15 @@ impl super::GraphicsRenderer {
                     height,
                 },
                 last_used: Instant::now(),
+                uploaded_pixels: Arc::downgrade(pixels),
+                uploaded_width: width,
+                uploaded_height: height,
             },
         );
+
+        // Charge the byte ledger for the inserted texture so the byte budget
+        // in plan_lru_evictions is real (SEC-003: it was never incremented).
+        self.texture_cache_bytes.charge(incoming_bytes);
 
         log::debug!(
             "[GRAPHICS] Created sixel texture: id={}, size={}x{}, cache_size={}/{}",
@@ -302,5 +389,60 @@ mod tests {
     fn no_eviction_when_within_budget() {
         let entries = vec![entry(1, 5, 100, 100), entry(2, 3, 100, 100)];
         assert!(plan_lru_evictions(&entries, 100 * 100 * 4, 2 * 100 * 100 * 4).is_empty());
+    }
+
+    #[test]
+    fn unchanged_pixels_skip_requires_a_live_matching_allocation() {
+        let a = Arc::new(vec![7u8; 64]);
+        let weak_a = Arc::downgrade(&a);
+        let b = Arc::new(vec![9u8; 4 * 4 * 4]);
+        assert!(
+            uploaded_pixels_unchanged(&weak_a, 4, 4, &a, 4, 4),
+            "same live buffer and dims: skip"
+        );
+        assert!(
+            !uploaded_pixels_unchanged(&weak_a, 4, 4, &b, 4, 4),
+            "a different live buffer must re-upload"
+        );
+        assert!(
+            !uploaded_pixels_unchanged(&weak_a, 4, 4, &b, 8, 2),
+            "same length under different dims must re-upload"
+        );
+        drop(a);
+        // The recorded buffer is gone: the Weak cannot upgrade, so even a
+        // new Arc the allocator places at the recycled address never
+        // produces a false skip.
+        assert!(!uploaded_pixels_unchanged(&weak_a, 4, 4, &b, 4, 4));
+    }
+
+    #[test]
+    fn ledger_equals_summed_texture_bytes_after_insert_evict_and_remove() {
+        // Drives the same charge/release/clear mutations get_or_create_texture,
+        // the LRU eviction loop, remove_texture and clear_cache make.
+        let mut ledger = TextureByteLedger::default();
+        let image_bytes = rgba_bytes(800, 600);
+
+        // Insert two textures (the insert path charges the ledger)
+        ledger.charge(image_bytes);
+        ledger.charge(image_bytes);
+        assert_eq!(ledger.total(), 2 * image_bytes);
+
+        // LRU eviction (the eviction loop releases the evicted bytes)
+        ledger.release(image_bytes);
+        assert_eq!(ledger.total(), image_bytes);
+
+        // Explicit removal (remove_texture releases the removed bytes)
+        ledger.release(image_bytes);
+        assert_eq!(ledger.total(), 0);
+
+        // Release saturates instead of underflowing (SEC-003: the old
+        // subtraction wrapped in release builds after the 101st texture)
+        ledger.release(image_bytes);
+        assert_eq!(ledger.total(), 0);
+
+        // Clear resets regardless of the balance
+        ledger.charge(image_bytes);
+        ledger.clear();
+        assert_eq!(ledger.total(), 0);
     }
 }

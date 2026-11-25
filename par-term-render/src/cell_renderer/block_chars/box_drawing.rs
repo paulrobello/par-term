@@ -20,6 +20,20 @@ static BOX_DRAWING_MAP: LazyLock<HashMap<char, &'static [LineSegment]>> = LazyLo
         .collect()
 });
 
+/// The largest geometric glyph in the box-drawing table.
+pub(crate) const MAX_BOX_DRAWING_SEGMENTS: usize = {
+    let entries = super::box_drawing_data::BOX_DRAWING_ENTRIES;
+    let mut max = 0;
+    let mut i = 0;
+    while i < entries.len() {
+        if entries[i].1.len() > max {
+            max = entries[i].1.len();
+        }
+        i += 1;
+    }
+    max
+};
+
 /// Get geometric representation of a box drawing character.
 ///
 /// `aspect_ratio` = cell_height / cell_width (used to make lines visually equal thickness).

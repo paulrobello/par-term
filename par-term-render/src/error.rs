@@ -132,10 +132,14 @@ pub enum RenderError {
     // -----------------------------------------------------------------------
     // Surface / presentation
     // -----------------------------------------------------------------------
-    /// `Surface::get_current_texture()` returned a non-recoverable state
-    /// (outdated, lost, timeout, occluded, validation).
-    #[error("GPU surface error: {0}")]
-    Surface(String),
+    /// `Surface::get_current_texture()` returned a failure state (timeout,
+    /// outdated, lost, occluded, validation). Carried typed (QA-019) instead
+    /// of as a `Debug`-formatted string, so callers match the variant rather
+    /// than substrings of a message. Only failure variants are ever
+    /// constructed here: the Success/Suboptimal arms are unwrapped before
+    /// this error is built.
+    #[error("GPU surface error: {0:?}")]
+    Surface(wgpu::CurrentSurfaceTexture),
 
     // -----------------------------------------------------------------------
     // Screenshot

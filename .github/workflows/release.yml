@@ -18,9 +18,15 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# SEC-020: default every job to read-only and grant the write-capable token
+# only to the jobs that need it. The only write consumers are the GitHub
+# release job (creates/uploads the release) and the Homebrew cask caller
+# (elevates `contents: write` through to the reusable cask workflow, which
+# declares the same at its own job level). No job uses OIDC (crates.io
+# publishes with `CARGO_REGISTRY_TOKEN`, releases with `github.token`), so
+# `id-token` is not granted anywhere.
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 env:
   MACOS_SIGNING_IDENTITY: "Developer ID Application: PAUL AARON ROBELLO (QMLVG482FY)"
@@ -834,7 +840,6 @@ jobs:
       - publish-crates
     permissions:
       contents: write
-      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -852,6 +857,11 @@ jobs:
           pattern: binary-*
           path: binaries
           merge-multiple: true
+
+      - name: Create shell integration checksum manifest
+        run: |
+          test "$GITHUB_REF_NAME" = 'v${{ steps.get_version.outputs.version }}'
+          sh scripts/release-shell-integration-manifest.sh "$GITHUB_SHA" binaries/shell-integration-SHA256SUMS
 
       - name: Create shaders archive
         run: |
@@ -917,6 +927,11 @@ jobs:
   publish-homebrew-cask:
     name: Publish Homebrew Cask
     needs: [github-release]
+    # SEC-020: a reusable-workflow job can only grant its callee up to what
+    # the caller holds, so this caller must carry `contents: write` for the
+    # cask workflow's tap push to keep working.
+    permissions:
+      contents: write
     uses: ./.github/workflows/publish-homebrew-cask-core.yml
     with:
       version: ${{ needs.github-release.outputs.version }}

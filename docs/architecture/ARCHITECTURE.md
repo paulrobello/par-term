@@ -114,28 +114,22 @@ graph TB
     Shader --> GPU
     GraphicRender --> GPU
 
-    style App fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
-    style WM fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
-    style WS fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
-    style TabMgr fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
-    style PaneMgr fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
-    style TabUI fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style Menu fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style Keybind fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style SettingsWin fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style Profile fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style SSH fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style StatusBar fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style ACP fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
-    style Tab fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Pane fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style TM fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Tmux fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style MuxC fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Renderer fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Search fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style PTY fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
-    style GPU fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
+
+    classDef primary fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
+    classDef warning fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
+    classDef accent fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
+    classDef external fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
+    classDef active fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+    classDef data fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
+    classDef neutral fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
+
+    class App primary
+    class WM,WS,TabMgr,PaneMgr warning
+    class TabUI,Menu,Keybind,SettingsWin,Profile,SSH,StatusBar accent
+    class ACP,GPU external
+    class Tab,Pane,TM,Tmux,MuxC active
+    class Renderer,Search data
+    class PTY neutral
 ```
 
 ## Workspace Crate Architecture
@@ -191,21 +185,18 @@ graph TD
     Tmux --> Config
     Update --> Config
 
-    style Main fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
-    style ACP fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
-    style Config fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Fonts fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Terminal fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Render fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Settings fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style Input fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style Keybind fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style Scripting fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style Update fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style MCP fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style SSH fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style Tmux fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
-    style Mux fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
+
+    classDef primary fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
+    classDef external fill:#4a148c,stroke:#9c27b0,stroke-width:2px,color:#ffffff
+    classDef active fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+    classDef data fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
+    classDef accent fill:#880e4f,stroke:#c2185b,stroke-width:2px,color:#ffffff
+
+    class Main primary
+    class ACP external
+    class Config,Terminal active
+    class Fonts,Render data
+    class Settings,Input,Keybind,Scripting,Update,MCP,SSH,Tmux,Mux accent
 ```
 
 ### Crate Responsibilities
@@ -246,7 +237,7 @@ Key types from workspace crates are re-exported from the main `par-term` crate: 
 *   **Configuration (`par-term-config`)**: Manages settings loaded from YAML files, handling platform-specific paths (`%APPDATA%` vs `~/.config`). Includes shader metadata caching and file watching.
 *   **Settings Window (`src/settings_window/`)**: Standalone egui window for configuration, separate from the main terminal window for better usability.
 *   **Settings UI (`par-term-settings-ui`)**: egui-based settings interface with 12 tabs: General, Appearance, Windows & Tabs, Panes, Sessions, Profiles, Keys, Pointer, Effects & Shaders, Automation, Assistant & Agents, and Advanced. Which tab and sub-page draws a section is set in `layout.rs`.
-*   **Profile Manager (`src/profile/`)**: iTerm2-style profile system for saving terminal session configurations (working directory, custom commands, tab names). Profiles stored in `~/.config/par-term/profiles.yaml`.
+*   **Profile Manager (`src/profile/`)**: iTerm2-style profile system for saving shell configurations (working directory, custom commands, tab names). Profiles stored in `~/.config/par-term/profiles.yaml`.
 *   **Scripting (`par-term-scripting`)**: Observer pattern implementation for event-driven automation and shell integration callbacks.
 *   **Update System (`par-term-update`)**: Self-update mechanism with manifest parsing, version comparison, and download/extraction logic.
 *   **MCP Server (`par-term-mcp`)**: Model Context Protocol stdio server for AI agent integration.
@@ -266,7 +257,7 @@ Key types from workspace crates are re-exported from the main `par-term` crate: 
 ### Pane & Tab Management
 
 *   **TabManager (`src/tab/manager.rs`)**: Manages multiple terminal tabs within a window, handling tab creation, switching, reordering, and cleanup.
-*   **Tab (`src/tab/mod.rs`)**: Represents a single terminal session with its own terminal, scroll state, mouse state, bell state, render cache, and pane tree.
+*   **Tab (`src/tab/mod.rs`)**: Represents a single terminal tab with its own terminal, scroll state, mouse state, bell state, render cache, and pane tree.
 *   **TabBarUI (`src/tab_bar_ui/`)**: egui-based tab bar renderer with click handling, close buttons, activity indicators, bell icons, context menus, and drag-drop reordering (9 modules).
 *   **PaneManager (`src/pane/manager/`)**: Coordinates pane operations within a tab, managing split creation, resizing, and navigation.
 *   **Pane (`src/pane/types/pane.rs`)**: Represents a single terminal pane with its own state. Uses a tree structure (`PaneNode`) for nested splits.
@@ -305,7 +296,7 @@ Key types from workspace crates are re-exported from the main `par-term` crate: 
 ### Additional Features
 
 *   **Search (`src/search/`)**: Terminal search functionality with regex support, debounced search, and match highlighting. Includes egui-based search bar overlay.
-*   **Session Logger (`src/session_logger/`)**: Records terminal sessions to files for replay or audit.
+*   **Output Recorder (`src/session_logger/`)**: Records terminal output to files for replay or audit.
 *   **Session Management (`src/session/`)**: Session save/restore with layout capture and pane state serialization.
 *   **Update Checker (`par-term-update`)**: Checks for new versions of par-term.
 *   **Smart Selection (`src/smart_selection.rs`)**: Intelligent text selection with word/path/URL detection.
@@ -371,9 +362,11 @@ sequenceDiagram
 
 *   **Main Thread**: Handles the OS event loop (`winit`), UI events, and rendering commands. This is critical as many OS windowing operations must occur on the main thread.
 *   **Async Runtime (Tokio)**: A separate thread pool manages asynchronous tasks, primarily:
-    *   Reading from and writing to the PTY.
+    *   Writing to the PTY (each write is driven through a spawned task).
     *   Handling timers (e.g., cursor blink, visual bell).
     *   Managing clipboard synchronization.
+
+    PTY *reading* is not a Tokio task: the reader is a dedicated `std::thread` inside the core library's `PtySession`, which parses output and updates terminal state under core-internal locks (see [CONCURRENCY.md](CONCURRENCY.md)).
 
 Access to shared resources uses a layered locking strategy: the terminal state is guarded by `tokio::sync::RwLock` (async-safe, shared across Tokio tasks), while sync-only state uses `parking_lot::Mutex` for fast non-async locks. See the [Concurrency Guide](CONCURRENCY.md) for full details.
 
@@ -420,13 +413,13 @@ sequenceDiagram
 
 ### PTY Read to Screen Update
 
-The PTY reader runs on a Tokio background task. Parsed output updates the grid, which is polled by the main event loop to trigger a re-render.
+The PTY reader is a dedicated `std::thread` inside the core library's `PtySession`; the frontend's Tokio runtime is not involved in reading. Parsed output updates the grid, which is polled by the main event loop to trigger a re-render.
 
 ```mermaid
 sequenceDiagram
     participant Shell as Shell (bash/zsh)
     participant PTY as PTY fd
-    participant Reader as Tokio PTY Reader
+    participant Reader as PTY Reader Thread (core)
     participant Core as VT Parser
     participant Grid as Terminal Grid
     participant Poll as Tab Refresh Task
@@ -439,7 +432,7 @@ sequenceDiagram
     Core->>Core: Parse ESC sequences
     Core->>Grid: Update cells, cursor, scroll
 
-    loop Adaptive polling (inactive tabs, cap 250ms)
+    loop Adaptive polling (inactive tabs, cap 1 second)
         Poll->>Grid: Check generation counter
         Grid-->>Poll: Changed? (dirty flag)
     end
@@ -493,7 +486,7 @@ graph TD
     subgraph "Input Path"
         PTY[PTY Output]
         Poll[Tab Refresh Task]
-        Backoff[Exponential Backoff<br>inactive tabs, cap 250ms]
+        Backoff[Exponential Backoff<br>inactive tabs, cap 1 second]
     end
 
     subgraph "Dirty Tracking"
@@ -519,16 +512,20 @@ graph TD
     DirtyCheck -- No --> FastPath
     DirtyCheck -- Yes --> FullRender
 
-    style PTY fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
-    style Poll fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Backoff fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style Update fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
-    style Changed fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
-    style Dirty fill:#b71c1c,stroke:#f44336,stroke-width:2px,color:#ffffff
-    style Skip fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style DirtyCheck fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
-    style FastPath fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
-    style FullRender fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
+
+    classDef neutral fill:#37474f,stroke:#78909c,stroke-width:2px,color:#ffffff
+    classDef active fill:#1b5e20,stroke:#4caf50,stroke-width:2px,color:#ffffff
+    classDef data fill:#0d47a1,stroke:#2196f3,stroke-width:2px,color:#ffffff
+    classDef warning fill:#ff6f00,stroke:#ffa726,stroke-width:2px,color:#ffffff
+    classDef error fill:#b71c1c,stroke:#f44336,stroke-width:2px,color:#ffffff
+    classDef primary fill:#e65100,stroke:#ff9800,stroke-width:3px,color:#ffffff
+
+    class PTY neutral
+    class Poll,Backoff,Skip,FastPath active
+    class Update data
+    class Changed,DirtyCheck warning
+    class Dirty error
+    class FullRender primary
 ```
 
 ### Conditional Dirty Tracking
@@ -537,11 +534,11 @@ The renderer's `update_*` methods (`update_cells`, `update_cursor`, `clear_curso
 
 ### Fast Render Path
 
-When the renderer is not dirty, no shader or cursor animation is running, and there is no egui overlay to draw, `render_split_panes()` returns early and skips the frame entirely — no surface acquisition, shader passes, inline graphics uploads, or presentation. Frames that only need an egui update still render, and `gather_pane_render_data` (`src/app/render_pipeline/pane_render.rs`) serves the focused pane's cells from its cross-frame cache so unchanged content is not regathered. This keeps GPU workload minimal during idle periods while still allowing the egui overlay (tab bar, search bar, status bar) to update independently.
+`render_split_panes()` distinguishes two frame kinds explicitly. A content-dirty frame (renderer `dirty`, or a shader/cursor animation running) composites, presents, and clears `dirty`. An overlay-only frame — clean cells but egui output present, which is every live frame once egui initialises — still composites and presents, because the swapchain retains only the last presented frame; the earlier claim that a clean frame skips the surface work entirely described a path that could never trigger (ARC-003). What makes a clean frame cheap is the per-pane build cache (`par-term-render/src/cell_renderer/pane_render/pane_build_cache.rs`): a pane whose build inputs are unchanged skips both the instance rebuild and the GPU upload, and `gather_pane_render_data` (`src/app/render_pipeline/pane_render.rs`) serves the focused pane's cells from its cross-frame cache so unchanged content is not regathered. A frame with clean cells and no egui data at all (tests, embedded consumers) still skips the surface work entirely.
 
 ### Adaptive Polling with Exponential Backoff
 
-Tab and pane refresh tasks apply exponential backoff only to inactive tabs; the active tab polls at a constant `1000 / max_fps` (default 60 FPS). Inactive tabs start at `1000 / inactive_tab_fps` (default 2 FPS = 500ms), double the interval on each consecutive idle poll, and are bounded at 250ms. The idle streak resets when new data arrives from the PTY or the tab becomes active, substantially lowering CPU usage for background terminals sitting at a shell prompt.
+Tab and pane refresh tasks apply exponential backoff only to inactive tabs; the active tab polls at a constant `1000 / max_fps` (default 60 FPS). Inactive tabs start at `1000 / inactive_tab_fps` (default 2 FPS = 500ms), double the interval on each consecutive idle poll, and are bounded at 1 second. The idle streak resets when new data arrives from the PTY or the tab becomes active, substantially lowering CPU usage for background terminals sitting at a shell prompt.
 
 ### Event Loop Sleep on macOS
 
@@ -574,7 +571,12 @@ is released when `WindowState` is dropped.
 The glyph atlas is a GPU texture that caches rasterized glyphs. New glyphs are added on
 demand during the Cell Pass. The atlas is invalidated and rebuilt when the font or font
 size changes (`rebuild_renderer` in `src/app/window_state/renderer_ops.rs`). Atlas
-overflow is handled by evicting the least-recently-used glyphs.
+overflow is handled by **clearing the whole glyph cache**: when a new glyph does not fit,
+`upload_glyph` calls `clear_glyph_cache()` (`par-term-render/src/cell_renderer/atlas.rs`),
+which empties the cache, resets the LRU list and the atlas write cursor, and marks every
+atlas row dirty. Every visible glyph is re-rasterized on the following frames, so a burst
+of new glyphs (a script change, a new emoji set) shows up as a rasterization spike rather
+than a gradual eviction.
 
 ### Inline Graphics Textures
 

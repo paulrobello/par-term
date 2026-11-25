@@ -1,7 +1,7 @@
 //! par-mux tab-as-daemon-window, agent-launcher, client-metric, and
 //! sessions-changed tests for an attached par-mux window.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{attach_test, connect, manners_state, socket_path, spawn_daemon};
@@ -154,6 +154,9 @@ fn launch_agent_via_mux_types_into_a_fresh_daemon_pane() {
     // A new daemon pane exists; its shell ran the typed command.
     let deadline = Instant::now() + DAEMON_DEADLINE;
     let new_pane = loop {
+        // The split rides the send worker (QA-015); the drain applies its
+        // reply and queues the keys chain behind it.
+        let _ = ws.check_mux_notifications();
         let fresh = listed_panes(&mut probe);
         if let Some(id) = fresh.iter().find(|id| !before.contains(id)) {
             break *id;
@@ -166,6 +169,9 @@ fn launch_agent_via_mux_types_into_a_fresh_daemon_pane() {
     };
     let deadline = Instant::now() + DAEMON_DEADLINE;
     let view = loop {
+        // The keys chain is queued from the split's completion, so the
+        // drain must run for the typing to reach the pane.
+        let _ = ws.check_mux_notifications();
         let captured = probe
             .send(&format!("capture-pane -t %{new_pane} -p"))
             .expect("capture-pane")

@@ -779,7 +779,6 @@ impl WindowState {
             match self.launch_agent_via_mux(&command_line) {
                 MuxLaunchOutcome::NotMux => {}
                 MuxLaunchOutcome::Launched => return true,
-                MuxLaunchOutcome::Failed => return false,
             }
         }
         self.execute_new_tab_action(Some(command_line), agent.name.clone())

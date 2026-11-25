@@ -1,8 +1,10 @@
 # par-term Enhancements
 
 > **What this file is.** A standing, cumulative backlog of performance, functionality, and
-> maintainability opportunities — distinct from `AUDIT.md`, which tracks *defects*. Items here are
-> improvements worth making, not bugs.
+> maintainability opportunities — distinct from the audit report, which tracks *defects*. Items here are
+> improvements worth making, not bugs. Audit findings cited below by issue id come from earlier audit
+> cycles, whose reports were removed once remediated: `git show b2bf8778:AUDIT.md` (2026-07) and
+> `git show 6f314174:AUDIT.md` (2026-10-30).
 >
 > **Who works it.** `/enhancement-all` implements the unchecked items, handing each plan to an Opus 5
 > subagent; `/enhancement-next` does a single item after confirming the choice. `/fix-audit` deliberately
@@ -23,7 +25,7 @@ The audit's two most serious defect classes were both invisible to a fully green
 clean). These three items close the gaps that let that happen, and are the highest-leverage work in this file.
 
 - [ ] **ENH-001 — Validate every documented config value against its type** — `docs/CONFIG_REFERENCE.md`
-  documented four enum value-sets that make par-term fail to start (AUDIT.md DOC-001), and `docs/API.md`
+  documented four enum value-sets that make par-term fail to start (2026-07 audit, DOC-001), and `docs/API.md`
   documented eleven more that do not exist (DOC-009). Both files are hand-maintained with nothing checking
   them. Add a test that extracts every documented enum value from the config reference and round-trips it
   through `serde_yaml_ng` against the real type, failing on any value the deserializer rejects. This turns a
@@ -43,7 +45,7 @@ clean). These three items close the gaps that let that happen, and are the highe
   scrollback, and unsaved session data across every tab and window. That is what turned each of the six
   index-confusion defects from an annoyance into data loss. Install a boundary around the event loop that, on
   panic, flushes the session/arrangement/command-history state through the atomic-save path and reports the
-  panic to the user before exiting. Pairs naturally with AUDIT.md QA-023's atomic-save helper.
+  panic to the user before exiting. Pairs naturally with the 2026-07 audit's QA-023 atomic-save helper.
   (impact: high, effort: medium, plan: docs/opus/ENH-003-panic-boundary-session-preservation.md)
 
 ## Maintainability & Test Coverage
@@ -69,7 +71,7 @@ clean). These three items close the gaps that let that happen, and are the highe
 
 ## Deferred Audit Refactors
 
-These three were found by the audit (AUDIT.md ARC-002, ARC-003, ARC-009, QA-022) and **deliberately excluded
+These three were found by the 2026-07 audit (ARC-002, ARC-003, ARC-009, QA-022) and **deliberately excluded
 from its remediation cycle** — each moves code across files and would invalidate the line anchors every other
 fix depends on. They are real findings with real severity, tracked here so they are scheduled rather than
 dropped. Their kanban cards already exist from the audit; do not file duplicates.
@@ -105,7 +107,7 @@ dropped. Their kanban cards already exist from the audit; do not file duplicates
 - [ ] **ENH-008 — Honor `XDG_CONFIG_HOME` (and decide about the other XDG variables)** —
   `docs/guides/ENVIRONMENT_VARIABLES.md` claims par-term follows the XDG Base Directory specification and
   documents five variables, but `par-term-config/src/config/persistence.rs:186-190` hardcodes
-  `~/.config/par-term/config.yaml` and none of the five is ever read for path resolution. AUDIT.md DOC-005
+  `~/.config/par-term/config.yaml` and none of the five is ever read for path resolution. The 2026-07 audit, DOC-005,
   fixes the *documentation* to match reality as the honest short-term move; this item is the other branch —
   actually implementing XDG support. It matters most on Linux and in dotfile-managed setups, where a
   non-default `XDG_CONFIG_HOME` currently means the user edits a config par-term never reads. This is a

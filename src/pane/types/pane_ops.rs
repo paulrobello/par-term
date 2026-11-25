@@ -207,7 +207,12 @@ impl Pane {
     ) -> bool {
         let mut resized = false;
         if let Ok(mut term) = self.terminal.try_write() {
-            term.set_cell_dimensions(cell_width, cell_height);
+            // ARC-001: set_cell_dimensions takes the blocking core locks, so it
+            // runs only when the dimensions actually changed.
+            if self.last_cell_dims.get() != Some((cell_width, cell_height)) {
+                term.set_cell_dimensions(cell_width, cell_height);
+                self.last_cell_dims.set(Some((cell_width, cell_height)));
+            }
             if term.dimensions() != (cols, rows) {
                 if let Err(e) = term.resize(cols, rows) {
                     log::warn!(

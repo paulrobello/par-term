@@ -15,6 +15,7 @@
 mod agent_shader_dialog;
 mod egui_dialogs;
 mod egui_overlays;
+mod egui_snapshot;
 mod egui_submit;
 #[cfg(feature = "mux")]
 pub(crate) mod exited_pane_overlay;
@@ -24,6 +25,7 @@ mod gather_phases;
 mod gpu_submit;
 mod overlay_cells;
 mod pane_capture;
+mod pane_gather;
 mod pane_render;
 pub(crate) use pane_render::pane_cell_overhead;
 mod plugin_overlay_render;

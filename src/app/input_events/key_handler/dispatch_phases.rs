@@ -9,8 +9,6 @@
 //! Gate-style functions return true when the key was consumed and the
 //! dispatcher must stop.
 
-use std::sync::Arc;
-
 use winit::event::{ElementState, KeyEvent};
 
 use winit::keyboard::{Key, NamedKey};
@@ -172,14 +170,11 @@ pub(super) fn handle_clipboard_convention_keys(ws: &mut WindowState, event: &Key
             if let Some(tab) = ws.tab_manager.active_tab() {
                 // A mux tab's `tab.terminal` is a hidden login shell —
                 // route the daemon pane first.
-                if !ws.route_mux_tab_write(tab, b"\x16") {
-                    let terminal_clone = Arc::clone(&tab.terminal);
-                    ws.runtime.spawn(async move {
-                        let term = terminal_clone.read().await;
-                        if let Err(e) = term.write(b"\x16") {
-                            crate::debug_error!("INPUT", "PTY write failed (image paste): {e}");
-                        }
-                    });
+                if !ws.route_mux_tab_write(tab, b"\x16")
+                    && let Err(e) =
+                        super::super::queue_terminal_input(&tab.terminal, b"\x16".to_vec())
+                {
+                    ws.show_toast(format!("Image paste not sent: {e}"));
                 }
             }
         } else {
@@ -264,6 +259,11 @@ pub(super) fn shift_enter_route(
         return true;
     }
 
+    if ws.is_tmux_connected() {
+        ws.show_toast("Shift+Enter not sent to tmux gateway");
+        return true;
+    }
+
     // Non-gateway path: decide between \n (iTerm2 convention for
     // shells) and \x1b[13;2u (CSI-u for TUIs).
     //
@@ -300,65 +300,28 @@ pub(super) fn shift_enter_route(
     false
 }
 
-pub(super) fn route_bytes_via_tmux(ws: &mut WindowState, bytes: &[u8]) -> bool {
-    // Try to send via tmux if connected (check before borrowing tab)
-    if ws.send_input_via_tmux(bytes) {
-        // Still need to reset anti-idle timer
+pub(in crate::app::input_events) fn route_bytes_via_tmux(
+    ws: &mut WindowState,
+    bytes: &[u8],
+) -> bool {
+    let sent = ws.send_input_via_tmux(bytes);
+    let gateway = ws.is_tmux_connected();
+    if sent || gateway {
         if let Some(tab) = ws.tab_manager.active_tab_mut() {
             tab.activity.anti_idle_last_activity = std::time::Instant::now();
         }
-        return true; // Input was routed through tmux
-    }
-
-    // When tmux is connected, send_input_via_tmux may have failed because
-    // the gateway terminal's RwLock is held (e.g., by a prior async write
-    // blocked on the inner parking_lot::Mutex while the PTY reader processes
-    // tmux output). Do NOT fall through to the direct PTY write path — that
-    // writes to the wrong terminal (the tmux display tab instead of the
-    // gateway). Instead, retry asynchronously so the keystroke is delivered
-    // as soon as the gateway lock becomes available.
-    if ws.is_tmux_connected() {
-        crate::debug_info!(
-            "TMUX_INPUT",
-            "Gateway lock contention — queuing {} bytes for async delivery",
-            bytes.len()
-        );
-        // Format the send-keys command while we still have access to the
-        // tmux session state (synchronous borrow), then write the
-        // pre-formatted command to the gateway PTY asynchronously.
-        let cmd = if let Some(session) = &ws.tmux_state.tmux_session {
-            match session.format_send_keys(bytes) {
-                Some(c) => c,
-                None => {
-                    let args = crate::tmux::send_keys_arguments(bytes);
-                    format!("send-keys {}\n", args)
-                }
-            }
-        } else {
-            let args = crate::tmux::send_keys_arguments(bytes);
-            format!("send-keys {}\n", args)
-        };
-        if let Some(gateway_tab_id) = ws.tmux_state.tmux_gateway_tab_id
-            && let Some(tab) = ws.tab_manager.get_tab(gateway_tab_id)
-        {
-            let terminal_clone = Arc::clone(&tab.terminal);
-            let cmd_bytes = cmd.into_bytes();
-            ws.runtime.spawn(async move {
-                let term = terminal_clone.read().await;
-                if let Err(e) = term.write(&cmd_bytes) {
-                    crate::debug_error!("INPUT", "PTY write failed (tmux send-keys): {e}");
-                }
-            });
-        }
-        if let Some(tab) = ws.tab_manager.active_tab_mut() {
-            tab.activity.anti_idle_last_activity = std::time::Instant::now();
+        if !sent {
+            ws.show_toast("Input not sent to tmux gateway");
         }
         return true;
     }
     false
 }
 
-pub(super) fn write_bytes_to_active_tab(ws: &mut WindowState, bytes: Vec<u8>) {
+pub(in crate::app::input_events) fn write_bytes_to_active_tab(
+    ws: &mut WindowState,
+    bytes: Vec<u8>,
+) {
     // Broadcast input to all panes or just the focused pane
     if let Some(tab) = ws.tab_manager.active_tab_mut() {
         // Reset anti-idle timer on keyboard input
@@ -387,30 +350,13 @@ pub(super) fn write_bytes_to_active_tab(ws: &mut WindowState, bytes: Vec<u8>) {
             return;
         }
 
-        // Get the terminal to write to:
-        // - If split panes exist, use the focused pane's terminal
-        // - Otherwise, use the tab's main terminal
-        let terminal_clone = if let Some(ref pane_manager) = tab.pane_manager {
-            if let Some(focused_pane) = pane_manager.focused_pane() {
-                Arc::clone(&focused_pane.terminal)
-            } else {
-                Arc::clone(&tab.terminal)
-            }
-        } else {
-            Arc::clone(&tab.terminal)
-        };
-
-        // read() not write(): TerminalManager::write() takes &self (shared
-        // reference) because mutation is serialized by the inner
-        // parking_lot::Mutex.  Using a read lock here prevents the keyboard
-        // write from exclusively holding the outer RwLock while blocked on the
-        // inner Mutex, which would starve the refresh task (try_read) and the
-        // render pipeline (try_write) of their generation checks.
-        ws.runtime.spawn(async move {
-            let term = terminal_clone.read().await;
-            if let Err(e) = term.write(&bytes) {
-                crate::debug_error!("INPUT", "PTY write failed (key input): {e}");
-            }
-        });
+        let terminal = tab
+            .pane_manager
+            .as_ref()
+            .and_then(|pm| pm.focused_pane())
+            .map_or(&tab.terminal, |pane| &pane.terminal);
+        if let Err(e) = super::super::queue_terminal_input(terminal, bytes) {
+            ws.show_toast(format!("Input not sent: {e}"));
+        }
     }
 }

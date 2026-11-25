@@ -8,7 +8,6 @@ use notify::{Config as NotifyConfig, Event, PollWatcher, RecursiveMode, Watcher}
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 /// Event indicating the config file has changed and needs reloading.
@@ -18,12 +17,44 @@ pub struct ConfigReloadEvent {
     pub path: PathBuf,
 }
 
-/// Watches the config file for changes and sends reload events.
+/// The exact text of the last config.yaml this process wrote (ARC-022).
+///
+/// Config writes happen at several layers (`Config::save`, the settings
+/// window's serializer), so the record lives here — under every writer —
+/// and the process-wide watcher reads it to recognise its own write's echo.
+static LAST_OWN_WRITE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Record `text` as the exact YAML this process just wrote to config.yaml.
+///
+/// Call only after the write succeeded, so a failed save never masks a real
+/// outside edit that follows it.
+pub fn record_own_write(text: &str) {
+    *LAST_OWN_WRITE.lock() = Some(text.to_string());
+}
+
+/// Whether config.yaml currently holds exactly the text this process last
+/// wrote itself: a watcher event for it is the echo of our own save, not an
+/// outside edit (ARC-022).
+pub fn is_own_write_echo(on_disk: Option<&str>) -> bool {
+    let last = LAST_OWN_WRITE.lock().clone();
+    matches!(last, Some(written) if Some(written.as_str()) == on_disk)
+}
+
+/// Watches the config file for changes and signals reloads (ARC-022).
+///
+/// The backend thread only records the latest matching event's timestamp;
+/// [`Self::try_recv`] reports it once the debounce window has passed with no
+/// newer event, so an editor's multi-write burst reloads once, after the
+/// burst settles (trailing edge), instead of at its first write.
 pub struct ConfigWatcher {
     /// The file system watcher (kept alive to maintain watching).
     _watcher: Box<dyn Watcher + Send>,
-    /// Receiver for config change events.
-    event_receiver: Receiver<ConfigReloadEvent>,
+    /// Timestamp of the latest unconsumed matching event.
+    pending: Arc<Mutex<Option<Instant>>>,
+    /// Quiet period required before a pending event is reported.
+    debounce_delay: Duration,
+    /// Canonical path of the watched file (the event's payload).
+    path: PathBuf,
 }
 
 impl std::fmt::Debug for ConfigWatcher {
@@ -71,50 +102,29 @@ impl WatchTarget {
 
 /// Build the shared event-handler closure used by both watcher backends.
 ///
-/// Returns a closure that filters events to `target`, applies debouncing,
-/// and sends `ConfigReloadEvent` values on `tx`.
+/// The backend thread only timestamps the latest matching event; the
+/// trailing-edge decision happens in [`ConfigWatcher::try_recv`].
 fn make_event_handler(
     target: WatchTarget,
-    canonical_path: PathBuf,
-    debounce_delay: Duration,
-    tx: std::sync::mpsc::Sender<ConfigReloadEvent>,
-    last_event_time: Arc<Mutex<Option<Instant>>>,
+    pending: Arc<Mutex<Option<Instant>>>,
 ) -> impl Fn(std::result::Result<Event, notify::Error>) + Send + 'static {
     move |result: std::result::Result<Event, notify::Error>| {
-        if let Ok(event) = result {
-            // Create handles atomic saves (temp + rename).
-            if !target.matches(&event) {
-                return;
-            }
-
-            // Debounce: skip if we sent an event too recently
-            let should_send: bool = {
-                let now: Instant = Instant::now();
-                let mut last: parking_lot::MutexGuard<'_, Option<Instant>> = last_event_time.lock();
-                if let Some(last_time) = *last {
-                    if now.duration_since(last_time) < debounce_delay {
-                        log::trace!("Debouncing config reload event");
-                        false
-                    } else {
-                        *last = Some(now);
-                        true
-                    }
-                } else {
-                    *last = Some(now);
-                    true
-                }
-            };
-
-            if should_send {
-                let reload_event = ConfigReloadEvent {
-                    path: canonical_path.clone(),
-                };
-                log::info!("Config file changed: {}", reload_event.path.display());
-                if let Err(e) = tx.send(reload_event) {
-                    log::error!("Failed to send config reload event: {}", e);
-                }
-            }
+        if let Ok(event) = result
+            && target.matches(&event)
+        {
+            *pending.lock() = Some(Instant::now());
         }
+    }
+}
+
+/// Whether a pending event has gone quiet for `delay` and can be reported.
+fn debounce_elapsed(pending: &mut Option<Instant>, delay: Duration, now: Instant) -> bool {
+    match *pending {
+        Some(at) if now.saturating_duration_since(at) >= delay => {
+            *pending = None;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -187,18 +197,11 @@ impl ConfigWatcher {
         watch_dir: PathBuf,
         debounce_delay_ms: u64,
     ) -> Result<Self> {
-        let (tx, rx) = channel::<ConfigReloadEvent>();
-        let debounce_delay: Duration = Duration::from_millis(debounce_delay_ms);
-        let last_event_time: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        let pending: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
 
         // Try the platform-native watcher first; fall back to PollWatcher on failure.
-        let mut watcher: Box<dyn Watcher + Send> = Self::create_watcher(
-            target,
-            canonical.clone(),
-            debounce_delay,
-            tx,
-            last_event_time,
-        )?;
+        let mut watcher: Box<dyn Watcher + Send> =
+            Self::create_watcher(target, Arc::clone(&pending))?;
 
         watcher
             .watch(&watch_dir, RecursiveMode::NonRecursive)
@@ -208,7 +211,9 @@ impl ConfigWatcher {
 
         Ok(Self {
             _watcher: watcher,
-            event_receiver: rx,
+            pending,
+            debounce_delay: Duration::from_millis(debounce_delay_ms),
+            path: canonical,
         })
     }
 
@@ -219,22 +224,10 @@ impl ConfigWatcher {
     /// and falls back to `PollWatcher` with a 500 ms poll interval.
     fn create_watcher(
         target: WatchTarget,
-        canonical_path: PathBuf,
-        debounce_delay: Duration,
-        tx: std::sync::mpsc::Sender<ConfigReloadEvent>,
-        last_event_time: Arc<Mutex<Option<Instant>>>,
+        pending: Arc<Mutex<Option<Instant>>>,
     ) -> Result<Box<dyn Watcher + Send>> {
-        // Build the shared handler (clone inputs for the fallback path).
-        let target2 = target.clone();
-        let canonical_path2 = canonical_path.clone();
-        let debounce_delay2 = debounce_delay;
-        let tx2 = tx.clone();
-        let last_event_time2 = Arc::clone(&last_event_time);
-
-        let handler =
-            make_event_handler(target, canonical_path, debounce_delay, tx, last_event_time);
-
-        match notify::recommended_watcher(handler) {
+        match notify::recommended_watcher(make_event_handler(target.clone(), Arc::clone(&pending)))
+        {
             Ok(w) => {
                 log::debug!("Config watcher: using native (RecommendedWatcher) backend");
                 Ok(Box::new(w))
@@ -244,15 +237,8 @@ impl ConfigWatcher {
                     "Config watcher: native backend unavailable ({}); falling back to PollWatcher",
                     e
                 );
-                let fallback_handler = make_event_handler(
-                    target2,
-                    canonical_path2,
-                    debounce_delay2,
-                    tx2,
-                    last_event_time2,
-                );
                 let poll_watcher = PollWatcher::new(
-                    fallback_handler,
+                    make_event_handler(target, pending),
                     NotifyConfig::default().with_poll_interval(Duration::from_millis(500)),
                 )
                 .context("Failed to create fallback PollWatcher")?;
@@ -261,11 +247,23 @@ impl ConfigWatcher {
         }
     }
 
-    /// Check for pending config reload events (non-blocking).
+    /// Check for a config reload once the event burst has gone quiet.
     ///
-    /// Returns the next reload event if one is available, or `None` if no events are pending.
+    /// Returns the reload event when the latest matching event is at least
+    /// `debounce_delay` old (trailing edge), or `None` while events are still
+    /// arriving or none has been seen.
     pub fn try_recv(&self) -> Option<ConfigReloadEvent> {
-        self.event_receiver.try_recv().ok()
+        debounce_elapsed(
+            &mut self.pending.lock(),
+            self.debounce_delay,
+            Instant::now(),
+        )
+        .then(|| {
+            log::info!("Config file changed: {}", self.path.display());
+            ConfigReloadEvent {
+                path: self.path.clone(),
+            }
+        })
     }
 }
 
@@ -274,6 +272,51 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    /// ARC-022: the echo guard recognises only the text this process
+    /// recorded, and a missing file or a different text is an outside edit.
+    #[test]
+    fn own_write_echo_guard_needs_recorded_text() {
+        assert!(!is_own_write_echo(Some("font_size: 12\n")));
+        record_own_write("font_size: 12\n");
+        assert!(is_own_write_echo(Some("font_size: 12\n")));
+        assert!(!is_own_write_echo(Some("font_size: 14\n")));
+        assert!(!is_own_write_echo(None));
+        record_own_write("font_name: X\n");
+        assert!(is_own_write_echo(Some("font_name: X\n")));
+    }
+
+    /// ARC-022 trailing edge: an event reports only after the burst has been
+    /// quiet for the debounce window, and reports exactly once.
+    #[test]
+    fn debounce_reports_once_after_quiet_period() {
+        let start = Instant::now();
+        let delay = Duration::from_millis(500);
+        let mut pending = Some(start);
+        // Still inside the window, and a newer event pushes the edge out.
+        assert!(!debounce_elapsed(
+            &mut pending,
+            delay,
+            start + Duration::from_millis(400)
+        ));
+        pending = Some(start + Duration::from_millis(600));
+        assert!(!debounce_elapsed(
+            &mut pending,
+            delay,
+            start + Duration::from_millis(900)
+        ));
+        // Quiet past the edge: reports once, then nothing.
+        assert!(debounce_elapsed(
+            &mut pending,
+            delay,
+            start + Duration::from_millis(1101)
+        ));
+        assert!(!debounce_elapsed(
+            &mut pending,
+            delay,
+            start + Duration::from_millis(1200)
+        ));
+    }
 
     #[test]
     fn test_watcher_creation_with_existing_file() {

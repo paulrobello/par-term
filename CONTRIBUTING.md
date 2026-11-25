@@ -26,7 +26,6 @@ Guidelines for contributing to par-term, a cross-platform GPU-accelerated termin
   - [Adding a Configuration Option](#adding-a-configuration-option)
   - [Adding a Keyboard Shortcut](#adding-a-keyboard-shortcut)
 - [Sub-Crate Architecture](#sub-crate-architecture)
-  - [Dependency Layers](#dependency-layers)
   - [Version Bump Checklist](#version-bump-checklist)
 - [PR Guidelines](#pr-guidelines)
 - [Commit Message Format](#commit-message-format)
@@ -79,7 +78,7 @@ sudo dnf install gtk3-devel libxkbcommon-devel wayland-devel libxcb-devel \
 **Arch Linux**:
 
 ```bash
-sudo pacman -S gtk3 libxkbcommon wayland libxcb alsa-lib pkg-config
+sudo pacman -S gtk3 libxkbcommon wayland libxcb alsa-lib openssl pkgconf
 ```
 
 #### Windows
@@ -151,18 +150,20 @@ Integration tests live in the `tests/` directory and cover configuration loading
 
 ```bash
 make test-fonts         # Comprehensive text shaping and font rendering test suite
-make benchmark-shaping  # Text shaping performance benchmarks
-make test-text-shaping  # Run font tests and benchmarks together
+make benchmark-shaping  # Shell-level PTY write stress test — see the note below
+make test-text-shaping  # Run the font tests and the PTY stress script together
 make test-graphics      # Graphics protocol tests with DEBUG_LEVEL=4 logging
 make test-animations    # Kitty animation protocol tests
 ```
+
+> **Note:** Despite its name, `make benchmark-shaping` does not measure par-term's shaping or render cost — `scripts/benchmark_text_shaping.sh` times a shell `echo` loop writing to the pty, so it exercises shell-to-PTY throughput only. To measure par-term's frame path, see [docs/guides/MEASURING_PERFORMANCE.md](docs/guides/MEASURING_PERFORMANCE.md).
 
 ## Code Quality
 
 Run the full quality suite before every commit:
 
 ```bash
-make checkall    # Format, lint, and test — required before committing
+make checkall    # Format check, lint, typecheck, and test — verification only, never rewrites files
 ```
 
 Individual targets:
@@ -190,13 +191,13 @@ make all           # fmt + lint + test + build
 ```bash
 make coverage      # Test coverage report via cargo-tarpaulin (must be installed separately)
 make audit         # Dependency security audit via cargo-audit (must be installed separately)
-make profile       # CPU profiling with cargo-flamegraph (must be installed separately)
+make profile       # CPU profiling with cargo-flamegraph (must be installed separately); see docs/guides/MEASURING_PERFORMANCE.md for the profiled functions
 make doc-open      # Generate and open rustdoc documentation in a browser
 ```
 
 ## Debug Logging
 
-par-term uses a custom debug macro system that writes to `par_term_debug.log` in the system temp directory (`$TMPDIR` on macOS, `/tmp` on Linux, `%TEMP%` on Windows). The standard `log` crate macros (`log::info!()`, `log::warn!()`, etc.) write to stdout and will not appear in the debug log file.
+par-term uses a custom debug macro system that writes to `par_term_debug.log` in the system temp directory (`$TMPDIR` on macOS, `/tmp` on Linux, `%TEMP%` on Windows). The standard `log` crate macros (`log::info!()`, `log::warn!()`, etc.) reach the same file: `LogCrateBridge` (`src/debug.rs`, installed from `src/main.rs`) routes every `log::` record into the debug log, mirroring to stderr only when `RUST_LOG` is set. Sub-crates must use `log::` — `crate::debug_info!` resolves against the calling crate's root and does not exist under `par-term-*/src/`.
 
 ### Running with Debug Output
 
@@ -246,7 +247,7 @@ For a detailed description of the codebase structure, data flow, threading model
 
 **Key layers:**
 
-```
+```text
 App (src/app/)
   └── Terminal (par-term-terminal/src/)
         └── Renderer (par-term-render/src/)
@@ -255,7 +256,7 @@ App (src/app/)
 
 **Data flow:**
 
-```
+```text
 Window Events → Input Handler → PTY → VT Parser → Styled Segments
   → GPU Renderer (three passes: cells → graphics → egui overlay)
 ```
@@ -296,9 +297,12 @@ if cell.width == 0 {
 
 ### Concurrency Rules
 
-- Use `try_lock()` from synchronous contexts when accessing `tab.terminal` (`tokio::sync::Mutex`).
-- For user-initiated operations (e.g., start/stop coprocess), use `blocking_lock()` instead.
+- `tab.terminal` and `pane.terminal` are `Arc<tokio::sync::RwLock<TerminalManager>>` — not a `Mutex`. From the sync event loop, use `try_read()` / `try_write()`; `try_lock()` and `blocking_lock()` do not exist on `tokio::sync::RwLock` and will not compile.
+- Prefer a **read** lock: most mutating methods (`write`, `paste`, `encode_mouse_event`) take `&self` and serialize internally.
+- For user-initiated operations that must not be dropped (e.g., start/stop coprocess), use `blocking_read()` / `blocking_write()` instead.
 - Never call `process::exit()` directly — use the graceful shutdown path.
+
+See [docs/architecture/MUTEX_PATTERNS.md](docs/architecture/MUTEX_PATTERNS.md) for the full reference.
 
 ## macOS-Specific Notes
 
@@ -355,7 +359,7 @@ make config-example    # Writes config.yaml.example to the project root
 ### Adding a Keyboard Shortcut
 
 1. Add key handling in `src/app/input_events/` (a directory with 6+ files; the main dispatch logic is in `keybinding_actions.rs`).
-2. If the shortcut generates a terminal sequence, add sequence generation in `par-term-input/src/key_encoding.rs`; `InputHandler` is defined in `par-term-input/src/lib.rs`.
+2. If the shortcut generates a terminal byte sequence, add it to the core's shared encoder (`keyboard::encode_key_with` in `par-term-emu-core-rust`) — a new sequence belongs there. `par-term-input/src/key_encoding.rs` only maps the winit event onto the core's `TermKeyEvent`; `InputHandler` is defined in `par-term-input/src/lib.rs`.
 
 For snippet or action keybindings, see `docs/features/SNIPPETS.md`. Key points:
 
@@ -365,28 +369,18 @@ For snippet or action keybindings, see `docs/features/SNIPPETS.md`. Key points:
 
 ## Sub-Crate Architecture
 
-par-term is organized as a Cargo workspace with 13 sub-crates plus the root application crate. The dependency graph is a strict layered DAG.
-
-### Dependency Layers
-
-| Layer | Crates | Notes |
-|-------|--------|-------|
-| **Layer 0** | `par-term-acp`, `par-term-ssh`, `par-term-mcp` | No internal deps; bump in any order |
-| **Layer 1** | `par-term-config` | Foundation; a pure-data crate with no workspace dependencies. It does **not** depend on `par-term-emu-core-rust` — the Unicode types it needs are defined locally in `src/types/`. |
-| **Layer 2** | `par-term-fonts`, `par-term-input`, `par-term-keybindings`, `par-term-scripting`, `par-term-settings-ui`, `par-term-terminal`, `par-term-tmux`, `par-term-update` | All depend on `par-term-config` |
-| **Layer 3** | `par-term-render` | Depends on `par-term-config` and `par-term-fonts` |
-| **Layer 4** | `par-term` (root) | Depends on all of the above |
+par-term is organized as a Cargo workspace of sub-crates plus the root application crate. The dependency graph is a strict layered DAG. The authoritative layer table lives in [CLAUDE.md](CLAUDE.md) ("Sub-Crate Dependency Graph") and [docs/architecture/CRATE_STRUCTURE.md](docs/architecture/CRATE_STRUCTURE.md); this file deliberately does not duplicate it, because a second copy drifts.
 
 ### Version Bump Checklist
 
-When bumping sub-crate versions for crates.io publishing, follow dependency order. Update both the crate's own `version` field and any `version = "..."` in dependents' `Cargo.toml` references.
+When bumping sub-crate versions for crates.io publishing, follow dependency order — read the layer table in CLAUDE.md first, since crates that look leaf-like are not (`par-term-mcp` depends on `par-term-config`; `par-term-settings-ui` also depends on `par-term-keybindings` and `par-term-scripting`). Update both the crate's own `version` field and any `version = "..."` in dependents' `Cargo.toml` references.
 
 1. Bump `par-term-config` version and update references in all Layer 2/3 crates
 2. Bump Layer 0 crate versions
 3. Bump Layer 2 crate versions
 4. Bump `par-term-render` version and update its `par-term-fonts` reference
 5. Update all version references in root `Cargo.toml`
-6. Run `cargo check` to verify
+6. Run `cargo check --workspace` to verify
 
 ## PR Guidelines
 
@@ -413,7 +407,7 @@ Each commit should:
 
 ## Commit Message Format
 
-```
+```text
 <type>(<scope>): <subject>
 
 [optional body — 72-character wrapped lines explaining what and why]
@@ -442,7 +436,7 @@ Each commit should:
 
 ### Examples
 
-```
+```text
 feat(tab-bar): add drag-and-drop reordering for tabs
 
 Users can now drag tabs to reorder them within the tab bar.
@@ -452,7 +446,7 @@ so it survives restarts.
 Closes #247
 ```
 
-```
+```text
 fix(renderer): clamp scrollback offset to valid range
 
 A race between the PTY reader and the render thread could
@@ -460,7 +454,7 @@ produce a viewport offset larger than the scrollback buffer,
 causing an out-of-bounds read in the cell upload path.
 ```
 
-```
+```text
 perf(render): pre-allocate GPU instance buffers
 
 Avoids per-frame Vec reallocation for the cell and graphics
@@ -487,5 +481,6 @@ When cutting a release, verify documentation stays internally consistent. GitHub
 - [docs/features/SNIPPETS.md](docs/features/SNIPPETS.md) — Snippet and action keybinding system
 - [docs/ACP_HARNESS.md](docs/ACP_HARNESS.md) — ACP agent debugging harness
 - [docs/guides/TROUBLESHOOTING.md](docs/guides/TROUBLESHOOTING.md) — Common issues and solutions
+- [docs/guides/MEASURING_PERFORMANCE.md](docs/guides/MEASURING_PERFORMANCE.md) — How to measure the frame path, profile hot functions, and record baselines
 - [docs/DOCUMENTATION_STYLE_GUIDE.md](docs/DOCUMENTATION_STYLE_GUIDE.md) — Documentation conventions for this project
 - [CLAUDE.md](CLAUDE.md) — Full AI assistant development context and workflow reference

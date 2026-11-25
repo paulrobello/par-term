@@ -47,6 +47,21 @@ yanked = "warn"
 
 # A list of advisory IDs to ignore. Add entries here only with a comment
 # explaining why the advisory does not apply to this project.
+#
+# Scope note: `unmaintained = "workspace"` above limits cargo-deny's unmaintained
+# advisory class to DIRECT dependencies of the workspace. Transitive unmaintained
+# crates are never reported by cargo-deny, so an ignore entry for one can never
+# match and emits an "advisory-not-detected" warning instead. Such advisories are
+# documented in comments below rather than as ignore entries.
+#
+# RUSTSEC-2024-0436 (`paste`, unmaintained, transitive) was removed mechanically:
+# it arrived only via image's encode-only `avif` feature (ravif -> rav1e ->
+# paste), which no manifest in the graph requested for any purpose. The avif
+# feature is dropped from the workspace `image` declaration; cargo metadata,
+# cargo tree and cargo deny all confirm ravif is out of the resolve. cargo audit
+# still lists it only because Cargo.lock retains the orphaned package entries,
+# which cargo prunes on its own schedule. Do not re-add an ignore entry here
+# while the avif feature stays out of the workspace manifest.
 ignore = [
     # Example (do not uncomment without justification):
     # "RUSTSEC-2020-0001",  # Reason: only affects the X feature which we don't use
@@ -54,8 +69,44 @@ ignore = [
     # RUSTSEC-2026-0195 and RUSTSEC-2026-0194 (quick-xml <0.41) were retired
     # when the lockfile moved to quick-xml 0.41.0; cargo-deny ≥0.20 fails on
     # ignore entries that match no crate.
-    "RUSTSEC-2026-0206",  # rustybuzz unmaintained — not a vulnerability. It is our text shaper (par-term, par-term-fonts) and also arrives transitively via usvg/resvg, so it cannot simply be dropped. The advisory states no safe upgrade exists; the successor is harfrust, and porting the shaping layer to it is tracked as its own work item. Revisit when that lands or when resvg moves first.
+    # RUSTSEC-2026-0206 — rustybuzz 0.20.1 unmaintained: it IS the workspace's
+    # text shaper (direct dep of par-term and par-term-fonts; the sole API
+    # surface is par-term-fonts/src/text_shaper.rs) and the advisory states no
+    # safe upgrade exists. The successor is harfrust; porting text_shaper.rs to
+    # it is its own migration (a safe-Rust YAML front end), not a version bump.
+    "RUSTSEC-2026-0206",
+    # RUSTSEC-2024-0429 — glib 0.18.5 unsound VariantStrIter (fixed only in
+    # glib 0.20). Path: muda 0.21.2 default `gtk3` feature → gtk 0.18.2 →
+    # glib 0.18.5 (Linux menus only; not in the graph on macOS/Windows hosts).
+    # No iterator use of VariantStrIter in this tree; the fix requires muda to
+    # move to the gtk-rs 0.20 stack, which does not exist yet (muda 0.21.2 is
+    # current). Revisit on the next muda upgrade.
+    "RUSTSEC-2024-0429",
 ]
+
+# The remaining cargo-audit warnings are transitive unmaintained crates —
+# outside cargo-deny's `unmaintained = "workspace"` scope, so no ignore entry
+# applies to them. Documented here with dependency path and revisit condition:
+#
+# RUSTSEC-2024-0370 — proc-macro-error 1.0.4 unmaintained: build-time only
+#   (proc macros), no runtime code. Path: glib-macros 0.18.5 and gtk3-macros
+#   0.18.2 → the gtk 0.18 stack behind muda's gtk3 feature. Resolves together
+#   with the glib 0.20 move (their replacements use proc-macro-error2).
+#
+# RUSTSEC-2026-0192 — ttf-parser 0.25.1 unmaintained: no direct use. Two
+#   arrival paths: rustybuzz 0.20.1 (blocked on the harfrust migration covered
+#   by the RUSTSEC-2026-0206 entry above) and owned_ttf_parser 0.25.1 →
+#   ab_glyph 0.2.32 → sctk-adwaita 0.10.1 → winit 0.30.13 (Linux title-bar
+#   theming). Successor crate is skrifa (Google fontations); both arrival
+#   paths must move before this can be retired.
+#
+# RUSTSEC-2024-0449 — unsafe-libyaml 0.2.11 unmaintained: the YAML parser
+#   behind serde_yaml_ng 0.10.0 (direct dep of par-term, par-term-config,
+#   par-term-settings-ui; parses config and remote dynamic-profile YAML, so
+#   untrusted network input reaches it). serde_yaml_ng is the current
+#   maintained fork of serde_yaml and still binds unsafe-libyaml; no safe
+#   successor is shipped yet (serde-saphyr is at RC). Migration to a safe-Rust
+#   YAML front end is its own project.
 
 # ---------------------------------------------------------------------------
 # Licenses

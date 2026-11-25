@@ -57,6 +57,8 @@ impl CellRenderer {
         &mut self,
         pane_index: usize,
         p: PaneRenderViewParams<'_>,
+        slot_capacity: (usize, usize),
+        cell_owner: Option<&std::sync::Arc<Vec<super::Cell>>>,
     ) -> Result<PreparedPane> {
         let PaneRenderViewParams {
             viewport,
@@ -71,20 +73,29 @@ impl CellRenderer {
             fill_default_bg_cells,
             separator_marks,
             pane_background,
+            overlay_applied,
         } = p;
         // Build this pane's slice of the shared instance buffers. The returned
         // ranges are absolute, so several panes stay resident at once.
-        let ranges = self.build_pane_instance_buffers(PaneInstanceBuildParams {
-            viewport,
-            cells,
-            cols,
-            rows,
-            cursor_pos,
-            cursor_opacity,
-            skip_solid_background: skip_background_image,
-            fill_default_bg_cells,
-            separator_marks,
-        })?;
+        let build_start = std::time::Instant::now();
+        let ranges = self.build_pane_instance_buffers(
+            pane_index,
+            PaneInstanceBuildParams {
+                viewport,
+                cells,
+                cols,
+                rows,
+                cursor_pos,
+                cursor_opacity,
+                skip_solid_background: skip_background_image,
+                fill_default_bg_cells,
+                separator_marks,
+                slot_capacity,
+                overlay_applied,
+            },
+            cell_owner,
+        )?;
+        self.pane_build_time += build_start.elapsed();
 
         // Pre-update per-pane background uniform buffer and bind group if needed (must happen
         // before the render pass). Buffers are allocated once and reused across frames.
@@ -151,8 +162,9 @@ impl CellRenderer {
         &self,
         surface_view: &wgpu::TextureView,
         panes: &[PreparedPane],
+        background: Option<(wgpu::Color, bool)>,
     ) {
-        if panes.is_empty() {
+        if panes.is_empty() && background.is_none() {
             return;
         }
 
@@ -161,6 +173,15 @@ impl CellRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("pane batch encoder"),
             });
+
+        if let Some((color, draw_image)) = background {
+            self.encode_background_only(
+                &mut encoder,
+                surface_view,
+                wgpu::LoadOp::Clear(color),
+                draw_image,
+            );
+        }
 
         for pane in panes {
             let load = match pane.clear_color {
@@ -225,10 +246,16 @@ impl CellRenderer {
         surface_view: &wgpu::TextureView,
         p: PaneRenderViewParams<'_>,
     ) -> Result<()> {
-        let (bg, text) = super::pane_instance_capacity(p.cols, p.rows);
+        let (bg, text) = super::pane_instance_capacity(
+            p.cols,
+            p.rows,
+            p.separator_marks.len(),
+            self.grid.cell_width,
+            self.link_underline_style == par_term_config::LinkUnderlineStyle::Stipple,
+        );
         self.begin_pane_batch(bg, text);
-        let prepared = self.prepare_pane(0, p)?;
-        self.draw_prepared_panes(surface_view, std::slice::from_ref(&prepared));
+        let prepared = self.prepare_pane(0, p, (bg, text), None)?;
+        self.draw_prepared_panes(surface_view, std::slice::from_ref(&prepared), None);
         Ok(())
     }
 }

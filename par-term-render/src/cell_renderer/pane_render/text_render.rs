@@ -44,7 +44,12 @@ impl CellRenderer {
     /// Append this row's glyph and underline instances to `self.text_instances`.
     ///
     /// Returns the updated `text_index` after the row's instances have been appended.
-    pub(super) fn emit_row_text(&mut self, p: RowTextParams<'_>, mut text_index: usize) -> usize {
+    pub(super) fn emit_row_text(
+        &mut self,
+        p: RowTextParams<'_>,
+        mut text_index: usize,
+        text_end: usize,
+    ) -> usize {
         let RowTextParams {
             row_cells,
             cells,
@@ -150,6 +155,7 @@ impl CellRenderer {
                 render_fg_color,
                 text_alpha,
                 text_index,
+                text_end,
             }) {
                 text_index = new_idx;
                 continue;
@@ -237,7 +243,7 @@ impl CellRenderer {
                     (glyph_left, glyph_top, render_w, render_h)
                 };
 
-                if text_index < self.buffers.max_text_instances {
+                if text_index < text_end {
                     self.text_instances[text_index] = TextInstance {
                         position: [
                             final_left / self.config.width as f32 * 2.0 - 1.0,
@@ -291,8 +297,7 @@ impl CellRenderer {
 
                 if is_stipple {
                     let mut px = 0.0;
-                    while px < self.grid.cell_width && text_index < self.buffers.max_text_instances
-                    {
+                    while px < self.grid.cell_width && text_index < text_end {
                         let seg_w = STIPPLE_ON_PX.min(self.grid.cell_width - px);
                         let x = cell_x0 + px;
                         self.text_instances[text_index] = TextInstance {
@@ -306,7 +311,7 @@ impl CellRenderer {
                         text_index += 1;
                         px += stipple_period;
                     }
-                } else if text_index < self.buffers.max_text_instances {
+                } else if text_index < text_end {
                     self.text_instances[text_index] = TextInstance {
                         position: [cell_x0 / self.config.width as f32 * 2.0 - 1.0, ndc_y],
                         size: [self.grid.cell_width / self.config.width as f32 * 2.0, ndc_h],

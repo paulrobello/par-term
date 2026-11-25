@@ -11,7 +11,7 @@ impl WindowState {
     ///
     /// Spawns a background thread to avoid blocking the main event loop.
     /// When `capture_output` is true, stdout/stderr are captured and stored
-    /// in `self.last_workflow_context`.
+    /// in `self.workflow.context`.
     pub(crate) fn execute_shell_command_action(
         &mut self,
         command: String,
@@ -49,7 +49,7 @@ impl WindowState {
         capture_output: bool,
         extra_env: Vec<(String, String)>,
     ) -> bool {
-        let ctx_arc = Arc::clone(&self.last_workflow_context);
+        let ctx_arc = Arc::clone(&self.workflow.context);
 
         log::info!(
             "Executing shell command '{}' (timeout={}s): {} {}",

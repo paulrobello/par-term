@@ -57,7 +57,7 @@ pub struct PaneRenderInfo<'a> {
     /// Viewport bounds and state for this pane
     pub viewport: PaneViewport,
     /// Cells to render (should match viewport grid size)
-    pub cells: &'a [Cell],
+    pub cells: &'a std::sync::Arc<Vec<Cell>>,
     /// Grid dimensions (cols, rows)
     pub grid_size: (usize, usize),
     /// Cursor position within this pane (col, row), or None if no cursor visible
@@ -67,7 +67,7 @@ pub struct PaneRenderInfo<'a> {
     /// Whether this pane has a scrollbar visible
     pub show_scrollbar: bool,
     /// Scrollback marks for this pane
-    pub marks: Vec<par_term_config::ScrollbackMark>,
+    pub marks: &'a [par_term_config::ScrollbackMark],
     /// Scrollback length for this pane (needed for separator mark mapping)
     pub scrollback_len: usize,
     /// Current scroll offset for this pane (needed for separator mark mapping)
@@ -80,6 +80,11 @@ pub struct PaneRenderInfo<'a> {
     /// rendering. The actual on-screen position is taken from the placeholder
     /// cells in `cells`, not from each graphic's `position` field.
     pub virtual_placements: Vec<par_term_emu_core_rust::graphics::TerminalGraphic>,
+    /// True when `cells` is the frontend's overlay scratch buffer, rewritten
+    /// from cache cells every frame while overlays are visible (ARC-003): its
+    /// identity never moves, so the pane build cache cannot prove its content
+    /// from buffer identity and the pane rebuilds every frame it carries.
+    pub overlay_applied: bool,
 }
 
 /// Information needed to render a pane divider

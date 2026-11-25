@@ -17,7 +17,6 @@
 //!
 //!   3. Extract `par-term-session` crate (~5K lines): session/*, session_logger/
 //!
-//! Tracking: Issue ARC-011 in AUDIT.md.
 //!
 //! # Mutex Usage Policy
 //!

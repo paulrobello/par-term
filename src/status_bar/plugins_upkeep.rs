@@ -21,13 +21,17 @@ use super::StatusBarUI;
 const PLUGIN_DISCOVERY_INTERVAL: Duration = Duration::from_secs(300);
 
 impl StatusBarUI {
-    /// Per-frame plugin upkeep: periodic discovery refresh, enabled-set
-    /// reconcile, and process polling.
+    /// Plugin upkeep: periodic discovery refresh, enabled-set reconcile,
+    /// and process polling.
     ///
-    /// Called unconditionally from the render pipeline every frame — NOT from
-    /// [`StatusBarUI::render`], which only runs while the bar is visible. A
-    /// plugin's `SetWidget` output must keep flowing with the bar hidden.
-    pub(crate) fn update_plugins(&mut self, config: &Config) {
+    /// Runs from the event loop's poll-task table (ARC-010), NOT from the
+    /// render pipeline: an idle window draws no frames, so frame-path upkeep
+    /// never ran there and a plugin's `SetWidget` output waited for an
+    /// unrelated frame. Returns whether the host's visible output (widget
+    /// texts, panels, overlays) changed since the call, which the poll task
+    /// turns into a redraw request.
+    pub(crate) fn update_plugins(&mut self, config: &Config) -> bool {
+        let version_before = self.plugins.output_version();
         // Scan on the first call and every interval thereafter; a re-scan
         // never stops or spawns anything by itself.
         if self
@@ -37,29 +41,85 @@ impl StatusBarUI {
             self.plugins
                 .refresh_discovery(&Config::config_dir().join("plugins"));
             self.plugins_last_discovery = Some(Instant::now());
+            // A re-scan may have brought manifests with changed schemas, so
+            // the next enabled-set rebuild is forced even when the config is
+            // unchanged (QA-009).
+            self.plugins_dirty = true;
         }
 
+        // The validated + serialized enabled-set is rebuilt only when the
+        // enabled inputs (id + persisted settings) or a manifest re-scan
+        // moved; identical inputs reconcile to the same host state, so the
+        // skip is behavior-preserving (QA-009).
+        let inputs: Vec<(String, HashMap<String, serde_json::Value>)> = config
+            .automation
+            .plugins
+            .iter()
+            .filter(|state| state.enabled)
+            .map(|state| (state.id.clone(), state.settings.clone()))
+            .collect();
+        // Validation + serialization (the audited QA-009 cost) reruns only
+        // when the enabled inputs or a manifest re-scan moved. apply_enabled
+        // itself stays unconditional — its spawn loop is what retries a
+        // plugin whose spawn armed a backoff, so caching it would stall
+        // those retries until the next config or discovery change.
+        let rebuild = self.plugins_dirty || self.plugin_inputs_cache.as_ref() != Some(&inputs);
+        let settings_json: Vec<String> = if rebuild {
+            let built: Vec<String> = inputs
+                .iter()
+                .map(|(id, settings)| self.validated_settings_json(id, settings))
+                .collect();
+            self.plugin_inputs_cache = Some(inputs);
+            self.plugin_settings_json_cache = Some(built.clone());
+            self.plugins_dirty = false;
+            #[cfg(test)]
+            {
+                self.plugin_rebuild_count += 1;
+            }
+            built
+        } else {
+            self.plugin_settings_json_cache
+                .as_ref()
+                .expect("a cache hit implies a prior build")
+                .clone()
+        };
         let enabled: Vec<EnabledPlugin> = config
             .automation
             .plugins
             .iter()
             .filter(|state| state.enabled)
-            .map(|state| EnabledPlugin {
-                id: state.id.clone(),
-                settings_json: self.validated_settings_json(state),
-            })
+            .map(|state| state.id.clone())
+            .zip(settings_json)
+            .map(|(id, settings_json)| EnabledPlugin { id, settings_json })
             .collect();
-        // A plugin leaving the enabled set ends its invalid-settings episode,
-        // so re-enabling it warns again instead of staying silent forever.
+        // A plugin leaving the enabled set ends its invalid-settings
+        // episode, so re-enabling it warns again instead of staying silent
+        // forever.
         let enabled_ids: HashSet<String> = enabled.iter().map(|e| e.id.clone()).collect();
         self.plugin_settings_warned.clear_except(&enabled_ids);
         self.plugins.apply_enabled(&enabled);
         self.plugins.poll();
-        // The theme seam: one call per frame with the config-resolved theme
-        // catches every application site (system dark/light switch, settings
-        // apply, config reload) — plugins subscribed to theme_changed are
-        // greeted on spawn and re-notified on change, deduped by name.
-        self.plugins.sync_theme(&config.load_theme());
+
+        // The theme seam: sync_theme runs every poll — a same-name sync also
+        // greets a (re)spawned theme-subscribed plugin — but the Theme is
+        // constructed only when the configured name changes (QA-009).
+        let theme_name = config.theme_colors.theme.clone();
+        if self
+            .theme_cache
+            .as_ref()
+            .is_none_or(|(cached, _)| *cached != theme_name)
+        {
+            let theme = config.load_theme();
+            #[cfg(test)]
+            {
+                self.theme_load_count += 1;
+            }
+            self.theme_cache = Some((theme_name, theme));
+        }
+        if let Some((_, theme)) = self.theme_cache.as_ref() {
+            self.plugins.sync_theme(theme);
+        }
+        self.plugins.output_version() != version_before
     }
 
     /// Reconcile plugin-event observer registrations against the window's
@@ -213,26 +273,30 @@ impl StatusBarUI {
 
     /// Persisted settings serialized as the one argv JSON string, validated
     /// against the discovered manifest's schema. Invalid persisted values
-    /// warn (once per episode — this runs every frame) and fall back to the
+    /// warn (once per episode — this runs per rebuild) and fall back to the
     /// schema defaults rather than blocking the plugin; an undiscovered
     /// plugin's settings pass through untouched (the host warns on apply).
-    fn validated_settings_json(&mut self, state: &crate::config::PluginStateConfig) -> String {
+    fn validated_settings_json(
+        &mut self,
+        id: &str,
+        settings: &HashMap<String, serde_json::Value>,
+    ) -> String {
         let schema: &[SettingSchemaEntry] = self
             .plugins
-            .discovered(&state.id)
+            .discovered(id)
             .and_then(|found| found.manifest.status_bar_widget.as_ref())
             .map(|widget| widget.schema.as_slice())
             .unwrap_or(&[]);
-        let settings = match validate_settings(schema, &state.settings) {
+        let settings = match validate_settings(schema, settings) {
             Ok(valid) => {
-                self.plugin_settings_warned.clear(&state.id);
+                self.plugin_settings_warned.clear(id);
                 valid
             }
             Err(reason) => {
-                if self.plugin_settings_warned.should_warn(&state.id) {
+                if self.plugin_settings_warned.should_warn(id) {
                     log::warn!(
                         "plugin '{}' has invalid persisted settings ({}); using schema defaults",
-                        state.id,
+                        id,
                         reason
                     );
                 }
@@ -251,5 +315,55 @@ impl StatusBarUI {
         &mut self,
     ) -> Vec<par_term_scripting::plugin_manager::PluginCrashCap> {
         self.plugins.drain_crash_caps()
+    }
+}
+
+#[cfg(test)]
+mod upkeep_cache_tests {
+    use super::*;
+    use crate::config::PluginStateConfig;
+
+    /// QA-009: identical enabled inputs skip the validate/serialize rebuild,
+    /// settings changes force it, and the theme is constructed only when the
+    /// configured name changes while sync_theme still runs per poll.
+    #[test]
+    fn update_plugins_caches_inputs_and_theme() {
+        let mut ui = StatusBarUI::new();
+        let config_with = |value: &str| -> Config {
+            let mut config = Config::default();
+            config.automation.plugins = vec![PluginStateConfig {
+                id: "demo".to_string(),
+                enabled: true,
+                settings: HashMap::from([(
+                    "threshold".to_string(),
+                    serde_json::Value::String(value.to_string()),
+                )]),
+                section: None,
+            }];
+            config
+        };
+
+        let config = config_with("1");
+        let _ = ui.update_plugins(&config);
+        assert_eq!(ui.plugin_rebuild_count, 1, "first poll rebuilds");
+        assert_eq!(ui.theme_load_count, 1, "theme built on first poll");
+
+        // Identical config: neither cache rebuilds.
+        let _ = ui.update_plugins(&config);
+        assert_eq!(ui.plugin_rebuild_count, 1);
+        assert_eq!(ui.theme_load_count, 1, "same theme name is not rebuilt");
+
+        // A settings change forces the plugin rebuild only.
+        let changed = config_with("2");
+        let _ = ui.update_plugins(&changed);
+        assert_eq!(ui.plugin_rebuild_count, 2);
+        assert_eq!(ui.theme_load_count, 1);
+
+        // A theme change forces the theme rebuild only.
+        let mut themed = changed.clone();
+        themed.theme_colors.theme = "Dracula".to_string();
+        let _ = ui.update_plugins(&themed);
+        assert_eq!(ui.plugin_rebuild_count, 2);
+        assert_eq!(ui.theme_load_count, 2);
     }
 }

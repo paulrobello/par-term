@@ -22,6 +22,8 @@ pub(crate) enum AppEvent {
     UiTestStep(ui_test::UiTestStep),
     /// The script ran out; write the report and exit.
     UiTestFinish,
+    /// A workflow posted a UI request or completed.
+    WorkflowReady(winit::window::WindowId),
 }
 
 pub(crate) mod display_recovery;
@@ -77,13 +79,15 @@ impl App {
         }
 
         // Apply config log level (unless CLI --log-level was specified).
-        // The record must precede the apply: with the default config
-        // (`log_level: off`) the level drops below Info here, and a record
-        // emitted after it would be silently dropped — leaving the log with
-        // no hint that logging was turned down by config.
-        if runtime_options.log_level.is_none() {
+        // The record must precede the apply: the default config (`Warn`)
+        // drops the level below Info here, and a record emitted after it
+        // would be silently dropped — leaving the log with no hint that
+        // logging was turned down by config.
+        if let Some(level) =
+            crate::debug::config_log_level(runtime_options.log_level, config.log_level)
+        {
             log::info!("Config log level: {}", config.log_level.display_name());
-            crate::debug::set_log_level(config.log_level.to_level_filter());
+            crate::debug::set_log_level(level);
         }
 
         Ok(Self {
@@ -132,6 +136,8 @@ impl App {
         let mut window_manager =
             WindowManager::new(self.config, self.runtime, self.runtime_options);
 
+        window_manager.workflow_proxy =
+            Some(Arc::new(std::sync::Mutex::new(event_loop.create_proxy())));
         event_loop.run_app(&mut window_manager)?;
 
         Ok(())

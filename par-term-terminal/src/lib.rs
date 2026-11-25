@@ -26,6 +26,8 @@ pub use terminal::BudgetRefusal;
 pub use terminal::ShellLifecycleEvent;
 pub use terminal::TerminalManager;
 pub use terminal::coprocess_env;
+pub use terminal::processes::ChildProcessSnapshot;
+pub use terminal::snapshot::TerminalFrameSnapshot;
 
 // Re-export types from core that are part of our public API
 pub use par_term_emu_core_rust::terminal::{ClipboardEntry, ClipboardSlot, HyperlinkInfo};

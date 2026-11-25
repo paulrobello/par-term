@@ -2,7 +2,61 @@
 //!
 //! Split from `terminal/mod.rs` for the repo's 800-line production ceiling.
 
+use std::collections::HashMap;
+
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+
 use super::TerminalManager;
+
+/// A reusable OS process snapshot: executable names grouped by parent PID
+/// (ARC-013). One holder refreshes the whole table per cycle instead of
+/// building a fresh `System` per pane, and consumers look their shell's
+/// children up without touching the table again.
+#[derive(Default)]
+pub struct ChildProcessSnapshot {
+    system: Option<System>,
+    children: HashMap<u32, Vec<String>>,
+}
+
+impl ChildProcessSnapshot {
+    /// Refresh the OS process table and rebuild the parent-to-children map.
+    ///
+    /// Keeps only what [`TerminalManager::get_running_child_processes`]
+    /// needed: process names and parent links, nothing else refreshed.
+    pub fn refresh(&mut self) {
+        if self.system.is_none() {
+            let Ok(system) = System::new_with_specifics(
+                RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
+            ) else {
+                return;
+            };
+            self.system = Some(system);
+        }
+        let Some(system) = self.system.as_mut() else {
+            return;
+        };
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        self.children.clear();
+        for process in system.processes().values() {
+            if let (Some(parent), Some(name)) = (process.parent(), process.name().to_str()) {
+                self.children
+                    .entry(parent.as_u32())
+                    .or_default()
+                    .push(name.to_owned());
+            }
+        }
+    }
+
+    /// The live child names of `parent` from the last refresh, or an empty
+    /// slice when the parent is gone from the table.
+    pub fn children(&self, parent: u32) -> &[String] {
+        self.children.get(&parent).map_or(&[], Vec::as_slice)
+    }
+}
 
 impl TerminalManager {
     /// Return names of child processes running under the shell, using the OS
@@ -17,7 +71,7 @@ impl TerminalManager {
             None => return Vec::new(),
         };
 
-        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+        use sysinfo::Pid;
 
         let Ok(mut sys) = System::new_with_specifics(
             RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),

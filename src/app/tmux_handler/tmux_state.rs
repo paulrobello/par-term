@@ -48,6 +48,20 @@ pub(crate) trait TmuxTransport {
     fn send_command_no_wait(&self, command: &str) -> std::io::Result<()> {
         self.send_command(command).map(|_| ())
     }
+    /// Queue a reply-needing command to run off the event loop (QA-015):
+    /// the reply arrives on the returned one-shot receiver, which the
+    /// caller polls in a later drain — the event loop thread never waits
+    /// on the daemon for it. The default runs the command inline now and
+    /// hands back the already-filled receiver, so transports without a
+    /// send worker still answer.
+    fn send_command_deferred(
+        &self,
+        command: &str,
+    ) -> std::io::Result<std::sync::mpsc::Receiver<std::io::Result<Vec<String>>>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send(self.send_command(command));
+        Ok(rx)
+    }
     /// Run one par-mux command whose ok reply carries a body (adopt-pane's
     /// classification): the body plus the reply's ok (`%end`) vs error
     /// (`%error`) close — the split `send_command`'s empty-body-means-ok
@@ -69,12 +83,13 @@ pub(crate) trait TmuxTransport {
         None
     }
     /// Queue `job` to run off the event loop; its result comes back through
-    /// [`TmuxTransport::take_job_results`]. `false` when the transport has
-    /// no worker to run it (test doubles, a worker already gone, a full
-    /// queue) — the caller then skips the work.
+    /// [`TmuxTransport::take_job_results`]. `Err(job)` hands the job back
+    /// when the transport has no worker to run it (test doubles, a worker
+    /// already gone, a full queue) — the caller skips the work, and a
+    /// caller carrying a completion surfaces the refusal instead.
     #[cfg(feature = "mux")]
-    fn submit_job(&self, _job: MuxJob) -> bool {
-        false
+    fn submit_job(&self, job: MuxJob) -> Result<(), MuxJob> {
+        Err(job)
     }
     /// Results of jobs finished since the last call, in completion order.
     #[cfg(feature = "mux")]
@@ -107,6 +122,15 @@ pub(crate) enum MuxJob {
         pane: TmuxPaneId,
         path: std::path::PathBuf,
         file_name: String,
+    },
+    /// One reply-needing command whose reply a drain-side completion
+    /// applies (QA-015): the worker runs the query and waits out the
+    /// daemon's reply — the event loop never does. The completion runs on
+    /// the event loop when the drained result lands, even on a quiet
+    /// connection.
+    Query {
+        command: String,
+        complete: DeferredMuxCompletion,
     },
 }
 
@@ -153,7 +177,19 @@ pub(crate) enum MuxJobResult {
         path: std::path::PathBuf,
         result: std::io::Result<String>,
     },
+    /// A deferred query's reply (QA-015), handed to its completion on the
+    /// event loop by the drain's job-result applier.
+    Reply {
+        command: String,
+        complete: DeferredMuxCompletion,
+        result: std::io::Result<Vec<String>>,
+    },
 }
+
+#[cfg(feature = "mux")]
+pub(crate) type DeferredMuxCompletion = Box<
+    dyn FnOnce(&mut crate::app::window_state::WindowState, &std::io::Result<Vec<String>>) + Send,
+>;
 
 /// One pane's landed `refresh-client` seed: the screen part as reply
 /// lines, and the seed's graphics placements re-encoded as synthetic OSC
@@ -319,6 +355,24 @@ pub(crate) struct TmuxState {
     /// applied — keeps the event loop polling until they land.
     #[cfg(feature = "mux")]
     pub(crate) mux_discoveries_in_flight: u32,
+    /// Deferred reply-needing queries (`MuxJob::Query`, QA-015) on the send
+    /// worker whose replies the drain has not applied yet — the same
+    /// keeps-the-loop-polling counter the discoveries use, so completions
+    /// land even when the daemon sends nothing else.
+    #[cfg(feature = "mux")]
+    pub(crate) mux_queries_in_flight: usize,
+    /// The displayed-session resolver (`follow_displayed_mux_session`'s
+    /// fresh `list-sessions`, QA-015) returning the session row to attach
+    /// to: the connect can wait out a slow daemon, so it runs on its own
+    /// thread and the drain collects the row.
+    #[cfg(feature = "mux")]
+    pub(crate) pending_mux_follow_row:
+        Option<std::sync::mpsc::Receiver<Option<crate::session_picker_mux::MuxSessionRow>>>,
+    /// Set when a deferred completion ended the mux view (the gone-session
+    /// probe's verdict): the drain stops processing the rest of its batch —
+    /// the early return the inline verdict path performed mid-drain.
+    #[cfg(feature = "mux")]
+    pub(crate) mux_deferred_view_end: bool,
     /// Cached par-mux agent roster (A2b task 1): the single owner of
     /// agent state on the app side — filled by `list-agents` on
     /// attach/reattach, updated by `%agent-state-changed` pushes, read by
@@ -326,11 +380,13 @@ pub(crate) struct TmuxState {
     /// its types live in the feature-gated client crate.
     #[cfg(feature = "mux")]
     pub(crate) agent_roster: super::notifications::agent_roster::AgentRoster,
-    /// The local-pane agent detector (throttle + in-flight scan receiver).
-    /// Companion to `agent_roster`'s synthetic local namespace; exists only
-    /// under the `mux` feature for the same reason.
+    /// A queued telemetry `list-agents` re-fetch awaiting its worker reply
+    /// (QA-015). The push handler used to run the query inline on the event
+    /// loop; the drain phase polls this one-shot instead, and the roster
+    /// refill lands one frame later.
     #[cfg(feature = "mux")]
-    pub(crate) local_roster_detector: super::notifications::local_roster::LocalRosterDetector,
+    pub(crate) pending_agent_roster:
+        Option<std::sync::mpsc::Receiver<std::io::Result<Vec<String>>>>,
     /// In-flight profile-open attach: a worker thread runs the daemon
     /// connect/spawn (the core retries the socket for up to 10s — far too
     /// long to block the event loop), and `poll_mux_attach` completes the
@@ -469,9 +525,15 @@ impl TmuxState {
             #[cfg(feature = "mux")]
             mux_discoveries_in_flight: 0,
             #[cfg(feature = "mux")]
+            mux_queries_in_flight: 0,
+            #[cfg(feature = "mux")]
+            pending_mux_follow_row: None,
+            #[cfg(feature = "mux")]
+            mux_deferred_view_end: false,
+            #[cfg(feature = "mux")]
             agent_roster: super::notifications::agent_roster::AgentRoster::new(),
             #[cfg(feature = "mux")]
-            local_roster_detector: super::notifications::local_roster::LocalRosterDetector::new(),
+            pending_agent_roster: None,
             #[cfg(feature = "mux")]
             mux_attach_pending: None,
             #[cfg(feature = "mux")]
@@ -506,13 +568,21 @@ impl TmuxState {
 
     /// Drop off-loop seed bookkeeping with the view it belonged to (detach,
     /// session end): a seed landing afterwards finds no count and is
-    /// discarded, and held output never outlives its session.
+    /// discarded, and held output never outlives its session. The deferred
+    /// queries (QA-015) are the same per-connection in-flight work: the
+    /// counter drops with the view, and a reply whose transport is gone
+    /// dies with the transport's own result channel.
     #[cfg(feature = "mux")]
     pub(crate) fn clear_mux_seed_holds(&mut self) {
         self.mux_seeds_in_flight.clear();
         self.mux_held_output.clear();
         self.mux_output_backlog.clear();
         self.mux_discoveries_in_flight = 0;
+        self.mux_queries_in_flight = 0;
+        self.pending_mux_follow_row = None;
+        self.pending_agent_roster = None;
+        self.mux_mode_probes_in_flight = 0;
+        self.mux_deferred_view_end = false;
     }
 
     /// Whether off-loop daemon work is outstanding: the event loop must
@@ -522,7 +592,10 @@ impl TmuxState {
         self.transport.is_some()
             && (!self.mux_seeds_in_flight.is_empty()
                 || self.mux_discoveries_in_flight > 0
-                || self.mux_mode_probes_in_flight > 0)
+                || self.mux_mode_probes_in_flight > 0
+                || self.mux_queries_in_flight > 0
+                || self.pending_mux_follow_row.is_some()
+                || self.pending_agent_roster.is_some())
     }
 
     /// UX.md T8: whether the attached control session is par-mux. Only
@@ -639,7 +712,7 @@ impl TmuxState {
         let Some(transport) = &self.transport else {
             return;
         };
-        if transport.submit_job(MuxJob::PaneModes(fresh)) {
+        if transport.submit_job(MuxJob::PaneModes(fresh)).is_ok() {
             self.mux_mode_probes_in_flight += 1;
         } else {
             log::warn!("par-mux: could not queue reflow-mode probe");

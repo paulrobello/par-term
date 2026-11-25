@@ -15,9 +15,12 @@ mod types;
 mod upload;
 
 pub(crate) use overlay::render_file_transfer_overlay;
-pub(crate) use types::{
-    FileTransferState, PendingSave, PendingUpload, RecentTransfer, TransferInfo,
-};
+pub(crate) use types::{FileTransferState, PendingSave, RecentTransfer, TransferInfo};
+// The upload type is re-exported for the poll-task gate's unit tests
+// (QA-006); production readers touch `ActiveUpload` through
+// `file_transfer_state.active_uploads`.
+#[cfg(test)]
+pub(crate) use types::ActiveUpload;
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -39,6 +42,14 @@ const SAVE_DIALOG_DELAY_MS: u64 = 750;
 
 /// How long to show completed transfers in the overlay (seconds).
 const RECENT_TRANSFER_DISPLAY_SECS: u64 = 3;
+
+/// Minimum interval between polls of the core's transfer lists (SEC-010).
+/// The core's `get_active_transfers` and `get_completed_transfers`
+/// deep-clone every transfer payload, so this poll ran a full payload copy
+/// per event-loop iteration for the duration of a transfer. 100 ms keeps
+/// the overlay progress visibly smooth; the dialog-processing tail below
+/// inherits the same cadence, which adds at most one interval of latency.
+const TRANSFER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Format a byte count as a human-readable string
 pub(super) fn format_bytes(bytes: usize) -> String {
@@ -106,6 +117,17 @@ impl WindowState {
     /// - Track background upload progress
     /// - Process pending save/upload dialogs
     pub(crate) fn check_file_transfers(&mut self) {
+        // SEC-010: the core's transfer accessors deep-clone every payload, so
+        // iteration-rate polling copied whole transfers at frame rate. Poll at
+        // most once per interval instead; the overlay stays smooth and dialog
+        // opening gains at most one interval of latency.
+        if let Some(last) = self.file_transfer_state.last_core_poll
+            && last.elapsed() < TRANSFER_POLL_INTERVAL
+        {
+            return;
+        }
+        self.file_transfer_state.last_core_poll = Some(std::time::Instant::now());
+
         let tab = if let Some(t) = self.tab_manager.active_tab() {
             t
         } else {
@@ -127,7 +149,10 @@ impl WindowState {
                 .active_transfers
                 .extend(active.iter().map(transfer_to_info));
 
-            // 2. Check for completed downloads
+            // 2+3. One pass over the completed ring serves both the
+            // completed-download scan and the failed-transfer scan. The
+            // second get_completed_transfers() call this replaces
+            // deep-cloned the ring a second time every iteration (SEC-010).
             let completed = term.get_completed_transfers();
             let completed_ids: Vec<u64> = completed
                 .iter()
@@ -136,6 +161,16 @@ impl WindowState {
                         && ft.status == TransferStatus::Completed
                 })
                 .map(|ft| ft.id)
+                .collect();
+            let failed: Vec<(u64, String)> = completed
+                .iter()
+                .filter_map(|ft| {
+                    if let TransferStatus::Failed(reason) = &ft.status {
+                        Some((ft.id, reason.clone()))
+                    } else {
+                        None
+                    }
+                })
                 .collect();
 
             // Drop the lock before taking completed transfers (needs &self not &mut)
@@ -187,12 +222,31 @@ impl WindowState {
                         ft.data.len()
                     );
                     let size = ft.data.len();
-                    self.file_transfer_state
-                        .pending_saves
-                        .push_back(PendingSave {
-                            filename: filename.clone(),
-                            data: ft.data,
-                        });
+                    // SEC-015: charge the payload against the frontend
+                    // budget. Past the caps the payload is dropped and the
+                    // remote must resend, so queued memory stays bounded
+                    // no matter what the remote streams.
+                    if let Err(reason) = self.file_transfer_state.queue_pending_save(PendingSave {
+                        filename: filename.clone(),
+                        data: ft.data,
+                    }) {
+                        crate::debug_info!(
+                            "FILE_TRANSFER",
+                            "download dropped before its save dialog: {} ({})",
+                            filename,
+                            reason
+                        );
+                        self.deliver_notification(
+                            "Download Dropped",
+                            &format!(
+                                "Dropped '{}' ({}): {}",
+                                filename,
+                                format_bytes(size),
+                                reason
+                            ),
+                        );
+                        continue;
+                    }
                     self.file_transfer_state
                         .recent_transfers
                         .push(RecentTransfer {
@@ -209,47 +263,29 @@ impl WindowState {
                 }
             }
 
-            // 3. Check for failed transfers and notify
-            // try_lock: intentional — checking for failed transfers in a spawned async task.
-            // On miss: failure detection is deferred to the next poll iteration. No data lost.
-            if let Ok(term) = terminal_arc.try_read() {
-                let failed: Vec<(u64, String)> = term
-                    .get_completed_transfers()
-                    .iter()
-                    .filter_map(|ft| {
-                        if let TransferStatus::Failed(reason) = &ft.status {
-                            Some((ft.id, reason.clone()))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-
-                // Take failed transfers to consume them
-                drop(term);
-                for (id, reason) in &failed {
-                    // QA-026: the notification belongs inside the same gate that
-                    // consumes the transfer. A `try_read()` miss — or an entry a
-                    // concurrent path already took — leaves the failure in the
-                    // core's completed list, so notifying unconditionally re-fires
-                    // for the same failure on the next poll, and the next. There is
-                    // no dedupe in `deliver_notification`, and this runs once per
-                    // event-loop iteration, so the symptom is a desktop-notification
-                    // storm at frame rate (plus an overlay timer that never expires,
-                    // because `last_completion_time` is refreshed each repeat) —
-                    // not a single duplicate.
-                    let consumed = terminal_arc
-                        .try_read()
-                        .is_ok_and(|term| term.take_completed_transfer(*id).is_some());
-                    if !consumed {
-                        continue;
-                    }
-                    self.deliver_notification(
-                        "File Transfer Failed",
-                        &format!("Transfer failed: {}", reason),
-                    );
-                    self.file_transfer_state.last_completion_time = Some(std::time::Instant::now());
+            // 3. Notify for failed transfers (scan shared with step 2 above).
+            for (id, reason) in &failed {
+                // QA-026: the notification belongs inside the same gate that
+                // consumes the transfer. A `try_read()` miss — or an entry a
+                // concurrent path already took — leaves the failure in the
+                // core's completed list, so notifying unconditionally re-fires
+                // for the same failure on the next poll, and the next. There is
+                // no dedupe in `deliver_notification`, and this runs once per
+                // event-loop iteration, so the symptom is a desktop-notification
+                // storm at frame rate (plus an overlay timer that never expires,
+                // because `last_completion_time` is refreshed each repeat) —
+                // not a single duplicate.
+                let consumed = terminal_arc
+                    .try_read()
+                    .is_ok_and(|term| term.take_completed_transfer(*id).is_some());
+                if !consumed {
+                    continue;
                 }
+                self.deliver_notification(
+                    "File Transfer Failed",
+                    &format!("Transfer failed: {}", reason),
+                );
+                self.file_transfer_state.last_completion_time = Some(std::time::Instant::now());
             }
 
             // 4. Poll for upload requests
@@ -258,9 +294,16 @@ impl WindowState {
             if let Ok(term) = terminal_arc.try_read() {
                 let upload_requests = term.poll_upload_requests();
                 for _format in upload_requests {
-                    self.file_transfer_state
-                        .pending_uploads
-                        .push_back(PendingUpload {});
+                    // SEC-015: cap the picker queue so a remote cannot stack
+                    // file pickers the user never asked for.
+                    if let Err(reason) = self.file_transfer_state.queue_pending_upload() {
+                        crate::debug_info!("FILE_TRANSFER", "upload request dropped: {}", reason);
+                        self.deliver_notification(
+                            "Upload Request Dropped",
+                            &format!("Remote upload request refused: {}", reason),
+                        );
+                        continue;
+                    }
                     self.deliver_notification(
                         "Upload Requested",
                         "Remote application is requesting a file upload",
@@ -293,7 +336,7 @@ impl WindowState {
                     });
 
             if save_ready {
-                if let Some(pending) = self.file_transfer_state.pending_saves.pop_front() {
+                if let Some(pending) = self.file_transfer_state.pop_pending_save() {
                     self.process_save_dialog(pending);
                     // Refresh recent transfer timers so overlay stays visible
                     // after the blocking dialog returns

@@ -2,7 +2,7 @@
 //! daemon: the reattach replay, the version handshake, the off-loop attach
 //! worker, the self-attach guard, and restored-session placeholders.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{

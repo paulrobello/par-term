@@ -71,6 +71,9 @@ impl TerminalManager {
     pub fn spawn_shell(&mut self) -> Result<()> {
         log::info!("Spawning shell in PTY");
         let mut pty = self.pty_session.lock();
+        if !pty.is_running() {
+            self.input_queue.invalidate();
+        }
         pty.spawn_shell().map_err(TerminalError::Spawn)?;
         Ok(())
     }
@@ -85,6 +88,9 @@ impl TerminalManager {
     pub fn spawn_custom_shell(&mut self, command: &str) -> Result<()> {
         log::info!("Spawning custom shell: {}", command);
         let mut pty = self.pty_session.lock();
+        if !pty.is_running() {
+            self.input_queue.invalidate();
+        }
         let args: Vec<&str> = Vec::new();
         pty.spawn(command, &args).map_err(TerminalError::Spawn)?;
         Ok(())
@@ -100,6 +106,9 @@ impl TerminalManager {
     pub fn spawn_custom_shell_with_args(&mut self, command: &str, args: &[String]) -> Result<()> {
         log::info!("Spawning custom shell: {} with args: {:?}", command, args);
         let mut pty = self.pty_session.lock();
+        if !pty.is_running() {
+            self.input_queue.invalidate();
+        }
         let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         pty.spawn(command, &args_refs)
             .map_err(TerminalError::Spawn)?;
@@ -124,6 +133,9 @@ impl TerminalManager {
             env_vars
         );
         let mut pty = self.pty_session.lock();
+        if !pty.is_running() {
+            self.input_queue.invalidate();
+        }
         pty.spawn_shell_with_env(env_vars, working_dir)
             .map_err(TerminalError::Spawn)
     }
@@ -154,6 +166,9 @@ impl TerminalManager {
             .unwrap_or_default();
 
         let mut pty = self.pty_session.lock();
+        if !pty.is_running() {
+            self.input_queue.invalidate();
+        }
         pty.spawn_with_env(command, &args_refs, env_vars, working_dir)
             .map_err(TerminalError::Spawn)
     }
@@ -213,6 +228,8 @@ impl TerminalManager {
         // mux surface (see Cargo.toml's feature note).
         #[cfg(feature = "mux")]
         pty.mark_updated();
+        self.notification_input_pending
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Process daemon-fed output with the per-chunk pipeline the PTY reader
@@ -251,6 +268,8 @@ impl TerminalManager {
         dispatch_batch.deliver();
         #[cfg(feature = "mux")]
         pty.mark_updated();
+        self.notification_input_pending
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Paste text to the terminal with proper bracketed paste handling.

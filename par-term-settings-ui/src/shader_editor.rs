@@ -6,7 +6,7 @@ use egui::{Color32, Context, Frame, Window, epaint::Shadow};
 use super::{SettingsUI, ShaderEditorResult};
 
 /// Draw the compilation-error panel shared by the background and cursor shader
-/// editors (AUDIT.md ARC-005). Clears `error` when Dismiss is clicked.
+/// editors. Clears `error` when Dismiss is clicked.
 pub(super) fn show_shader_error_panel(
     ui: &mut egui::Ui,
     error: &mut Option<String>,

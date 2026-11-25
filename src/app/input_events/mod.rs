@@ -33,5 +33,26 @@ pub(crate) mod keybinding_helpers;
 pub(crate) mod keybinding_view_actions;
 mod pane_actions;
 mod profile_actions;
-mod snippet_actions;
+pub(crate) mod snippet_actions;
 mod tab_nav_actions;
+
+pub(crate) fn queue_terminal_input(
+    terminal: &tokio::sync::RwLock<par_term_terminal::TerminalManager>,
+    bytes: Vec<u8>,
+) -> std::io::Result<()> {
+    terminal
+        .try_read()
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::WouldBlock, "terminal is busy"))?
+        .enqueue_input(bytes)
+}
+
+pub(crate) fn queue_terminal_paste(
+    terminal: &tokio::sync::RwLock<par_term_terminal::TerminalManager>,
+    text: String,
+    delay_ms: u64,
+) -> std::io::Result<()> {
+    terminal
+        .try_read()
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::WouldBlock, "terminal is busy"))?
+        .enqueue_paste(text, delay_ms)
+}

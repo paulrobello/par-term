@@ -26,6 +26,11 @@ impl Renderer {
         self.cell_renderer.cell_height()
     }
 
+    /// Time spent building pane instance buffers in the current frame.
+    pub fn pane_instance_build_time(&self) -> std::time::Duration {
+        self.cell_renderer.pane_instance_build_time()
+    }
+
     /// Get window padding in physical pixels (scaled by DPI)
     pub fn window_padding(&self) -> f32 {
         self.cell_renderer.window_padding()

@@ -181,7 +181,7 @@ pub(crate) fn quiesce(ws: &mut WindowState) {
 /// caller must have no other job in flight (its result would be taken).
 pub(crate) fn drain_send_worker(transport: &dyn TmuxTransport) {
     assert!(
-        transport.submit_job(MuxJob::SeedPanes(Vec::new())),
+        transport.submit_job(MuxJob::SeedPanes(Vec::new())).is_ok(),
         "the barrier job is queued"
     );
     let mut results = Vec::new();
@@ -194,16 +194,21 @@ pub(crate) fn drain_send_worker(transport: &dyn TmuxTransport) {
     // ENH-045: layout adoption queues a fire-once PaneModes probe per new
     // pane, and its result can land in the same take as the barrier (the
     // probe ran FIFO ahead of it) or trail it in the channel (an earlier
-    // take may return it before the barrier arrives). It carries no
-    // barrier relevance, so partition it out; everything else still
-    // fails the only-the-barrier assertion.
-    let (reflow_probes, barrier_results): (Vec<_>, Vec<_>) = results
-        .into_iter()
-        .partition(|result| matches!(result, MuxJobResult::PaneModes(_)));
+    // take may return it before the barrier arrives). QA-015 deferred
+    // replies are the same class: their completions run on the event loop,
+    // not here, and a reply can trail the barrier in the channel. Both
+    // carry no barrier relevance, so partition them out; everything else
+    // still fails the only-the-barrier assertion.
+    let (irrelevant, barrier_results): (Vec<_>, Vec<_>) = results.into_iter().partition(|result| {
+        matches!(
+            result,
+            MuxJobResult::PaneModes(_) | MuxJobResult::Reply { .. }
+        )
+    });
     assert!(
         matches!(barrier_results.as_slice(), [MuxJobResult::PaneSeeds(seeds)] if seeds.is_empty()),
-        "only the barrier was in flight ({} probe + {} other results)",
-        reflow_probes.len(),
+        "only the barrier was in flight ({} irrelevant + {} other results)",
+        irrelevant.len(),
         barrier_results.len()
     );
 }

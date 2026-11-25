@@ -33,7 +33,7 @@
 //! harder to extend as the widget set grows. A future improvement could introduce
 //! a `StatusBarWidget` trait and a registry (e.g., `HashMap<WidgetId, Box<dyn StatusBarWidget>>`)
 //! so that third-party or plugin-style widgets can be registered without modifying
-//! the central dispatch function. This is tracked as ARC-009 in AUDIT.md.
+//! the central dispatch function.
 
 pub mod disk_monitor;
 pub mod fit;
@@ -43,9 +43,12 @@ pub mod system_monitor;
 pub mod widgets;
 
 #[cfg(test)]
+mod poller_pause_tests;
+#[cfg(test)]
 mod widget_click_tests;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::agent_usage::store::UsageStore;
@@ -83,12 +86,18 @@ pub struct StatusBarUI {
     disk_monitor: DiskMonitor,
     /// Git branch poller.
     git_poller: GitBranchPoller,
+    /// Set while the bar is hidden or disabled: the background pollers serve
+    /// only the bar, so they are paused until the next visible frame (ARC-014).
+    bar_pollers_paused: AtomicBool,
     /// Timestamp of the last mouse activity (for auto-hide).
     last_mouse_activity: Instant,
     /// Whether the status bar is currently visible.
     visible: bool,
     /// Last valid time format string (for fallback when user is mid-edit).
     last_valid_time_format: String,
+    /// The configured format the validation last ran against; validation
+    /// re-runs only when this differs (QA-008).
+    last_checked_time_format: Option<String>,
     /// Available update version (set by WindowManager when update is detected)
     pub update_available_version: Option<String>,
     /// Agent-roster summary line for the status-bar widget (A2b task 2),
@@ -126,6 +135,30 @@ pub struct StatusBarUI {
         (String, crate::tab::TabId, Option<crate::pane::PaneId>),
         par_term_emu_core_rust::observer::ObserverId,
     >,
+    /// The enabled-plugin inputs the host was last reconciled against, keyed
+    /// for change detection so the per-poll settings validation and JSON
+    /// serialization runs only when the config or a manifest rescan moved
+    /// (QA-009). `apply_enabled` itself stays unconditional — its spawn loop
+    /// is what retries a plugin whose spawn armed a backoff.
+    plugin_inputs_cache: Option<Vec<(String, HashMap<String, serde_json::Value>)>>,
+    /// The validated + serialized settings argv strings, index-aligned with
+    /// [`StatusBarUI::plugin_inputs_cache`]; reused on cache hits so a poll
+    /// neither validates against the schema nor serializes (QA-009).
+    plugin_settings_json_cache: Option<Vec<String>>,
+    /// Set by a manifest re-scan: schemas may have changed, so the next
+    /// [`StatusBarUI::update_plugins`] revalidates even when the config is
+    /// unchanged (QA-009).
+    plugins_dirty: bool,
+    /// The last config-resolved theme, cached by theme name. `sync_theme`
+    /// still runs every poll (it greets respawned plugins) but the `Theme`
+    /// construction is skipped while the name is unchanged (QA-009).
+    theme_cache: Option<(String, par_term_config::themes::Theme)>,
+    /// How many times the plugin enabled-set was rebuilt (QA-009 cache test).
+    #[cfg(test)]
+    plugin_rebuild_count: usize,
+    /// How many times the theme was constructed (QA-009 cache test).
+    #[cfg(test)]
+    theme_load_count: usize,
 }
 
 impl StatusBarUI {
@@ -135,9 +168,11 @@ impl StatusBarUI {
             system_monitor: SystemMonitor::new(),
             disk_monitor: DiskMonitor::new(),
             git_poller: GitBranchPoller::new(),
+            bar_pollers_paused: AtomicBool::new(false),
             last_mouse_activity: Instant::now(),
             visible: true,
             last_valid_time_format: "%H:%M:%S".to_string(),
+            last_checked_time_format: None,
             update_available_version: None,
             agent_roster_summary: None,
             agent_roster_tooltip: None,
@@ -148,6 +183,14 @@ impl StatusBarUI {
             plugins_last_discovery: None,
             plugin_settings_warned: WarnOnce::default(),
             plugin_observer_ids: HashMap::new(),
+            plugin_inputs_cache: None,
+            plugin_settings_json_cache: None,
+            plugins_dirty: false,
+            theme_cache: None,
+            #[cfg(test)]
+            plugin_rebuild_count: 0,
+            #[cfg(test)]
+            theme_load_count: 0,
         }
     }
 
@@ -171,18 +214,19 @@ impl StatusBarUI {
         self.git_poller.signal_stop();
     }
 
-    /// Per-frame agent-usage upkeep: watcher events, config wiring, refresh
-    /// tick, and the optional update command.
+    /// Agent-usage upkeep: watcher events, config wiring, refresh tick, and
+    /// the optional update command.
     ///
-    /// Called unconditionally from the render pipeline every frame — NOT from
-    /// [`StatusBarUI::render`], which the caller only reaches while the status
-    /// bar is enabled. The usage panel must stay live with the bar off (it is
-    /// opened by its own action), and a watcher event arriving while the bar
-    /// is hidden must not wait for the bar to come back.
-    pub(crate) fn update_agent_usage(&mut self, config: &Config) {
+    /// Runs from the event loop's poll-task table (ARC-010), NOT from the
+    /// render pipeline: an idle window draws no frames, so frame-path upkeep
+    /// never ran there and plugin/usage output waited for an unrelated
+    /// frame. Returns whether the store's visible snapshot changed since the
+    /// call, which the poll task turns into a redraw request.
+    pub(crate) fn update_agent_usage(&mut self, config: &Config) -> bool {
         if !config.agent_usage.agent_usage_enabled {
-            return;
+            return false;
         }
+        let version_before = self.usage.version();
         self.usage.poll();
         self.usage.set_hidden(config.agent_usage.hidden_set());
         // Extra records dirs (synced from other machines) merge into the
@@ -203,11 +247,13 @@ impl StatusBarUI {
                 .agent_usage_refresh_interval_sec
                 .max(AGENT_USAGE_MIN_REFRESH.as_secs()),
         );
-        if self.usage.tick(interval) {
+        let ticked = self.usage.tick(interval);
+        if ticked {
             // The refresh interval elapsed: give the optional update
             // command its turn alongside the rescan.
             self.usage_update.trigger_if_idle();
         }
+        self.usage.version() != version_before
     }
 
     /// Compute the effective height consumed by the status bar.
@@ -221,27 +267,54 @@ impl StatusBarUI {
         }
     }
 
+    /// Record mouse activity (resets auto-hide timer).
+    pub fn on_mouse_activity(&mut self) {
+        self.last_mouse_activity = Instant::now();
+        self.visible = true;
+    }
+
+    /// Signal-only pause of every bar poller. Cheap and idempotent, so it can
+    /// run on every hidden check (`should_hide` is evaluated per frame even
+    /// when the egui pass skips the bar render entirely).
+    fn pause_bar_pollers(&self) {
+        self.bar_pollers_paused.store(true, Ordering::Relaxed);
+        self.system_monitor.signal_stop();
+        self.disk_monitor.signal_stop();
+        self.git_poller.signal_stop();
+    }
+
+    /// Resume pollers paused by [`StatusBarUI::pause_bar_pollers`] via the
+    /// normal config-driven start path. Called from the visible path of
+    /// [`StatusBarUI::render`].
+    fn resume_bar_pollers(&mut self, config: &Config) {
+        if self.bar_pollers_paused.swap(false, Ordering::Relaxed) {
+            self.sync_monitor_state(config);
+        }
+    }
+
     /// Determine whether the status bar should be hidden right now.
+    ///
+    /// Pauses the bar's background pollers while hidden (ARC-014): they feed
+    /// only the bar, and the egui pass skips [`StatusBarUI::render`]
+    /// entirely on hidden frames, so this is the only per-frame hook that
+    /// observes the hidden state.
     pub fn should_hide(&self, config: &Config, is_fullscreen: bool) -> bool {
         if !config.status_bar.status_bar_enabled {
+            self.pause_bar_pollers();
             return true;
         }
         if config.status_bar.status_bar_auto_hide_fullscreen && is_fullscreen {
+            self.pause_bar_pollers();
             return true;
         }
         if config.status_bar.status_bar_auto_hide_mouse_inactive {
             let elapsed = self.last_mouse_activity.elapsed().as_secs_f32();
             if elapsed > config.status_bar.status_bar_mouse_inactive_timeout {
+                self.pause_bar_pollers();
                 return true;
             }
         }
         false
-    }
-
-    /// Record mouse activity (resets auto-hide timer).
-    pub fn on_mouse_activity(&mut self) {
-        self.last_mouse_activity = Instant::now();
-        self.visible = true;
     }
 
     /// Start or stop the system monitor and git poller based on enabled widgets.
@@ -305,6 +378,22 @@ impl StatusBarUI {
         }
     }
 
+    /// Re-validate the configured time format only when it differs from the
+    /// last checked value (QA-008). A successful check refreshes the
+    /// known-good format; a failed one keeps the previous string so a
+    /// mid-edit typo falls back exactly as before.
+    fn note_time_format(&mut self, configured: &str) {
+        if self.last_checked_time_format.as_deref() == Some(configured) {
+            return;
+        }
+        let valid = !configured.is_empty()
+            && jiff::fmt::strtime::format(configured, &jiff::ZonedDateTime::now()).is_ok();
+        if valid {
+            self.last_valid_time_format = configured.to_string();
+        }
+        self.last_checked_time_format = Some(configured.to_string());
+    }
+
     /// Render the status bar.
     ///
     /// Returns the height consumed by the status bar (0 if hidden) and an
@@ -319,6 +408,9 @@ impl StatusBarUI {
         if !config.status_bar.status_bar_enabled || self.should_hide(config, is_fullscreen) {
             return (0.0, None);
         }
+        // First visible frame after a hidden stretch: bring the pollers back
+        // before their snapshots are read below (ARC-014).
+        self.resume_bar_pollers(config);
 
         // Update git poller cwd from active tab's path
         let cwd = if session_vars.path.is_empty() {
@@ -329,18 +421,10 @@ impl StatusBarUI {
         self.git_poller.set_cwd(cwd);
         self.disk_monitor.set_cwd(cwd);
 
-        // Validate time format — update last-known-good on success, fall back on failure
-        {
-            let valid = !config.status_bar.status_bar_time_format.is_empty()
-                && jiff::fmt::strtime::format(
-                    &config.status_bar.status_bar_time_format,
-                    &jiff::ZonedDateTime::now(),
-                )
-                .is_ok();
-            if valid {
-                self.last_valid_time_format = config.status_bar.status_bar_time_format.clone();
-            }
-        }
+        // Validate the configured time format only when it changes (QA-008):
+        // the check is a timezone-aware clock read plus a format parse per
+        // frame otherwise, for a value that only moves on settings edits.
+        self.note_time_format(config.status_bar.status_bar_time_format.as_str());
 
         // Build widget context
         let git_status = self.git_poller.status();

@@ -61,7 +61,7 @@ impl WindowState {
             let Ok(term) = terminal.try_read() else {
                 return;
             };
-            term.pointer_shape().map(|s| s.to_string())
+            term.pointer_shape()
         };
 
         let changed = requested != self.osc22_pointer_shape;

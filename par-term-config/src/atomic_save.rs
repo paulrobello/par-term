@@ -199,7 +199,11 @@ fn sync_parent_dir(path: &Path) {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
         && let Ok(dir) = fs::File::open(parent)
     {
-        let _ = dir.sync_all();
+        // Still best-effort (the rename already happened), but a failure is
+        // diagnosable: the config write may not survive a crash (QA-022).
+        if let Err(e) = dir.sync_all() {
+            log::debug!("config write: parent-dir fsync failed for {parent:?}: {e}");
+        }
     }
 }
 

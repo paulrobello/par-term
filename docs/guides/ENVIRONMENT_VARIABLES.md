@@ -1,6 +1,6 @@
 # Environment Variables Reference
 
-This document lists all environment variables recognized by par-term. Variables are grouped by function.
+This document lists the environment variables par-term reads at runtime and the test-only variables its shader harness reads. Variables are grouped by function.
 
 ## Table of Contents
 
@@ -13,6 +13,7 @@ This document lists all environment variables recognized by par-term. Variables 
 - [MCP IPC (Internal)](#mcp-ipc-internal)
 - [Mux, Agents and Commands](#mux-agents-and-commands)
 - [Git and Badge Variables](#git-and-badge-variables)
+- [Test Harness Variables (Test-Only)](#test-harness-variables-test-only)
 - [Config Variable Substitution](#config-variable-substitution)
 
 ## Overview
@@ -150,6 +151,7 @@ par-term supplies `PAR_TERM_CONFIG_UPDATE_PATH`, `PAR_TERM_SCREENSHOT_REQUEST_PA
 | `PAR_TERM_SHADER_DIAGNOSTICS_REQUEST_PATH` | `<config_dir>/.shader-diagnostics-request.json` | Path where the MCP server writes a shader diagnostics request. |
 | `PAR_TERM_SHADER_DIAGNOSTICS_RESPONSE_PATH` | `<config_dir>/.shader-diagnostics-response.json` | Path where the GUI app writes the shader diagnostics response. |
 | `PAR_TERM_MCP_AUTH_TOKEN` | unset | Opt-in per-process session auth token for the MCP server (SEC-006 hardening). Unlike the rows above, this is **not** set by par-term — operators set it on the spawned `par-term mcp-server` process. When set to a non-empty value, the server requires clients to echo it back as `_meta.parTermAuthToken` in the `initialize` handshake and rejects `tools/list` / `tools/call` (`-32001` error) until they do. When unset (the default), auth is disabled and all calls are allowed, preserving existing ACP flows. |
+| `PAR_TERM_MCP_TRACE` | unset (off) | Log full MCP protocol messages to stderr instead of summaries. Enable only for local troubleshooting. The trace can contain credentials and terminal screenshots. |
 
 > **Security:** `PAR_TERM_MCP_AUTH_TOKEN` is OPT-IN. par-term does not spawn the MCP server itself (the agent host does), so it cannot inject a token automatically. Operators who want the hardening must set this env var on the spawned `par-term mcp-server` process AND configure their agent host to forward the same value in `_meta.parTermAuthToken`. Token comparison uses constant-time comparison as defense-in-depth; the threat model is local-process access control.
 
@@ -181,6 +183,25 @@ These optional environment variables can be set by external scripts or shell int
 | `GIT_BRANCH` | (computed) | Current git branch name. If unset, par-term runs `git rev-parse --abbrev-ref HEAD` as a fallback. Used in snippet variable substitution (`${git_branch}`). |
 | `GIT_COMMIT` | (computed) | Current git commit hash (short form). If unset, par-term runs `git rev-parse --short HEAD` as a fallback. Used in snippet variable substitution (`${git_commit}`). |
 | `TTY` | — | TTY device path for the shell. Read by the badge system for display in the status line. |
+
+---
+
+## Test Harness Variables (Test-Only)
+
+These variables are read only by the bundled-shader snapshot and timing harness in `par-term-render/src/custom_shader_renderer/snapshot_tests.rs` (`#[ignore]`d tests). They have no effect on the released binaries. See [Measuring Performance](MEASURING_PERFORMANCE.md) for the bench invocation and the meanings of its output.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PAR_TERM_SHADER_SNAPSHOT_DIR` | unset | Output directory for snapshot PNGs, `diff.txt`, and `bench.txt`. |
+| `PAR_TERM_SHADER_SNAPSHOT_BASELINE` | unset | When set, compare every rendered PNG against a same-named baseline image and write a diff table to `diff.txt`. |
+| `PAR_TERM_SHADER_SNAPSHOT_BENCH` | unset | Set to a frame count to time that many frames at 2560x1600 (after 10 warm-up frames) instead of writing snapshots; results report GPU-timestamp or wall-clock median and p90 per shader to `bench.txt`. |
+| `PAR_TERM_SHADER_SNAPSHOT_ONLY` | unset | Render only the shader whose file stem matches. |
+| `PAR_TERM_SHADER_SNAPSHOT_TIME` | `1.37` | Override the `iTime` uniform; cursor, key, and command event ages shift by the same delta. |
+| `PAR_TERM_SHADER_SNAPSHOT_CURSOR_STYLE` | `block` | Cursor style for the render: `block`, `bar`, or `underline`. |
+| `PAR_TERM_SHADER_SNAPSHOT_PREVIOUS_CURSOR_STYLE` | unset | Previous cursor's style, to exercise style-change effects. |
+| `PAR_TERM_SHADER_SNAPSHOT_CURSOR_CHANGE_AGE` | pinned | Seconds since the cursor last changed. |
+| `PAR_TERM_SHADER_SNAPSHOT_CURSOR_SHADER_COLOR` | unset | Replaces the `cursor_shader_color` uniform as `r,g,b` (0-255). |
+| `PAR_TERM_SHADER_SNAPSHOT_UNIFORMS` | unset | Control overrides as `key=value,...`. |
 
 ---
 

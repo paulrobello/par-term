@@ -1,7 +1,7 @@
 //! par-mux tests that daemon pane output reaches the per-pane hooks a local tab
 //! feeds: triggers, session logging, plugin and tab-script bell events.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{attach_test, connect, socket_path, spawn_daemon};

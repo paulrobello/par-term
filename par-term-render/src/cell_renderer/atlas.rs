@@ -1,5 +1,67 @@
 use super::{CellRenderer, GlyphInfo};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+
+/// Cap on the negative glyph cache (QA-013). Failed lookups are rare, so the
+/// cap exists only to bound a pathological stream of distinct failures; at
+/// the cap the cache resets and the walk resumes for one frame per glyph.
+const FAILED_GLYPH_CACHE_CAP: usize = 256;
+
+/// Glyphs no configured font could rasterize (QA-013): a bounded set keyed
+/// by a hash of the lookup string (the full grapheme, or the base char after
+/// VS16 stripping) plus the style flags. A known-failed lookup returns
+/// `None` immediately instead of walking every fallback font per cell per
+/// frame. Cleared with the glyph cache when fonts or font settings change.
+#[derive(Default)]
+pub(crate) struct FailedGlyphCache {
+    failed: HashSet<(u64, bool, bool, bool)>,
+}
+
+impl FailedGlyphCache {
+    /// Hash the lookup identity: the string the initial font search used
+    /// (the full grapheme, or the base char when stripped to single-char
+    /// lookup) plus the style flags that steer the fallback walk.
+    fn key(
+        grapheme: &str,
+        bold: bool,
+        italic: bool,
+        force_monochrome: bool,
+    ) -> (u64, bool, bool, bool) {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        grapheme.hash(&mut hasher);
+        (hasher.finish(), bold, italic, force_monochrome)
+    }
+
+    pub(crate) fn is_failed(
+        &self,
+        grapheme: &str,
+        bold: bool,
+        italic: bool,
+        force_monochrome: bool,
+    ) -> bool {
+        self.failed
+            .contains(&Self::key(grapheme, bold, italic, force_monochrome))
+    }
+
+    /// Record a lookup that walked every fallback font and failed.
+    pub(crate) fn record(
+        &mut self,
+        grapheme: &str,
+        bold: bool,
+        italic: bool,
+        force_monochrome: bool,
+    ) {
+        if self.failed.len() >= FAILED_GLYPH_CACHE_CAP {
+            self.failed.clear();
+        }
+        self.failed
+            .insert(Self::key(grapheme, bold, italic, force_monochrome));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.failed.clear();
+    }
+}
 
 pub(crate) struct RasterizedGlyph {
     pub width: u32,
@@ -18,6 +80,7 @@ pub(crate) struct GlyphAtlas {
     pub(crate) glyph_cache: HashMap<u64, GlyphInfo>,
     pub(crate) lru_head: Option<u64>,
     pub(crate) lru_tail: Option<u64>,
+    pub(crate) generation: u64,
     pub(crate) atlas_next_x: u32,
     pub(crate) atlas_next_y: u32,
     pub(crate) atlas_row_height: u32,
@@ -25,6 +88,9 @@ pub(crate) struct GlyphAtlas {
     pub(crate) atlas_size: u32,
     /// Solid white pixel offset in atlas for geometric block rendering
     pub(crate) solid_pixel_offset: (u32, u32),
+    /// Glyphs no configured font could rasterize (QA-013); see
+    /// [`FailedGlyphCache`].
+    pub(crate) failed_glyphs: FailedGlyphCache,
 }
 
 /// Unicode ranges for symbols that should render monochromatically.
@@ -91,12 +157,17 @@ pub fn should_render_as_symbol(ch: char) -> bool {
 
 impl CellRenderer {
     pub fn clear_glyph_cache(&mut self) {
+        // Re-rasterized glyphs get new atlas slots, so cached pane builds
+        // would sample stale UVs (ARC-003).
+        self.pane_build_cache.clear();
+        self.atlas.generation = self.atlas.generation.wrapping_add(1);
         self.atlas.glyph_cache.clear();
         self.atlas.lru_head = None;
         self.atlas.lru_tail = None;
         self.atlas.atlas_next_x = 0;
         self.atlas.atlas_next_y = 0;
         self.atlas.atlas_row_height = 0;
+        self.atlas.failed_glyphs.clear();
         self.dirty_rows.fill(true);
         // Re-upload the solid white pixel for geometric block rendering
         self.upload_solid_pixel();
@@ -473,6 +544,17 @@ impl CellRenderer {
         italic: bool,
         force_monochrome: bool,
     ) -> Option<GlyphInfo> {
+        // QA-013: a lookup that failed for every configured font in a prior
+        // frame fails identically now (the walk depends only on the lookup
+        // string and the style flags), so skip straight to the placeholder.
+        if self
+            .atlas
+            .failed_glyphs
+            .is_failed(grapheme, bold, italic, force_monochrome)
+        {
+            return None;
+        }
+
         // Initial lookup: use grapheme-aware path for multi-char sequences (flags, ZWJ emoji,
         // skin-tone modifiers), unless force_monochrome has already stripped VS16 to a single char.
         let chars: Vec<char> = grapheme.chars().collect();
@@ -514,7 +596,7 @@ impl CellRenderer {
         // only exist in Apple Color Emoji — rendering them colored is better than nothing.
         // Bit 63 of the cache key distinguishes the colored-fallback entry from the monochrome
         // entry for the same (font_idx, glyph_id) pair.
-        if resolved.is_none() && force_monochrome {
+        let result = if resolved.is_none() && force_monochrome {
             let mut glyph_result2 = self.font_manager.find_glyph(base_char, bold, italic);
             loop {
                 match glyph_result2 {
@@ -538,7 +620,15 @@ impl CellRenderer {
             }
         } else {
             resolved
+        };
+
+        // QA-013: remember the full-walk failure so later frames skip it.
+        if result.is_none() {
+            self.atlas
+                .failed_glyphs
+                .record(grapheme, bold, italic, force_monochrome);
         }
+        result
     }
 }
 
@@ -613,9 +703,40 @@ fn convert_color_to_alpha_mask(image: &swash::scale::image::Image) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::convert_subpixel_mask_to_rgba;
+    use super::{FAILED_GLYPH_CACHE_CAP, FailedGlyphCache, convert_subpixel_mask_to_rgba};
     use swash::scale::{Render, ScaleContext, Source};
     use swash::zeno::Format;
+
+    #[test]
+    fn failed_glyph_cache_remembers_and_clears() {
+        let mut cache = FailedGlyphCache::default();
+        assert!(!cache.is_failed("X", false, false, false));
+
+        cache.record("X", false, false, false);
+        assert!(cache.is_failed("X", false, false, false));
+        // Style flags are part of the key: the same grapheme under a
+        // different style is not known-failed.
+        assert!(!cache.is_failed("X", true, false, false));
+        assert!(!cache.is_failed("X", false, true, false));
+        assert!(!cache.is_failed("X", false, false, true));
+
+        // Cleared when fonts or font settings change (clear_glyph_cache).
+        cache.clear();
+        assert!(!cache.is_failed("X", false, false, false));
+    }
+
+    #[test]
+    fn failed_glyph_cache_caps_at_the_bounded_size() {
+        let mut cache = FailedGlyphCache::default();
+        for i in 0..FAILED_GLYPH_CACHE_CAP {
+            cache.record(&format!("g{i}"), false, false, false);
+        }
+        assert!(cache.is_failed("g0", false, false, false));
+        // One more distinct failure resets the cache instead of growing it.
+        cache.record("overflow", false, false, false);
+        assert!(!cache.is_failed("g0", false, false, false));
+        assert!(cache.is_failed("overflow", false, false, false));
+    }
 
     #[test]
     fn subpixel_mask_uses_rgba_stride() {

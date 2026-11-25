@@ -34,6 +34,7 @@ impl CellRenderer {
         &mut self,
         p: CursorOverlayParams,
         mut bg_index: usize,
+        bg_end: usize,
     ) -> usize {
         let CursorOverlayParams {
             cursor_x0,
@@ -52,7 +53,7 @@ impl CellRenderer {
         if cursor_opacity > 0.0
             && !self.cursor.hidden_for_shader
             && self.cursor.guide_enabled
-            && bg_index < self.buffers.max_bg_instances
+            && bg_index < bg_end
         {
             let guide_x0 = content_x;
             let guide_x1 = content_x + cols as f32 * self.grid.cell_width;
@@ -71,7 +72,7 @@ impl CellRenderer {
         if cursor_opacity > 0.0
             && !self.cursor.hidden_for_shader
             && self.cursor.shadow_enabled
-            && bg_index < self.buffers.max_bg_instances
+            && bg_index < bg_end
         {
             let shadow_x0 = cursor_x0 + self.cursor.shadow_offset[0];
             let shadow_y0 = cursor_y0 + self.cursor.shadow_offset[1];
@@ -109,7 +110,7 @@ impl CellRenderer {
                 _ => None,
             };
             if let Some(inst) = overlay
-                && bg_index < self.buffers.max_bg_instances
+                && bg_index < bg_end
             {
                 self.bg_instances[bg_index] = inst;
                 bg_index += 1;
@@ -164,7 +165,7 @@ impl CellRenderer {
                 },
             ];
             for border in borders {
-                if bg_index < self.buffers.max_bg_instances {
+                if bg_index < bg_end {
                     self.bg_instances[bg_index] = border;
                     bg_index += 1;
                 }

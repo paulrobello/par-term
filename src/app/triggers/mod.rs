@@ -969,6 +969,7 @@ mod write_routing_tests {
             None,
             &ctx,
         );
+        ws.check_mux_notifications();
 
         let commands: Vec<String> = sent
             .lock()

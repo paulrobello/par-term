@@ -184,6 +184,38 @@ impl WindowState {
                         });
                     self.focus_state.needs_redraw = true;
                 }
+                AgentMessage::WriteApproval {
+                    request_id,
+                    path,
+                    content_len,
+                    preview,
+                } => {
+                    log::info!(
+                        "ACP: fs/write approval requested id={request_id} path={path} \
+                         ({content_len} bytes)"
+                    );
+                    // The write handler responds to the agent's RPC itself;
+                    // the user's click is delivered through
+                    // JsonRpcClient::complete_write_approval (SEC-001).
+                    self.overlay_ui
+                        .ai_inspector
+                        .chat
+                        .messages
+                        .push(ChatMessage::Permission {
+                            request_id,
+                            description: format!(
+                                "Agent write approval: write {} bytes to {path} \
+                                 (outside the safe write roots):\n\n{preview}",
+                                content_len
+                            ),
+                            options: vec![
+                                ("allow".to_string(), "Allow".to_string()),
+                                ("deny".to_string(), "Deny".to_string()),
+                            ],
+                            resolved: false,
+                        });
+                    self.focus_state.needs_redraw = true;
+                }
                 AgentMessage::PromptStarted => {
                     self.agent_state.agent_skill_failure_detected = false;
                     self.overlay_ui.ai_inspector.chat.mark_oldest_pending_sent();

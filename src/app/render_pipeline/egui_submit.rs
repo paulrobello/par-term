@@ -3,10 +3,12 @@
 //! `render_egui_frame` runs all egui dialogs and overlay panels for the current
 //! frame (phase 3 of the render cycle). It is split from `gpu_submit.rs` to keep
 //! that module within the 500-line target while grouping the egui-specific logic
-//! in one place.
+//! in one place. The state the egui closure reads is captured by the named
+//! functions in `egui_snapshot`.
 
 use super::agent_shader_dialog;
 use super::egui_overlays;
+use super::egui_snapshot;
 use super::plugin_overlay_render;
 use super::types::PostRenderActions;
 use crate::app::window_state::WindowState;
@@ -48,247 +50,47 @@ impl WindowState {
         } = params;
         let egui_start = std::time::Instant::now();
 
-        // Capture values for FPS overlay before closure
-        let show_fps = self.debug.show_fps_overlay;
-        let fps_value = self.debug.fps_value;
-        let frame_time_ms = if !self.debug.frame_times.is_empty() {
-            let avg = self.debug.frame_times.iter().sum::<std::time::Duration>()
-                / self.debug.frame_times.len() as u32;
-            avg.as_secs_f64() * 1000.0
-        } else {
-            0.0
-        };
-
-        // Profile variables follow the active tab even with badges off (the
-        // Profile widget reads them); the badge itself is per-tab (B60).
-        self.sync_tab_profile_variable();
-        let badge_state = self.badge_state.enabled.then(|| self.frame_badge());
-
-        // Agent-usage upkeep runs every frame regardless of the status bar's
-        // visibility — the popup panel opens by its own action and reads the
-        // same store.
-        self.status_bar_ui.update_agent_usage(&self.config.load());
-
-        // Plugin upkeep runs every frame regardless of the status bar's
-        // visibility — plugin output must keep flowing while the bar is
-        // hidden (same rule as agent usage above).
-        self.status_bar_ui.update_plugins(&self.config.load());
-
-        // A plugin whose supervisor gave up (crash-loop past the restart
-        // cap) is a triage offer, same consent surface as a crashed pane.
-        for cap in self.status_bar_ui.drain_plugin_crash_caps() {
-            let label = self
-                .crash_triage
-                .record_plugin_crash_cap(&cap)
-                .map(|offer| offer.label.clone());
-            if let Some(label) = label {
-                self.show_toast(format!(
-                    "Crash captured ({label}) — Triage in the command palette"
-                ));
-            }
-        }
-
-        // Capture session variables for status bar rendering (skip if bar is hidden)
-        let status_bar_session_vars = if self.config.load().status_bar.status_bar_enabled
-            && !self
-                .status_bar_ui
-                .should_hide(&self.config.load(), self.is_fullscreen)
-        {
-            Some(self.badge_state.variables.read().clone())
-        } else {
-            None
-        };
-
-        // Refresh the agent-roster widget lines from the mux roster cache
-        // (A2b task 2) before the egui closure uniquely borrows `*self`.
-        // Without the mux feature there is no cache and no widget content —
-        // the widget self-hides.
-        #[cfg(feature = "mux")]
-        {
-            let tmux_state = &self.tmux_state;
-            let roster = &tmux_state.agent_roster;
-            // Scope the widget to the attached session: a mapped pane is by
-            // construction one of this session's panes, so other sessions'
-            // agents and closed-but-unreconciled panes never render.
-            let visible = |pane: par_term_tmux::TmuxPaneId| tmux_state.roster_pane_visible(pane);
-            self.status_bar_ui.agent_roster_summary = roster.summary_line(&visible);
-            self.status_bar_ui.agent_roster_tooltip = roster.tooltip_text(&visible);
-        }
-        #[cfg(not(feature = "mux"))]
-        {
-            self.status_bar_ui.agent_roster_summary = None;
-            self.status_bar_ui.agent_roster_tooltip = None;
-        }
-        // Tab/pane agent badges and the session chip (UX.md V1-V3), from
-        // the same roster cache.
-        #[cfg(feature = "mux")]
-        self.refresh_tab_mux_views();
-        #[cfg(feature = "mux")]
-        let session_chip = self.session_chip();
-        #[cfg(not(feature = "mux"))]
-        let session_chip = crate::session_chip::SessionChip::default();
-
-        // Broadcast status-bar item (V5): the active tab's receivers while
-        // broadcast is on.
-        self.status_bar_ui.broadcast_receivers = self.broadcast_status_item();
-
-        // Capture values for badge insets (before egui borrow to avoid method-call borrows)
-        let badge_is_tmux = self.is_tmux_connected();
-        let badge_tmux_sb_height =
-            crate::tmux_status_bar_ui::TmuxStatusBarUI::height(&self.config.load(), badge_is_tmux);
-        let badge_custom_sb_height = self
-            .status_bar_ui
-            .height(&self.config.load(), self.is_fullscreen);
-
-        // Resolve the confirmation dialog's target tab now, for the same borrow
-        // reason as the move-tab values below: the dialog takes `&mut
-        // self.trigger_state` and the lookup reads `self.tab_manager`. Resolving
-        // per frame rather than at queue time keeps the named tab current.
-        let pending_action_target_note = self.pending_action_target_note();
-
-        // Capture move-tab context values BEFORE the egui closure so the
-        // `self.is_gateway_active()` method call (which borrows `&self`) does
-        // not conflict with the closure's unique borrow of `*self`.
-        let move_gateway_active = self.is_gateway_active();
-        let move_tab_count = self.tab_manager.tab_count();
-        let move_candidates = self.overlay_ui.move_tab_candidates.clone();
-        let context_tab_has_multiple_panes = self
-            .tab_bar_ui
-            .context_menu_tab_id()
-            .and_then(|tid| self.tab_manager.get_tab(tid))
-            .is_some_and(|tab: &crate::tab::Tab| tab.has_multiple_panes());
-        #[cfg(feature = "mux")]
-        let context_demote_refusal = self
-            .tab_bar_ui
-            .context_menu_tab_id()
-            .and_then(|tid| self.mux_demote_refusal(tid, None));
-        #[cfg(not(feature = "mux"))]
-        let context_demote_refusal = None;
-
-        // Collect pane bounds for identify overlay (before egui borrow)
-        let pane_identify_bounds: Vec<(usize, crate::pane::PaneBounds)> =
-            if self.overlay_state.pane_identify_hide_time.is_some() {
-                self.tab_manager
-                    .active_tab()
-                    .and_then(|tab| tab.pane_manager())
-                    .map(|pm| {
-                        // Tree-order index, drawn only on the visible panes:
-                        // a zoomed pane keeps the number it has unzoomed.
-                        let zoomed = pm.zoomed_pane_id();
-                        pm.all_panes()
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, pane)| zoomed.is_none_or(|z| z == pane.id))
-                            .map(|(i, pane)| (i, pane.bounds))
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-
-        // Broadcast receiver outlines (V5), resolved before the egui borrow.
-        let broadcast_outlines: Vec<crate::pane::PaneBounds> = self
-            .tab_manager
-            .active_tab()
-            .map(|tab| tab.broadcast_outline_bounds())
-            .unwrap_or_default();
-
-        // Live plugin overlays (overlay kind), cloned before the egui
-        // borrow — plugin id + last upserted scene each — plus the focused
-        // overlay's plugin id for the interactive renderer.
-        let plugin_overlays: Vec<(String, par_term_scripting::protocol::PluginOverlay)> = self
-            .status_bar_ui
-            .plugin_host()
-            .overlays()
-            .iter()
-            .map(|(id, overlay)| (id.clone(), overlay.clone()))
-            .collect();
-        let focused_overlay_plugin = self
-            .status_bar_ui
-            .plugin_host()
-            .focused_overlay()
-            .map(str::to_string);
+        // Everything the egui closure reads from outside itself is captured
+        // first: the closure borrows all of `self`.
+        let egui_snapshot::FpsOverlayInputs {
+            show: show_fps,
+            fps: fps_value,
+            frame_time_ms,
+        } = egui_snapshot::fps_overlay(self);
+        let egui_snapshot::StatusBarInputs {
+            badge: badge_state,
+            session_variables: status_bar_session_vars,
+            session_chip,
+        } = egui_snapshot::status_bars(self);
+        let egui_snapshot::BarHeights {
+            tmux_status_bar: badge_tmux_sb_height,
+            custom_status_bar: badge_custom_sb_height,
+        } = egui_snapshot::bar_heights(self);
+        let egui_snapshot::TabContext {
+            pending_action_target_note,
+            move_gateway_active,
+            move_tab_count,
+            move_candidates,
+            context_has_multiple_panes: context_tab_has_multiple_panes,
+            context_demote_refusal,
+        } = egui_snapshot::tab_context(self);
+        let egui_snapshot::PaneOutlines {
+            identify: pane_identify_bounds,
+            broadcast: broadcast_outlines,
+            hint_badges: pane_hint_badges,
+        } = egui_snapshot::pane_outlines(self);
+        let egui_snapshot::PluginOverlays {
+            overlays: plugin_overlays,
+            focused_plugin: focused_overlay_plugin,
+        } = egui_snapshot::plugin_overlays(self);
         // Widget interactions collected inside the closure; applied after it
         // through PostRenderActions (the closure cannot run host code).
         let mut overlay_interactions: Vec<super::plugin_overlay_ui::OverlayInteraction> =
             Vec::new();
-
-        // Pane-hint selection badges (before egui borrow). Letter → pane-id
-        // assignments are captured at arm time; bounds resolve live each frame
-        // so the badges track resize/split changes while the mode is armed.
-        let pane_hint_badges: Vec<egui_overlays::PaneHintBadge> =
-            if let crate::app::pane_hint_select::PaneHintSelectState::Selecting {
-                assignments,
-                typed,
-                ..
-            } = &self.pane_hint_select
-            {
-                let badges = self
-                    .tab_manager
-                    .active_tab()
-                    .and_then(|tab| tab.pane_manager())
-                    .map(|pm| {
-                        let all = pm.all_panes();
-                        // After the first of two letters, only the labels
-                        // it starts stay on screen.
-                        assignments
-                            .iter()
-                            .filter(|(label, _)| label.starts_with(typed.as_str()))
-                            .filter_map(|(label, pane_id)| {
-                                let pane = all.iter().find(|p| p.id == *pane_id)?;
-                                Some(egui_overlays::PaneHintBadge {
-                                    label: label.clone(),
-                                    bounds: pane.bounds,
-                                })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                // Badges resolve from live pane state each frame: a layout
-                // change that removed assigned panes simply drops their badges.
-                badges
-            } else {
-                Vec::new()
-            };
-
-        // Capture demote state snapshot for overlay rendering inside the egui closure.
-        // This must happen before the closure borrows `*self`.
-        let demote_snapshot: super::types::DemoteSnapshot = match &self.pane_transfer_state {
-            super::super::tab_ops::pane_transfer::PaneTransferState::Idle => {
-                super::types::DemoteSnapshot::Idle
-            }
-            super::super::tab_ops::pane_transfer::PaneTransferState::DemotePickTab { .. } => {
-                super::types::DemoteSnapshot::PickTab
-            }
-            super::super::tab_ops::pane_transfer::PaneTransferState::DemotePickPane { .. } => {
-                super::types::DemoteSnapshot::PickPane
-            }
-            super::super::tab_ops::pane_transfer::PaneTransferState::DemoteChooseDirection {
-                source_tab_id,
-                target_tab_id,
-                target_pane_id,
-            } => super::types::DemoteSnapshot::ChooseDirection {
-                source_tab_id: *source_tab_id,
-                target_tab_id: *target_tab_id,
-                target_pane_id: *target_pane_id,
-            },
-        };
-
-        // Capture pane bounds for the demote direction overlay (if applicable)
-        let demote_pane_bounds: Option<crate::pane::PaneBounds> = match demote_snapshot {
-            super::types::DemoteSnapshot::ChooseDirection {
-                target_tab_id,
-                target_pane_id,
-                ..
-            } => self
-                .tab_manager
-                .get_tab(target_tab_id)
-                .and_then(|t| t.pane_manager())
-                .and_then(|pm| pm.get_pane(target_pane_id))
-                .map(|p| p.bounds),
-            _ => None,
-        };
+        let egui_snapshot::DemoteOverlay {
+            snapshot: demote_snapshot,
+            pane_bounds: demote_pane_bounds,
+        } = egui_snapshot::demote_overlay(self);
 
         // Pane-rename submit collected inside the egui closure below; the
         // egui state borrow spans the closure, so the rename itself runs
@@ -298,30 +100,11 @@ impl WindowState {
         // refresh needs `&mut self`, so it runs after the closure.
         let mut refresh_mux_directory = false;
         let pane_hint_banner = self.pane_hint_banner();
-        // Toasts stack below the tab bar when it sits at the top (MD4).
-        let toast_top_inset = match self.config.load().tabs.tab_bar_position {
-            par_term_config::TabBarPosition::Top => self
-                .tab_bar_ui
-                .get_height(self.tab_manager.visible_tab_count(), &self.config.load()),
-            _ => 0.0,
-        };
-
-        // IME preedit overlay inputs, captured before the egui closure: the
-        // composing text and the focused cursor's rect in logical points.
-        let ime_preedit = self.overlay_state.ime_preedit.clone();
-        let ime_cursor_logical = self.focused_cursor_pixel_rect().map(|(x, y, w, h)| {
-            let scale = self
-                .window
-                .as_ref()
-                .map(|w| w.scale_factor() as f32)
-                .unwrap_or(1.0);
-            (
-                x as f32 / scale,
-                y as f32 / scale,
-                w as f32 / scale,
-                h as f32 / scale,
-            )
-        });
+        let toast_top_inset = egui_snapshot::toast_top_inset(self);
+        let egui_snapshot::ImeOverlay {
+            preedit: ime_preedit,
+            cursor_rect: ime_cursor_logical,
+        } = egui_snapshot::ime_overlay(self);
 
         // par-mux held panes (`%pane-exited`) in the active tab: the
         // exited banner's geometry, captured before the egui borrow; a

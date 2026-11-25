@@ -1,6 +1,6 @@
 # ENH-009 — Split the five oversized files and add a CI line-count gate
 
-> **Impact**: medium · **Effort**: large · **Source**: AUDIT.md **ARC-009** (Medium) + **QA-022** (Medium) +
+> **Impact**: medium · **Effort**: large · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) **ARC-009** (Medium) + **QA-022** (Medium) +
 > **QA-021** (Medium) — deferred out of the remediation cycle
 
 ## Goal

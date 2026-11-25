@@ -51,6 +51,10 @@ pub(crate) struct DebugState {
     /// landed): the next rendered frame dumps the frame-history ring, so an
     /// attach-era corruption sighting logs the frames of the attach itself.
     pub(crate) pending_frame_dump_reason: Option<&'static str>,
+    /// Submitted frames since window start, used to space the PERF log line
+    /// one line per 60 frames instead of the old length-gate that fired
+    /// every frame after warm-up (QA-016).
+    pub(crate) perf_log_frame_count: u64,
 }
 
 impl Default for DebugState {
@@ -79,6 +83,7 @@ impl DebugState {
             frame_history: VecDeque::with_capacity(256),
             announced_post_resize_present: false,
             pending_frame_dump_reason: None,
+            perf_log_frame_count: 0,
         }
     }
 }

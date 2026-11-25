@@ -9,7 +9,7 @@
 ///    - Controlled by `DEBUG_LEVEL` environment variable (0-4)
 ///    - Best for high-frequency rendering/input logging with category tags
 ///    - Categories (e.g., `"RENDER"`, `"TAB"`, `"SHADER"`) allow selective filtering
-///    - Zero overhead when `DEBUG_LEVEL=0` (the default)
+///    - After initialization, disabled calls check an atomic level without locking or evaluating arguments
 ///
 /// 2. **Standard `log` crate** (`log::info!()`, `log::warn!()`, etc.)
 ///    - Level set by `--log-level` CLI flag, config `log_level`, or `RUST_LOG`
@@ -57,6 +57,7 @@ use std::fmt;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicU8;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Debug level configuration for custom debug macros
@@ -317,8 +318,19 @@ impl DebugLogger {
 
 static LOGGER: OnceLock<Mutex<DebugLogger>> = OnceLock::new();
 
+/// The custom-macro level as a plain integer, published when the logger is
+/// created. `DEBUG_LEVEL` is read once and never changes afterwards, so the
+/// macros can reject a disabled level with one load instead of taking the
+/// logger mutex. `u8::MAX` until the logger exists, which is below every
+/// level except the first, so the first call still initializes the logger.
+static LEVEL_BITS: AtomicU8 = AtomicU8::new(u8::MAX);
+
 fn get_logger() -> &'static Mutex<DebugLogger> {
-    LOGGER.get_or_init(|| Mutex::new(DebugLogger::new()))
+    LOGGER.get_or_init(|| {
+        let logger = DebugLogger::new();
+        LEVEL_BITS.store(logger.level as u8, std::sync::atomic::Ordering::Release);
+        Mutex::new(logger)
+    })
 }
 
 fn get_timestamp() -> String {
@@ -330,11 +342,11 @@ fn get_timestamp() -> String {
 
 /// Get the path to the debug log file.
 ///
-/// The debug macros initialize the file logger through [`get_logger`] even
-/// at `DEBUG_LEVEL=Off` (`is_enabled` locks the logger before the level
-/// check), and the file is opened with `truncate(true)` — so in `cfg(test)`
-/// builds the path is pid-suffixed to keep the test binary from destroying
-/// the developer's real debug log.
+/// The first debug macro call initializes the file logger through
+/// [`get_logger`] even at `DEBUG_LEVEL=Off` (later disabled calls return at
+/// the atomic level check in `is_enabled`), and the file is opened with
+/// `truncate(true)` — so in `cfg(test)` builds the path is pid-suffixed to
+/// keep the test binary from destroying the developer's real debug log.
 pub fn log_path() -> std::path::PathBuf {
     if cfg!(test) {
         std::env::temp_dir().join(format!("par_term_debug_test_{}.log", std::process::id()))
@@ -345,6 +357,11 @@ pub fn log_path() -> std::path::PathBuf {
 
 /// Check if debugging is enabled at given level (for custom debug macros)
 pub fn is_enabled(level: DebugLevel) -> bool {
+    let bits = LEVEL_BITS.load(std::sync::atomic::Ordering::Relaxed);
+    if bits != u8::MAX {
+        return level as u8 <= bits;
+    }
+    // Before the logger exists: create it, which publishes the level.
     let logger = get_logger().lock();
     level <= logger.level
 }
@@ -561,6 +578,16 @@ pub fn set_log_level(level: log::LevelFilter) {
     log::set_max_level(level);
 }
 
+/// The level a loaded config gives the bridge, or `None` when `--log-level`
+/// was given: the flag outranks the config for the whole run, so neither
+/// startup nor a later config apply may replace it.
+pub fn config_log_level(
+    cli_override: Option<log::LevelFilter>,
+    config: crate::config::LogLevel,
+) -> Option<log::LevelFilter> {
+    cli_override.is_none().then(|| config.to_level_filter())
+}
+
 // ============================================================================
 // try_lock failure telemetry
 // ============================================================================
@@ -646,28 +673,36 @@ pub fn maybe_log_try_lock_telemetry() {
 #[macro_export]
 macro_rules! debug_error {
     ($category:expr, $($arg:tt)*) => {
-        $crate::debug::logf($crate::debug::DebugLevel::Error, $category, format_args!($($arg)*))
+        if $crate::debug::is_enabled($crate::debug::DebugLevel::Error) {
+            $crate::debug::logf($crate::debug::DebugLevel::Error, $category, format_args!($($arg)*))
+        }
     };
 }
 
 #[macro_export]
 macro_rules! debug_info {
     ($category:expr, $($arg:tt)*) => {
-        $crate::debug::logf($crate::debug::DebugLevel::Info, $category, format_args!($($arg)*))
+        if $crate::debug::is_enabled($crate::debug::DebugLevel::Info) {
+            $crate::debug::logf($crate::debug::DebugLevel::Info, $category, format_args!($($arg)*))
+        }
     };
 }
 
 #[macro_export]
 macro_rules! debug_log {
     ($category:expr, $($arg:tt)*) => {
-        $crate::debug::logf($crate::debug::DebugLevel::Debug, $category, format_args!($($arg)*))
+        if $crate::debug::is_enabled($crate::debug::DebugLevel::Debug) {
+            $crate::debug::logf($crate::debug::DebugLevel::Debug, $category, format_args!($($arg)*))
+        }
     };
 }
 
 #[macro_export]
 macro_rules! debug_trace {
     ($category:expr, $($arg:tt)*) => {
-        $crate::debug::logf($crate::debug::DebugLevel::Trace, $category, format_args!($($arg)*))
+        if $crate::debug::is_enabled($crate::debug::DebugLevel::Trace) {
+            $crate::debug::logf($crate::debug::DebugLevel::Trace, $category, format_args!($($arg)*))
+        }
     };
 }
 
@@ -728,6 +763,81 @@ macro_rules! debug_and_log_error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With `DEBUG_LEVEL` unset (the default) a disabled custom macro must not
+    /// evaluate its arguments: the per-frame call sites pass method calls and
+    /// field accesses that used to run before the level was compared.
+    #[test]
+    fn disabled_custom_macros_do_not_evaluate_their_arguments() {
+        const CHILD: &str = "PAR_TERM_TEST_DISABLED_MACROS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let temp = tempfile::tempdir().expect("isolated log directory");
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args([
+                    "--exact",
+                    "debug::tests::disabled_custom_macros_do_not_evaluate_their_arguments",
+                ])
+                .env(CHILD, "1")
+                .env_remove("DEBUG_LEVEL")
+                .env("TMPDIR", temp.path())
+                .env("TMP", temp.path())
+                .output()
+                .expect("re-exec the test binary");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        assert!(
+            !is_enabled(DebugLevel::Trace),
+            "the test process must run with DEBUG_LEVEL unset"
+        );
+
+        let evaluations = std::cell::Cell::new(0);
+        let count = || {
+            evaluations.set(evaluations.get() + 1);
+            "evaluated"
+        };
+        crate::debug_trace!("TEST", "{}", count());
+        crate::debug_log!("TEST", "{} {:?}", count(), count());
+        crate::debug_info!("TEST", "{}", count());
+        assert_eq!(
+            evaluations.get(),
+            0,
+            "a disabled macro must not format its arguments"
+        );
+
+        crate::debug_error!("TEST", "{}", count());
+        assert_eq!(
+            evaluations.get(),
+            0,
+            "DEBUG_LEVEL unset disables every level"
+        );
+    }
+
+    /// The published level matches the logger's own level, which is what
+    /// lets `is_enabled` answer without the logger mutex.
+    #[test]
+    fn published_level_matches_the_logger_level() {
+        let logger = get_logger().lock();
+        assert_eq!(
+            logger.level as u8,
+            LEVEL_BITS.load(std::sync::atomic::Ordering::Relaxed)
+        );
+        assert!(
+            is_enabled(logger.level),
+            "a level equal to the configured one is enabled"
+        );
+        if logger.level < DebugLevel::Trace {
+            assert!(
+                !is_enabled(DebugLevel::Trace),
+                "a level above the configured one is disabled"
+            );
+        }
+    }
 
     /// SEC-016: the log must be owner-only from the moment it is created. A chmod
     /// after the open leaves a world-readable window and fails silently when the
@@ -1033,6 +1143,23 @@ mod tests {
         assert!(
             !log::Log::enabled(&bridge, &meta(log::Level::Info, "wgpu_core::device")),
             "module caps must still clamp wgpu_core below the acceptance level"
+        );
+    }
+
+    /// `--log-level` outranks the config for the whole run, so a later config
+    /// apply keeps it instead of replacing it with `log_level`.
+    #[test]
+    fn the_cli_log_level_outranks_a_later_config() {
+        use crate::config::LogLevel;
+        use log::LevelFilter;
+
+        assert_eq!(
+            config_log_level(Some(LevelFilter::Trace), LogLevel::Off),
+            None
+        );
+        assert_eq!(
+            config_log_level(None, LogLevel::Off),
+            Some(LevelFilter::Off)
         );
     }
 }

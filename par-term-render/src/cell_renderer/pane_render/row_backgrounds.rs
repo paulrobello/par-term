@@ -46,6 +46,7 @@ struct CursorCellBgParams {
     render_hollow_here: bool,
     opacity_multiplier: f32,
     bg_index: usize,
+    bg_end: usize,
 }
 
 impl CellRenderer {
@@ -56,6 +57,7 @@ impl CellRenderer {
         &mut self,
         p: RowBackgroundParams<'_>,
         mut bg_index: usize,
+        bg_end: usize,
     ) -> usize {
         let RowBackgroundParams {
             row_cells,
@@ -131,6 +133,7 @@ impl CellRenderer {
                     render_hollow_here,
                     opacity_multiplier,
                     bg_index,
+                    bg_end,
                 });
                 if emitted {
                     bg_index += 1;
@@ -184,7 +187,7 @@ impl CellRenderer {
                 background_color: self.background_color,
             });
 
-            if bg_index < self.buffers.max_bg_instances {
+            if bg_index < bg_end {
                 self.bg_instances[bg_index] = BackgroundInstance {
                     position: [
                         x0 / self.config.width as f32 * 2.0 - 1.0,
@@ -219,6 +222,7 @@ impl CellRenderer {
             render_hollow_here,
             opacity_multiplier,
             bg_index,
+            bg_end,
         } = p;
 
         use par_term_emu_core_rust::cursor::CursorStyle;
@@ -241,7 +245,7 @@ impl CellRenderer {
         let y0 = (content_y + row as f32 * self.grid.cell_height).round();
         let y1 = (content_y + (row + 1) as f32 * self.grid.cell_height).round();
 
-        if bg_index < self.buffers.max_bg_instances {
+        if bg_index < bg_end {
             self.bg_instances[bg_index] = BackgroundInstance {
                 position: [
                     x0 / self.config.width as f32 * 2.0 - 1.0,

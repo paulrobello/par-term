@@ -24,7 +24,7 @@
 //! For **non-hot-path diagnostics** (startup, resource loading, error paths),
 //! either system is acceptable.
 //!
-//! A future migration (deferred — see AUDIT.md ARC-004) will unify both systems
+//! A future migration (deferred) will unify both systems
 //! under `tracing`. Until then, do NOT add new `log::debug!()` calls inside
 //! per-frame loops without guarding them behind a level check or making them
 //! conditional on `cfg!(debug_assertions)`.

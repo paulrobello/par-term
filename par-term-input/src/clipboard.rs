@@ -2,7 +2,7 @@
 //!
 //! Implements [`InputHandler`] methods for reading from and writing to the
 //! system clipboard via `arboard`. The X11 primary selection (Linux only) is
-//! also wired here. Split from `lib.rs` for organization (AUDIT.md ARC-006).
+//! also wired here. Split from `lib.rs` for organization.
 
 use super::InputHandler;
 

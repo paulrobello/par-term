@@ -2152,7 +2152,6 @@ dependencies = [
  "qoi",
  "ravif",
  "rayon",
- "rgb",
  "tiff",
  "zune-core",
  "zune-jpeg",
@@ -3966,12 +3965,14 @@ dependencies = [
 name = "par-term-scripting"
 version = "0.3.1"
 dependencies = [
+ "libc",
  "log",
  "par-term-config",
  "par-term-emu-core-rust",
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

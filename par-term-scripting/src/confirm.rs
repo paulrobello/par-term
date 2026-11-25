@@ -34,8 +34,15 @@ const WRITE_TEXT_ID_DOMAIN: &str = "script.write_text";
 /// logged rather than queued.
 pub const MAX_PENDING_WRITE_TEXT_PROMPTS: usize = 8;
 
-/// Longest run of characters shown in the confirmation dialog.
-const MAX_DESCRIBED_CHARS: usize = 240;
+/// Longest payload the confirmation dialog will offer for approval.
+///
+/// The dialog shows the payload in full — a truncated preview would let an
+/// "Always Allow" whitelist text the user never read. The dialog is not
+/// scrollable, so payloads longer than this are refused instead of queued:
+/// the write never happens and the user approves nothing. Generous enough
+/// for any interactive multi-line payload; well under what would push the
+/// fixed-size dialog off screen.
+pub const MAX_WRITE_TEXT_PROMPT_CHARS: usize = 2000;
 
 /// Synthetic confirmation id for a script `WriteText` payload.
 ///
@@ -63,24 +70,34 @@ pub fn write_text_needs_confirmation(
     prompt_before_write_text && !session_approved
 }
 
+/// Whether a payload must be refused instead of shown for confirmation.
+///
+/// The dialog displays the payload in full, so a payload longer than
+/// [`MAX_WRITE_TEXT_PROMPT_CHARS`] cannot be offered for approval — it is
+/// refused before queueing, which is what keeps an "Always Allow" grant
+/// bounded to text the user actually saw.
+pub fn write_text_exceeds_prompt_limit(text: &str) -> bool {
+    text.chars().count() > MAX_WRITE_TEXT_PROMPT_CHARS
+}
+
 /// Render a sanitized `WriteText` payload for the confirmation dialog.
 ///
 /// Control characters are escaped rather than shown raw: the trailing newline is
 /// what turns typed text into a *submitted command*, and it is invisible in a
-/// label. Long payloads are truncated — the dialog is a decision aid, not a
-/// pager.
+/// label. A literal backslash is escaped too, so the rendered form cannot
+/// disguise a newline. The payload is shown in its entirety — the caller
+/// refuses payloads over [`MAX_WRITE_TEXT_PROMPT_CHARS`] rather than
+/// truncating, because an approval must never cover text the dialog did not
+/// display.
 pub fn describe_write_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
 
-    for (shown, c) in text.chars().enumerate() {
-        if shown >= MAX_DESCRIBED_CHARS {
-            out.push('…');
-            break;
-        }
+    for c in text.chars() {
         match c {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
             c if c.is_control() => out.push_str(&format!("\\u{{{:04x}}}", c as u32)),
             c => out.push(c),
         }
@@ -135,13 +152,28 @@ mod tests {
         assert_eq!(describe_write_text("rm -rf ~\n"), "rm -rf ~\\n");
         assert_eq!(describe_write_text("a\tb\rc"), "a\\tb\\rc");
         assert_eq!(describe_write_text("bel\x07"), "bel\\u{0007}");
-        assert_eq!(describe_write_text("plain"), "plain");
+        // A literal backslash must not be able to masquerade as an escape: the
+        // rendered form is unambiguous about where the submitting newline is.
+        assert_eq!(describe_write_text(r"a\n"), "a\\\\n");
     }
 
     #[test]
-    fn described_text_is_truncated() {
-        let described = describe_write_text(&"x".repeat(MAX_DESCRIBED_CHARS + 50));
-        assert!(described.ends_with('…'));
-        assert_eq!(described.chars().count(), MAX_DESCRIBED_CHARS + 1);
+    fn described_text_shows_every_character() {
+        // Truncation is what SEC-008 exploits: an approval keyed on the full
+        // text while the dialog showed a prefix of it. Every character must
+        // survive the rendering.
+        let payload = "x".repeat(MAX_WRITE_TEXT_PROMPT_CHARS + 50);
+        let described = describe_write_text(&payload);
+        assert!(!described.contains('…'));
+        assert_eq!(described, payload);
+    }
+
+    #[test]
+    fn the_prompt_limit_rejects_only_oversized_payloads() {
+        let at_limit: String = "x".repeat(MAX_WRITE_TEXT_PROMPT_CHARS);
+        let over: String = "x".repeat(MAX_WRITE_TEXT_PROMPT_CHARS + 1);
+        assert!(!write_text_exceeds_prompt_limit(&at_limit));
+        assert!(write_text_exceeds_prompt_limit(&over));
+        assert!(!write_text_exceeds_prompt_limit(""));
     }
 }

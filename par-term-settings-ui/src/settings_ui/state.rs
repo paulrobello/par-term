@@ -165,6 +165,7 @@ impl SettingsUI {
             temp_background_color: config.image.background_color,
             background_tab: BackgroundTabState::default(),
             last_live_opacity: config.window.window_opacity,
+            live_update_pending: false,
             current_cols: initial_cols,
             current_rows: initial_rows,
             supported_vsync_modes: vec![
@@ -431,6 +432,9 @@ impl SettingsUI {
     /// undoes it.
     pub(super) fn reset_all_to_defaults(&mut self) {
         self.config = Config::default();
+        // The reset is a live preview (nothing is written until Save):
+        // the windows must receive the defaults now (QA-023 signaling).
+        self.live_update_pending = true;
         self.sync_all_temps_from_config();
         self.has_changes = true;
         self.search_query.clear();

@@ -85,6 +85,11 @@ impl WindowManager {
             self.process_update_result(outcome);
         }
 
+        let config = self.config.load_full();
+        let Some(interval_secs) = config.updates.update_check_frequency.as_seconds() else {
+            self.next_update_check = None;
+            return;
+        };
         let now = Instant::now();
 
         // Schedule initial check shortly after startup (5 seconds delay)
@@ -102,7 +107,6 @@ impl WindowManager {
             // `load()`'s thread-bound `Guard`. Mirrors the DynamicProfileManager
             // pattern of `spawn_blocking` for synchronous ureq fetches.
             let checker = std::sync::Arc::clone(&self.update_checker);
-            let config = self.config.load_full();
             let tx = self.update_check_tx.clone();
             self.runtime.spawn_blocking(move || {
                 let (result, should_save) = checker.check_now(&config, false);
@@ -113,16 +117,8 @@ impl WindowManager {
                 });
             });
 
-            // Schedule the next check immediately so the timer doesn't re-fire
-            // while one is in flight; `check_now`'s `check_in_progress` guard
-            // also prevents duplicate concurrent network fetches.
-            self.next_update_check = self
-                .config
-                .load()
-                .updates
-                .update_check_frequency
-                .as_seconds()
-                .map(|secs| now + Duration::from_secs(secs));
+            // Re-enabling starts a fresh startup delay because Never clears the deadline.
+            self.next_update_check = Some(now + Duration::from_secs(interval_secs));
         }
     }
 

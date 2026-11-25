@@ -305,7 +305,20 @@ impl WindowState {
                 option_id,
                 cancelled,
             } => {
-                if let Some(client) = &self.agent_state.agent_client {
+                // SEC-001: a par-term-executed `fs/write_text_file` approval is
+                // completed here rather than answered directly — the write
+                // handler responds to the agent's RPC itself. "allow" is the
+                // option id this client assigns to its own write prompts.
+                if let Some(client) = &self.agent_state.agent_client
+                    && client
+                        .complete_write_approval(request_id, option_id == "allow" && !cancelled)
+                {
+                    log::info!(
+                        "ACP: write approval id={request_id} approved={}",
+                        option_id == "allow" && !cancelled
+                    );
+                    // Mark resolved and skip the direct agent response.
+                } else if let Some(client) = &self.agent_state.agent_client {
                     let client = client.clone();
                     let action = if cancelled { "cancelled" } else { "selected" };
                     log::info!("ACP: sending permission response id={request_id} action={action}");

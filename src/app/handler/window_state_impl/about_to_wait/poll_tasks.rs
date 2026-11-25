@@ -1,4 +1,4 @@
-//! The declarative poll-task table for `about_to_wait` (AUDIT.md ARC-002).
+//! The declarative poll-task table for `about_to_wait`.
 //!
 //! A poll task is a per-window condition that, while it holds, needs the
 //! event loop to come back sooner than the 1 s idle default and/or needs a
@@ -17,10 +17,13 @@
 //! Applying a row ([`apply_task`]) is pure over [`FrameBudget`] and
 //! [`WakeSchedule`], so it is unit-tested without a `WindowState`.
 
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use crate::app::file_transfers::FileTransferState;
 use crate::app::window_state::WindowState;
 
+#[cfg(target_os = "macos")]
 use super::UNFOCUSED_IDLE_SPIN_SLEEP_MS;
 
 /// What the drain phase reports that a gate needs to read.
@@ -126,9 +129,14 @@ pub(super) fn apply_task(
     match task.wake {
         Wake::None => {}
         Wake::FrameInterval => schedule.wake_by(now + budget.frame_interval),
+        // On macOS this span is also the longest an unfocused idle window
+        // sleeps, so the two must stay one constant.
+        #[cfg(target_os = "macos")]
         Wake::IdleSpin => {
             schedule.wake_by(now + Duration::from_millis(UNFOCUSED_IDLE_SPIN_SLEEP_MS))
         }
+        #[cfg(not(target_os = "macos"))]
+        Wake::IdleSpin => schedule.wake_by(now + Duration::from_millis(100)),
         Wake::After(span) => schedule.wake_by(now + span),
     }
     effects.needs_poll |= task.needs_poll;
@@ -218,11 +226,27 @@ pub(super) const POLL_TASKS: &[PollTask] = &[
     },
     PollTask {
         name: "file transfer progress",
-        gate: file_transfers_active,
+        gate: file_transfer_progress_changing,
         redraw: Redraw::Always,
-        wake: Wake::After(Duration::from_secs(1)),
+        wake: Wake::FrameInterval,
         needs_poll: true,
         bypass_render_delay: true,
+    },
+    PollTask {
+        name: "file transfer tail",
+        gate: file_transfers_recent_only,
+        redraw: Redraw::IfCanRender,
+        wake: Wake::After(Duration::from_secs(1)),
+        needs_poll: false,
+        bypass_render_delay: false,
+    },
+    PollTask {
+        name: "usage & plugin upkeep",
+        gate: usage_and_plugin_upkeep,
+        redraw: Redraw::Never,
+        wake: Wake::After(UPKEEP_POLL_INTERVAL),
+        needs_poll: false,
+        bypass_render_delay: false,
     },
 ];
 
@@ -260,9 +284,8 @@ fn install_in_progress(ws: &mut WindowState, drain: &DrainOutcome) -> bool {
 /// variants are synchronous RPCs the agent is blocked on, so bound that
 /// wait while an agent is live. Only the first message after a quiet
 /// period pays this latency: each drained message re-arms `needs_redraw`,
-/// so a streaming agent already keeps the loop at frame rate. The cadence
-/// matches the unfocused idle spin because each wake is a full pass (the
-/// request-file checks stat the filesystem).
+/// so a streaming agent already keeps the loop at frame rate. Each wake
+/// still runs a full pass, but the request-file reads are watcher-gated.
 ///
 /// `agent_rx` stays `Some` after an agent exits on its own (only an
 /// explicit disconnect clears it), so the status gates too — otherwise one
@@ -298,10 +321,72 @@ fn script_is_live(ws: &mut WindowState, _: &DrainOutcome) -> bool {
     })
 }
 
-/// Active or recently finished transfers keep the progress overlay
-/// drawing at 1 FPS, request `Poll` (see [`PollTask::needs_poll`]), and
-/// bypass render batching for responsive feedback.
-fn file_transfers_active(ws: &mut WindowState, _: &DrainOutcome) -> bool {
+/// Bytes are flowing on at least one active upload right now. `Poll` is
+/// required on macOS while the PTY is busy (see [`PollTask::needs_poll`]),
+/// so this row holds it only while the wire-byte counters actually move;
+/// a stalled or freshly queued upload falls through to the 1 Hz tail row.
+fn file_transfer_progress_changing(ws: &mut WindowState, _: &DrainOutcome) -> bool {
+    upload_progress_changed(&mut ws.file_transfer_state)
+}
+
+/// The overlay tail: active or recently finished transfers keep the
+/// progress overlay drawing at 1 FPS, with no `Poll` — the three-second
+/// recent-transfer tail and stalled uploads need only the timed wake.
+fn file_transfers_recent_only(ws: &mut WindowState, _: &DrainOutcome) -> bool {
     !ws.file_transfer_state.active_uploads.is_empty()
         || !ws.file_transfer_state.recent_transfers.is_empty()
+}
+
+/// Whether the total wire bytes across active uploads moved since the last
+/// sample. Records the new sample; call it once per iteration, as the gate
+/// above does.
+pub(super) fn upload_progress_changed(state: &mut FileTransferState) -> bool {
+    let total: usize = state
+        .active_uploads
+        .iter()
+        .map(|upload| upload.bytes_written.load(Ordering::Relaxed))
+        .sum();
+    let changed = !state.active_uploads.is_empty() && total != state.last_observed_wire_bytes;
+    state.last_observed_wire_bytes = total;
+    changed
+}
+
+/// Cadence for the agent-usage / plugin-upkeep poll task (ARC-010). It runs
+/// from the event loop, so an idle window keeps both alive; 250 ms keeps
+/// watcher events, refresh ticks and plugin output moving without spinning
+/// the loop faster than the idle default demands.
+const UPKEEP_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Agent-usage and plugin upkeep (ARC-010): runs the status bar's upkeep
+/// functions on the event loop instead of inside rendered frames. An idle
+/// window draws no frames, so frame-path upkeep never ran there and
+/// `SetWidget` output or usage rescans waited for an unrelated frame; a busy
+/// window ran them every frame. The row is always live so its deadline
+/// re-arms; a visible change requests a redraw directly.
+///
+/// The plugin crash-cap drain moved here with the upkeep: caps are produced
+/// by the plugin upkeep's poll, so surfacing them on the same tick keeps the
+/// triage toast working while no frame renders.
+fn usage_and_plugin_upkeep(ws: &mut WindowState, _: &DrainOutcome) -> bool {
+    let config = ws.config.load();
+    let mut changed =
+        ws.status_bar_ui.update_agent_usage(&config) | ws.status_bar_ui.update_plugins(&config);
+
+    for cap in ws.status_bar_ui.drain_plugin_crash_caps() {
+        let label = ws
+            .crash_triage
+            .record_plugin_crash_cap(&cap)
+            .map(|offer| offer.label.clone());
+        if let Some(label) = label {
+            ws.show_toast(format!(
+                "Crash captured ({label}) — Triage in the command palette"
+            ));
+        }
+        changed = true;
+    }
+
+    if changed {
+        ws.focus_state.needs_redraw = true;
+    }
+    true
 }

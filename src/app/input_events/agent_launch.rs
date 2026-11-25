@@ -53,7 +53,6 @@ impl WindowState {
             match self.launch_agent_via_mux(&command_line) {
                 MuxLaunchOutcome::NotMux => {}
                 MuxLaunchOutcome::Launched => return true,
-                MuxLaunchOutcome::Failed => return false,
             }
         }
         #[cfg(not(feature = "mux"))]

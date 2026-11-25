@@ -1,7 +1,6 @@
 # ENH-004 — Dispatch tables for the Critical-complexity event handlers
 
-> **Impact**: medium · **Effort**: large · **Source**: par-mem complexity + churn analytics (AUDIT.md
-> Code Quality domain assessment)
+> **Impact**: medium · **Effort**: large · **Source**: par-mem complexity + churn analytics, plus the 2026-07 audit (`git show b2bf8778:AUDIT.md`)
 
 ## Goal
 

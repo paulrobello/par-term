@@ -1,7 +1,7 @@
 //! par-mux daemon health tests: fire-and-forget sends never block on a silent
 //! daemon, which surfaces an unresponsive toast once per episode.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{connect, manners_state, socket_path, spawn_daemon, spawn_silent_daemon};

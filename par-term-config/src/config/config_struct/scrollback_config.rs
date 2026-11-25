@@ -21,6 +21,18 @@ pub struct ScrollbackConfig {
     /// setting (and live to running panes via config reload).
     #[serde(default)]
     pub xterm_resize_reflow: bool,
+
+    /// Store lines as they leave the screen without their trailing blank
+    /// cells, so a short line costs memory in proportion to its text.
+    /// Wrapped lines keep their full width. Applies to lines stored after
+    /// the setting takes effect (and live to running panes via config
+    /// reload).
+    #[serde(default = "default_compact_scrollback")]
+    pub compact_scrollback: bool,
+}
+
+fn default_compact_scrollback() -> bool {
+    false
 }
 
 impl Default for ScrollbackConfig {
@@ -28,6 +40,7 @@ impl Default for ScrollbackConfig {
         Self {
             scrollback_lines: crate::defaults::scrollback(),
             xterm_resize_reflow: false,
+            compact_scrollback: default_compact_scrollback(),
         }
     }
 }

@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 /// The display name arrives as `label` on most collectors but `title` on
 /// scoped limits — both spellings exist in the same omarchy collector — so
 /// both are accepted.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UsageLimit {
     /// Window display name.
@@ -43,7 +43,7 @@ pub(crate) struct UsageLimit {
 /// One day of recent usage. The wire key `messageCount` is a token total
 /// despite its legacy name (the omarchy collectors say so in a comment), so
 /// it is surfaced as `tokens`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DayUsage {
     /// Calendar date, `YYYY-MM-DD`.
@@ -55,7 +55,7 @@ pub(crate) struct DayUsage {
 }
 
 /// Per-model token counts, the value side of the `modelUsage` map.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ModelUsage {
     /// Input tokens billed this window.
@@ -73,7 +73,7 @@ pub(crate) struct ModelUsage {
 }
 
 /// Prepaid balance (fireworks-style records carry this instead of limits).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UsageBalance {
     /// Remaining funds.
@@ -94,7 +94,7 @@ pub(crate) struct UsageBalance {
 }
 
 /// One agent's usage record, the content of a single `<agent-id>.json`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AgentUsageRecord {
     /// Contract version; currently 1 everywhere.

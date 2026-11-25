@@ -59,37 +59,48 @@ impl WindowManager {
         lowest_free_number(self.windows.values().map(|ws| ws.window_index))
     }
 
-    /// Produce `(WindowId, display_label)` pairs for every window *other than*
-    /// `source_window_id`, suitable for the "Move Tab to Window ->" submenu.
-    ///
-    /// Label format: `Window N - <active tab title>`, falling back to `Window N`
-    /// if the active tab has no meaningful title.
-    pub(crate) fn other_window_labels(
-        &self,
-        source_window_id: WindowId,
-    ) -> Vec<(WindowId, String)> {
-        // UX.md TW8: window-number order, not HashMap order.
-        let mut others: Vec<_> = self
+    /// Refresh Move Tab candidates only when the window numbers or titles change.
+    pub(crate) fn sync_move_tab_candidates(&mut self) {
+        fn title(ws: &super::WindowState) -> &str {
+            ws.tab_manager
+                .active_tab()
+                .map(|tab| tab.title.trim())
+                .unwrap_or_default()
+        }
+        if self.move_tab_labels.len() == self.windows.len()
+            && self.move_tab_labels.iter().all(|(id, index, previous)| {
+                self.windows
+                    .get(id)
+                    .is_some_and(|ws| ws.window_index == *index && title(ws) == previous)
+            })
+        {
+            return;
+        }
+        self.move_tab_labels = self
             .windows
             .iter()
-            .filter(|(id, _)| **id != source_window_id)
+            .map(|(id, ws)| (*id, ws.window_index, title(ws).to_owned()))
             .collect();
-        others.sort_by_key(|(_, ws)| ws.window_index);
-        others
-            .into_iter()
-            .map(|(id, ws)| {
-                let active_title = ws
-                    .tab_manager
-                    .active_tab()
-                    .map(|t| t.title.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                let label = match active_title {
-                    Some(title) => format!("Window {} - {}", ws.window_index, title),
-                    None => format!("Window {}", ws.window_index),
+        self.move_tab_labels.sort_by_key(|(_, index, _)| *index);
+        let labels: Vec<_> = self
+            .move_tab_labels
+            .iter()
+            .map(|(id, index, title)| {
+                let label = if title.is_empty() {
+                    format!("Window {index}")
+                } else {
+                    format!("Window {index} - {title}")
                 };
                 (*id, label)
             })
-            .collect()
+            .collect();
+        for (id, ws) in &mut self.windows {
+            ws.overlay_ui.move_tab_candidates = labels
+                .iter()
+                .filter(|(other, _)| id != other)
+                .cloned()
+                .collect();
+        }
     }
 
     /// Move a live `Tab` from `source_window` to `destination`, preserving the

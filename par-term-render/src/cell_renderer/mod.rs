@@ -7,8 +7,6 @@
 //                      resolve_glyph_with_fallback); the only remaining TODO here
 //                      is the QA-013 scratch-buffer extraction.
 //   font_fallback.rs — font fallback chain construction
-//
-// Tracking: Issue ARC-009 in AUDIT.md. See also QA-006 (glyph cache deduplication).
 
 use anyhow::{Context, Result};
 use std::collections::HashMap;
@@ -127,9 +125,6 @@ pub(crate) struct GpuBuffers {
     /// Next free `text_instances` slot in the pane batch being built.
     /// See `pane_bg_cursor`.
     pub(crate) pane_text_cursor: usize,
-    /// Set once after an instance-buffer over-run has been reported, so the error
-    /// is logged once per buffer allocation rather than once per frame.
-    pub(crate) overflow_reported: bool,
 }
 
 /// Command separator line settings and visible marks.
@@ -184,6 +179,14 @@ pub struct CellRenderer {
     // Dynamic state
     pub(crate) cells: Vec<Cell>,
     pub(crate) dirty_rows: Vec<bool>,
+    /// ARC-003: last recorded instance build per pane slot. Cleared whenever
+    /// glyph identities or the instance buffers are reallocated; otherwise a
+    /// pane with unchanged build inputs reuses its ranges and skips the
+    /// rebuild and upload entirely.
+    pub(crate) pane_build_cache: Vec<pane_render::pane_build_cache::PaneSlotCache>,
+    /// Time spent building pane instance buffers since the batch began, for
+    /// frame telemetry.
+    pub(crate) pane_build_time: std::time::Duration,
     pub(crate) row_cache: Vec<Option<RowCacheEntry>>,
 
     // Rendering state
@@ -521,7 +524,6 @@ impl CellRenderer {
                 actual_text_instances: 0,
                 pane_bg_cursor: 0,
                 pane_text_cursor: 0,
-                overflow_reported: false,
             },
             atlas: GlyphAtlas {
                 atlas_texture,
@@ -529,11 +531,13 @@ impl CellRenderer {
                 glyph_cache: HashMap::new(),
                 lru_head: None,
                 lru_tail: None,
+                generation: 0,
                 atlas_next_x: 0,
                 atlas_next_y: 0,
                 atlas_row_height: 0,
                 atlas_size,
                 solid_pixel_offset: (0, 0),
+                failed_glyphs: Default::default(),
             },
             grid: GridLayout {
                 cols,
@@ -606,6 +610,8 @@ impl CellRenderer {
             scrollbar,
             cells: vec![Cell::default(); cols * rows],
             dirty_rows: vec![true; rows],
+            pane_build_cache: Vec::new(),
+            pane_build_time: std::time::Duration::ZERO,
             row_cache: (0..rows).map(|_| None).collect(),
             is_focused: true,
             visual_bell_intensity: 0.0,

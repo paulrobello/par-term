@@ -47,9 +47,9 @@ pub mod parsing;
 pub use cache::{CursorShaderMetadataCache, MetadataCache, ShaderMetadataCache};
 pub use parsing::{
     format_cursor_metadata_block, format_metadata_block, parse_cursor_shader_metadata,
-    parse_cursor_shader_metadata_from_file, parse_shader_metadata, parse_shader_metadata_from_file,
-    serialize_cursor_metadata_to_yaml, serialize_metadata_to_yaml, update_cursor_shader_metadata,
-    update_cursor_shader_metadata_file, update_shader_metadata, update_shader_metadata_file,
+    parse_shader_metadata, serialize_cursor_metadata_to_yaml, serialize_metadata_to_yaml,
+    update_cursor_shader_metadata, update_cursor_shader_metadata_file, update_shader_metadata,
+    update_shader_metadata_file,
 };
 
 #[cfg(test)]

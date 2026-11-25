@@ -278,7 +278,10 @@ impl FontManager {
             if char_code >= range_font.start && char_code <= range_font.end {
                 let glyph_id = range_font.font.font_ref().charmap().map(character);
                 if glyph_id != 0 {
-                    log::info!(
+                    // Per glyph lookup: this used to log at info, the default
+                    // level, so every emoji drawn through a range font wrote a
+                    // line to the debug log on every frame.
+                    log::trace!(
                         "✓ Character '{}' (U+{:04X}) found in range font U+{:04X}-U+{:04X} (index {})",
                         character,
                         char_code,
@@ -385,20 +388,6 @@ impl FontManager {
         None
     }
 
-    /// Find the font index for a character in range fonts.
-    pub fn find_range_font_index(&self, char_code: u32) -> Option<(usize, u16)> {
-        for range_font in &self.range_fonts {
-            if char_code >= range_font.start && char_code <= range_font.end {
-                let character = char::from_u32(char_code)?;
-                let glyph_id = range_font.font.font_ref().charmap().map(character);
-                if glyph_id != 0 {
-                    return Some((range_font.font_index, glyph_id));
-                }
-            }
-        }
-        None
-    }
-
     /// Get font reference by index.
     ///
     /// # Arguments
@@ -434,28 +423,6 @@ impl FontManager {
             + self.italic.is_some() as usize
             + self.bold_italic.is_some() as usize;
         styled_count + self.range_fonts.len() + self.fallbacks.len()
-    }
-
-    /// Get raw font data bytes for a font index.
-    pub fn get_font_data(&self, font_index: usize) -> Option<&[u8]> {
-        match font_index {
-            0 => Some(self.primary.data.as_slice()),
-            1 => self.bold.as_ref().map(|f| f.data.as_slice()),
-            2 => self.italic.as_ref().map(|f| f.data.as_slice()),
-            3 => self.bold_italic.as_ref().map(|f| f.data.as_slice()),
-            idx if idx >= 4 => {
-                let range_offset = idx - 4;
-                if range_offset < self.range_fonts.len() {
-                    Some(self.range_fonts[range_offset].font.data.as_slice())
-                } else {
-                    let fallback_offset = range_offset - self.range_fonts.len();
-                    self.fallbacks
-                        .get(fallback_offset)
-                        .map(|fd| fd.data.as_slice())
-                }
-            }
-            _ => None,
-        }
     }
 
     /// Get Arc reference to font data for a font index.

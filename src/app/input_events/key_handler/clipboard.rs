@@ -80,27 +80,22 @@ impl WindowState {
             return; // Paste was routed through tmux
         }
 
-        // Fall back to direct terminal paste
+        // A refused gateway paste must never fall through to its display shell.
+        if self.is_tmux_connected() {
+            self.show_toast("Paste not sent to tmux gateway");
+            return;
+        }
         if let Some(tab) = self.tab_manager.active_tab() {
-            use std::sync::Arc;
-            // Route to focused pane's terminal in split-pane mode.
-            // In single-pane mode the focused pane wraps Tab::terminal (same Arc).
-            let terminal_clone = tab
+            let terminal = tab
                 .pane_manager
                 .as_ref()
                 .and_then(|pm| pm.focused_pane())
-                .map(|pane| Arc::clone(&pane.terminal))
-                .unwrap_or_else(|| Arc::clone(&tab.terminal));
+                .map_or(&tab.terminal, |pane| &pane.terminal);
             let delay_ms = self.config.load().selection.paste_delay_ms;
-            self.runtime.spawn(async move {
-                let term = terminal_clone.read().await;
-                if delay_ms > 0 && text.contains('\n') {
-                    let _ = term.paste_with_delay(&text, delay_ms).await;
-                } else {
-                    let _ = term.paste(&text);
-                }
-                log::debug!("Pasted text ({} chars)", text.len());
-            });
+            if let Err(e) = crate::app::input_events::queue_terminal_paste(terminal, text, delay_ms)
+            {
+                self.show_toast(format!("Paste not sent: {e}"));
+            }
         }
     }
 }

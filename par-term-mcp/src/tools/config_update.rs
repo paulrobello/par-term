@@ -6,14 +6,18 @@
 use crate::ipc::{config_update_path, write_json_atomic};
 use serde_json::Value;
 
-/// Config keys that the MCP `config_update` tool is allowed to write (SEC-005).
+/// Config keys an agent may set through any `config_update` route (SEC-005,
+/// SEC-017).
 ///
-/// This is an explicit allowlist. The original implementation wrote caller
-/// keys verbatim, which let any MCP client flip security-sensitive settings
-/// such as `bypassPermissions`, `permissions`, `automation`, or `triggers`.
-/// Only cosmetic / rendering keys are exposed here. The list mirrors the
-/// `config_update` tool descriptor in `tools/mod.rs`.
-const ALLOWED_CONFIG_KEYS: &[&str] = &[
+/// This is an explicit allowlist. The original implementations wrote caller
+/// keys verbatim, which let an MCP client or the ACP harness persist
+/// security-sensitive settings such as `scripts`, `plugins`, `triggers`,
+/// `bypassPermissions`, `permissions`, or `automation`. Only cosmetic /
+/// rendering keys are exposed here. The list mirrors the `config_update`
+/// tool descriptor in `tools/mod.rs` and the GUI's
+/// `apply_single_config_update` arms in `agent_config.rs`; all three
+/// implementation sites share this one list.
+pub const ALLOWED_CONFIG_KEYS: &[&str] = &[
     // Background shader
     "custom_shader",
     "custom_shader_enabled",

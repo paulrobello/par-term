@@ -20,7 +20,7 @@ pub enum VsyncMode {
 }
 
 impl VsyncMode {
-    // wgpu::PresentMode conversion lives in par-term-render (AUDIT.md ARC-003):
+    // wgpu::PresentMode conversion lives in par-term-render:
     // see `par_term_render::wgpu_conversions::VsyncModeWgpu`.
 }
 
@@ -41,7 +41,7 @@ pub enum PowerPreference {
 }
 
 impl PowerPreference {
-    // wgpu::PowerPreference conversion lives in par-term-render (AUDIT.md ARC-003):
+    // wgpu::PowerPreference conversion lives in par-term-render:
     // see `par_term_render::wgpu_conversions::PowerPreferenceWgpu`.
 
     /// Display name for UI
@@ -94,7 +94,7 @@ impl ImageScalingMode {
         &[ImageScalingMode::Nearest, ImageScalingMode::Linear]
     }
 
-    // wgpu::FilterMode conversion lives in par-term-render (AUDIT.md ARC-003):
+    // wgpu::FilterMode conversion lives in par-term-render:
     // see `par_term_render::wgpu_conversions::ImageScalingModeWgpu`.
 }
 

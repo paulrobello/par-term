@@ -29,10 +29,11 @@
 //!   directory WITH an `origin` remote. A hand-copied plugin (no `.git`) and
 //!   a bare `git init` (no remote) are both refused.
 
-use std::io::Read;
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
+
+use crate::process_timeout::{BoundedOutput, output_with_timeout};
 
 use crate::manifest::{DiscoveredPlugin, PluginManifest, validate_plugin_dir};
 
@@ -48,7 +49,6 @@ const DIFF_TIMEOUT: Duration = Duration::from_secs(30);
 /// Deadline for the small read-only invocations (rev-parse, remote).
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the bounded runner re-checks whether git has exited.
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Full sha of the commit par-term installed, under the plugin's `.git/`.
 const INSTALLED_COMMIT_FILE: &str = "par-term-installed-commit";
 /// Full sha of the fetched commit whose diff the user was shown.
@@ -416,75 +416,6 @@ fn now_millis() -> u128 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis()
-}
-
-/// Captured result of a git invocation that exited within its deadline.
-#[derive(Debug)]
-struct BoundedOutput {
-    status: ExitStatus,
-    stdout: String,
-    stderr: String,
-}
-
-/// Run `cmd` to completion, killing it if it outlives `timeout`.
-///
-/// Mirrors the root crate's `src/process_timeout.rs`; this private copy
-/// exists because the root crate depends on THIS crate, so the helper cannot
-/// be shared. Draining both pipes on helper threads matters as much here as
-/// there: `git pull` can emit more than a pipe buffer of progress output,
-/// and polling `try_wait` without reading would deadlock.
-fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<BoundedOutput, String> {
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("failed to spawn: {e}"))?;
-
-    let mut child_stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "stdout pipe unavailable".to_string())?;
-    let mut child_stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "stderr pipe unavailable".to_string())?;
-    let stdout_reader = std::thread::spawn(move || {
-        let mut buf = String::new();
-        let _ = child_stdout.read_to_string(&mut buf);
-        buf
-    });
-    let stderr_reader = std::thread::spawn(move || {
-        let mut buf = String::new();
-        let _ = child_stderr.read_to_string(&mut buf);
-        buf
-    });
-
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("timed out after {:.1}s", timeout.as_secs_f64()));
-                }
-                std::thread::sleep(POLL_INTERVAL);
-            }
-            Err(e) => return Err(format!("failed while waiting: {e}")),
-        }
-    };
-
-    Ok(BoundedOutput {
-        status,
-        stdout: stdout_reader
-            .join()
-            .map_err(|_| "stdout reader thread panicked".to_string())?,
-        stderr: stderr_reader
-            .join()
-            .map_err(|_| "stderr reader thread panicked".to_string())?,
-    })
 }
 
 /// Build a `git` invocation that can never stop to ask the user anything.

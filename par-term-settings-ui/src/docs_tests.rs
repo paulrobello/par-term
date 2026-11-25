@@ -44,6 +44,14 @@ const NESTED: &[(&str, &str)] = &[
         "tmux_connection_mode",
         "Profiles \u{203a} Profiles (profile editor, Session sub-tab)",
     ),
+    (
+        "mux_session_name",
+        "Profiles \u{203a} Profiles (profile editor, Session sub-tab)",
+    ),
+    (
+        "mux_session_patterns",
+        "Profiles \u{203a} Profiles (profile editor, Auto-Switch sub-tab)",
+    ),
 ];
 
 const SEP: &str = " \u{203a} ";

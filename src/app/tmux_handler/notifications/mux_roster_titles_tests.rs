@@ -1,7 +1,7 @@
 //! par-mux agent roster, pane title, and activity-indicator tests for attached
 //! par-mux panes, including the roster manners rules (REPORT.md E3).
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{

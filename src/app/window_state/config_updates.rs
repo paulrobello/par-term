@@ -68,9 +68,11 @@ pub(crate) struct ConfigChanges {
     // Unicode normalization form
     pub normalization_form: bool,
 
-    // Scrollback capacity (live via set_max_scrollback) and reflow mode
+    // Scrollback capacity (live via set_max_scrollback), reflow mode and
+    // compact line storage
     pub scrollback_lines: bool,
     pub xterm_resize_reflow: bool,
+    pub compact_scrollback: bool,
 
     // Background (mode, image, and solid color)
     pub bg_mode: bool,
@@ -237,6 +239,8 @@ impl ConfigChanges {
             scrollback_lines: new.scrollback.scrollback_lines != old.scrollback.scrollback_lines,
             xterm_resize_reflow: new.scrollback.xterm_resize_reflow
                 != old.scrollback.xterm_resize_reflow,
+            compact_scrollback: new.scrollback.compact_scrollback
+                != old.scrollback.compact_scrollback,
 
             bg_mode: new.image.background_mode != old.image.background_mode,
             bg_color: new.image.background_color != old.image.background_color,

@@ -3,7 +3,7 @@
 //! bytes reach the daemon pane, and a stale mux focus never captures a
 //! local tab's input.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{

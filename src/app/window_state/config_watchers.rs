@@ -5,35 +5,71 @@
 
 use crate::app::window_state::WindowState;
 use crate::config::Config;
+use par_term_mcp::ipc::{MAX_IPC_FILE_BYTES, read_bounded};
 use par_term_mcp::{
     SCREENSHOT_REQUEST_FILENAME, SCREENSHOT_RESPONSE_FILENAME, SHADER_DIAGNOSTICS_REQUEST_FILENAME,
     SHADER_DIAGNOSTICS_RESPONSE_FILENAME, ShaderDiagnostics, ShaderDiagnosticsEntry,
-    ShaderDiagnosticsRequest, ShaderDiagnosticsResponse, TerminalScreenshotRequest,
-    TerminalScreenshotResponse,
+    ShaderDiagnosticsRequest, ShaderDiagnosticsResponse,
 };
 
-impl WindowState {
-    /// Initialize the config file watcher for automatic reload.
-    ///
-    /// Watches `config.yaml` for changes so that when an ACP agent modifies
-    /// the config, par-term can auto-reload shader and other settings.
-    pub(crate) fn init_config_watcher(&mut self) {
-        let config_path = Config::config_path();
-        if !config_path.exists() {
-            debug_info!("CONFIG", "Config file does not exist, skipping watcher");
-            return;
-        }
-        match crate::config::watcher::ConfigWatcher::new(&config_path, 500) {
-            Ok(watcher) => {
-                debug_info!("CONFIG", "Config watcher initialized");
-                self.watcher_state.config_watcher = Some(watcher);
-            }
-            Err(e) => {
-                debug_info!("CONFIG", "Failed to initialize config watcher: {}", e);
-            }
-        }
-    }
+/// Minimum interval between MCP screenshot request arrivals (SEC-004). The
+/// per-request approval is the consent gate; this bounds how often the
+/// approval dialog can be raised and a capture performed.
+const SCREENSHOT_MIN_INTERVAL_SECS: u64 = 1;
 
+/// Serialize `response` and atomically replace `path` (tmp file + rename).
+///
+/// Used for the MCP screenshot and shader-diagnostics response files.
+///
+/// # Security (SEC-005)
+///
+/// `SECURITY.md` promises that Unix IPC files are created with mode `0600`
+/// at open time. These responses carry terminal pixels, so the staging file
+/// is created through `par_term_mcp::ipc::open_restricted_write` (0600 at
+/// creation) under a unique per-write name — the old fixed `.json.tmp` name
+/// was predictable and, under a normal umask, world-readable. The final
+/// rename replaces the target path atomically rather than writing through
+/// it, so a symlink planted at `path` is replaced, not followed.
+pub(super) fn write_response_file<T: serde::Serialize>(path: &std::path::Path, response: &T) {
+    let Ok(bytes) = serde_json::to_vec_pretty(response) else {
+        log::error!(
+            "CONFIG: failed to serialize response for {}",
+            path.display()
+        );
+        return;
+    };
+    write_response_bytes(path, &bytes);
+}
+
+/// Atomically replace `path` with pre-serialized bytes through the same
+/// restricted staging path as [`write_response_file`].
+///
+/// Used by the screenshot encode worker handoff: the payload is serialized
+/// off the event loop and written here as bytes (SEC-004).
+pub(super) fn write_response_bytes(path: &std::path::Path, bytes: &[u8]) {
+    let unique = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let tmp = path.with_extension(format!("json.{unique}.tmp"));
+    let write = || -> std::io::Result<()> {
+        let mut f = par_term_mcp::ipc::open_restricted_write(&tmp)?;
+        use std::io::Write as _;
+        f.write_all(bytes)?;
+        f.sync_all().ok();
+        std::fs::rename(&tmp, path)
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&tmp);
+        log::error!("CONFIG: failed to write response {}: {}", path.display(), e);
+    }
+}
+
+impl WindowState {
     /// Initialize the watcher for `.config-update.json` (MCP server config updates).
     ///
     /// The MCP server (spawned by the ACP agent) writes config updates to this
@@ -128,7 +164,7 @@ impl WindowState {
         }
 
         let update_path = Config::config_dir().join(".config-update.json");
-        let content = match std::fs::read_to_string(&update_path) {
+        let content = match read_bounded(&update_path, MAX_IPC_FILE_BYTES) {
             Ok(c) if c.trim().is_empty() => return,
             Ok(c) => c,
             Err(e) => {
@@ -163,72 +199,64 @@ impl WindowState {
 
     /// Check for pending screenshot request file changes (from MCP server).
     ///
-    /// When the MCP server writes `.screenshot-request.json`, this captures the
-    /// active terminal renderer output and writes a response to
-    /// `.screenshot-response.json`.
+    /// # Security (SEC-004)
+    ///
+    /// The setting and this arrival path authorize nothing by themselves:
+    /// `ai_inspector_agent_screenshot_access` is only a precondition, and a
+    /// passing request is registered for a per-request approval dialog bound
+    /// to its exact id (`agent_screenshot`). Refusals here are explicit
+    /// responses, never silent drops. The lifecycle (approval decision,
+    /// replacement/withdrawal, encode result) is advanced by
+    /// `poll_screenshot_request`, called first so an occupied slot's state
+    /// is current before new arrivals are judged.
     pub(crate) fn check_screenshot_request_file(&mut self) {
+        self.poll_screenshot_request();
         let Some(watcher) = &self.watcher_state.screenshot_request_watcher else {
             return;
         };
         if watcher.try_recv().is_none() {
             return;
         }
-
         let request_path = Config::config_dir().join(SCREENSHOT_REQUEST_FILENAME);
-        let response_path = Config::config_dir().join(SCREENSHOT_RESPONSE_FILENAME);
-
-        let content = match std::fs::read_to_string(&request_path) {
-            Ok(c) if c.trim().is_empty() => return,
-            Ok(c) => c,
-            Err(e) => {
-                log::warn!("ACP screenshot: failed to read request file: {e}");
-                return;
-            }
+        let Some(request) = super::agent_screenshot::read_request(&request_path) else {
+            return;
         };
-
-        let request = match serde_json::from_str::<TerminalScreenshotRequest>(&content) {
-            Ok(req) => req,
-            Err(e) => {
-                log::error!("ACP screenshot: invalid JSON in request file: {e}");
-                clear_watch_file(&request_path);
-                return;
-            }
-        };
-
-        let response = match self.capture_terminal_screenshot_mcp_response(&request.request_id) {
-            Ok(resp) => resp,
-            Err(e) => TerminalScreenshotResponse {
-                request_id: request.request_id.clone(),
-                ok: false,
-                error: Some(e),
-                mime_type: None,
-                data_base64: None,
-                width: None,
-                height: None,
-            },
-        };
-
-        match serde_json::to_vec_pretty(&response) {
-            Ok(bytes) => {
-                let tmp = response_path.with_extension("json.tmp");
-                if let Err(e) =
-                    std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &response_path))
-                {
-                    let _ = std::fs::remove_file(&tmp);
-                    log::error!(
-                        "ACP screenshot: failed to write response {}: {}",
-                        response_path.display(),
-                        e
-                    );
-                }
-            }
-            Err(e) => {
-                log::error!("ACP screenshot: failed to serialize response: {e}");
-            }
+        // One request at a time: a second arrival while an approval is open
+        // or a capture is running is refused explicitly (SEC-004), and the
+        // pending request fails closed at its next lifecycle poll because
+        // this arrival replaced the request file's contents.
+        if self.agent_state.screenshot_request.is_some() {
+            self.finish_screenshot_request(
+                &request,
+                Some("Another screenshot request is awaiting approval."),
+            );
+            return;
         }
-
-        // Clear request file so it is processed only once.
-        clear_watch_file(&request_path);
+        let now = std::time::Instant::now();
+        let reason = if !self
+            .config
+            .load()
+            .ai_inspector
+            .ai_inspector_agent_screenshot_access
+        {
+            Some(
+                "Screenshot access is disabled by the user (Settings > Assistant & Agents > Permissions).",
+            )
+        } else if self
+            .focus_state
+            .screenshot_last_capture
+            .is_some_and(|last| now.duration_since(last).as_secs() < SCREENSHOT_MIN_INTERVAL_SECS)
+        {
+            Some("Too many screenshot requests; retry after a moment.")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.finish_screenshot_request(&request, Some(reason));
+        } else {
+            self.focus_state.screenshot_last_capture = Some(now);
+            self.request_screenshot_approval(request);
+        }
     }
 
     /// Check for pending shader diagnostics request file changes (from MCP server).
@@ -246,7 +274,7 @@ impl WindowState {
         let request_path = Config::config_dir().join(SHADER_DIAGNOSTICS_REQUEST_FILENAME);
         let response_path = Config::config_dir().join(SHADER_DIAGNOSTICS_RESPONSE_FILENAME);
 
-        let content = match std::fs::read_to_string(&request_path) {
+        let content = match read_bounded(&request_path, MAX_IPC_FILE_BYTES) {
             Ok(c) if c.trim().is_empty() => return,
             Ok(c) => c,
             Err(e) => {
@@ -266,24 +294,7 @@ impl WindowState {
 
         let response = self.capture_shader_diagnostics_mcp_response(&request.request_id);
 
-        match serde_json::to_vec_pretty(&response) {
-            Ok(bytes) => {
-                let tmp = response_path.with_extension("json.tmp");
-                if let Err(e) =
-                    std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &response_path))
-                {
-                    let _ = std::fs::remove_file(&tmp);
-                    log::error!(
-                        "ACP shader diagnostics: failed to write response {}: {}",
-                        response_path.display(),
-                        e
-                    );
-                }
-            }
-            Err(e) => {
-                log::error!("ACP shader diagnostics: failed to serialize response: {e}");
-            }
-        }
+        write_response_file(&response_path, &response);
 
         // Clear request file so it is processed only once.
         clear_watch_file(&request_path);
@@ -339,6 +350,9 @@ fn shader_debug_wgsl_path(shader_name: &str) -> String {
 
 /// Create an empty watch file (and its directory) so a watcher can attach.
 ///
+/// The file is created owner-only at open time (SEC-005), matching the
+/// `SECURITY.md` IPC-file guarantee.
+///
 /// A failure here surfaces later only as a watcher-init failure, so the
 /// root cause is logged at the point it happens.
 fn ensure_watch_file(path: &std::path::Path) {
@@ -353,7 +367,7 @@ fn ensure_watch_file(path: &std::path::Path) {
             parent.display()
         );
     }
-    if let Err(e) = std::fs::write(path, "") {
+    if let Err(e) = par_term_mcp::ipc::open_restricted_write(path) {
         log::warn!(
             "CONFIG: failed to create watch file {}: {e}",
             path.display()
@@ -361,13 +375,73 @@ fn ensure_watch_file(path: &std::path::Path) {
     }
 }
 
-/// Truncate a processed request file. If this fails the request stays on
-/// disk and is processed again on the next change notification.
-fn clear_watch_file(path: &std::path::Path) {
-    if let Err(e) = std::fs::write(path, "") {
+/// Truncate a processed request file, keeping it owner-only. If this fails
+/// the request stays on disk and is processed again on the next change
+/// notification.
+pub(super) fn clear_watch_file(path: &std::path::Path) {
+    if let Err(e) = par_term_mcp::ipc::open_restricted_write(path) {
         log::warn!(
             "CONFIG: failed to clear processed request file {}: {e}",
             path.display()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SEC-005: GUI-written IPC responses must be staged owner-only and land
+    /// owner-only on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn ipc_response_files_are_owner_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(".screenshot-response.json");
+        let response = serde_json::json!({"request_id": "sec005", "ok": true});
+        write_response_file(&path, &response);
+
+        let contents = std::fs::read_to_string(&path).expect("read back");
+        assert!(contents.contains("sec005"));
+
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "response file must be 0600");
+
+        // No staging leftovers with the predictable name.
+        let staged = path.with_extension("json.tmp");
+        assert!(
+            !staged.exists(),
+            "the old predictable staging name must not be used"
+        );
+    }
+
+    /// SEC-005: watch files are created owner-only at open time.
+    #[cfg(unix)]
+    #[test]
+    fn watch_files_are_owner_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(".watch-target.json");
+        ensure_watch_file(&path);
+        assert!(path.exists());
+
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "watch file must be 0600");
+
+        clear_watch_file(&path);
+        let mode = std::fs::metadata(&path)
+            .expect("metadata after clear")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "clearing must keep the file 0600");
+        let content = std::fs::read_to_string(&path).expect("read after clear");
+        assert!(content.is_empty(), "clear must truncate");
     }
 }

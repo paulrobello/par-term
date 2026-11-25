@@ -1,101 +1,306 @@
-//! Workflow engine: sequence execution, repeat, condition evaluation, and glob matching.
-//!
-//! These methods are all on `WindowState` and are used by the main action dispatch
-//! in `mod.rs` and by each other for recursive workflow execution.
+//! Ordered workflow execution. Only UI actions cross back to the event loop.
 
-use crate::app::window_state::WindowState;
-use crate::app::window_state::WorkflowContext;
+use crate::app::window_state::{WindowState, WorkflowContext};
 use crate::config::snippets::{ConditionCheck, CustomActionConfig, SequenceStepBehavior};
 use par_term_config::text::truncate_chars;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot};
+use winit::{event_loop::EventLoopProxy, window::WindowId};
 
-/// Result of executing a single workflow step.
-pub(crate) enum StepOutcome {
-    /// Step completed successfully.
+pub(crate) type WorkflowProxy = Arc<Mutex<EventLoopProxy<crate::app::AppEvent>>>;
+type WorkflowWake = (WorkflowProxy, WindowId);
+
+fn wake(waker: Option<&WorkflowWake>) {
+    if let Some((proxy, id)) = waker
+        && let Ok(proxy) = proxy.lock()
+    {
+        let _ = proxy.send_event(crate::app::AppEvent::WorkflowReady(*id));
+    }
+}
+
+const MAX_TOTAL_DELAY: Duration = Duration::from_secs(5);
+const WORKFLOW_TIMEOUT: Duration = Duration::from_secs(30);
+const GIT_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_PENDING_WORKFLOWS: usize = 16;
+const MAX_DEPTH: usize = 32;
+const MAX_STEPS: usize = 4096;
+pub(crate) const MAX_CAPTURED_OUTPUT_CHARS: usize = 65536;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepOutcome {
     Success,
-    /// Step "failed" (ShellCommand non-zero exit, or Condition false).
     Failure,
-    /// Unrecoverable error: action not found, circular reference, or a
-    /// `capture_output` ShellCommand that timed out or could not be spawned.
-    ///
-    /// Always halts the enclosing Sequence or Repeat *without* consulting
-    /// `on_failure` / `stop_on_failure`. Every arm that produces this variant
-    /// shows a toast first, so the halt is never silent.
     Abort,
 }
 
-/// QA-002: Maximum total delay (ms) allowed for a single Repeat or Sequence before
-/// rejecting the action. This caps the event-loop freeze caused by `thread::sleep`
-/// in the sync event loop. The proper fix is dispatching to a background Tokio task,
-/// but that requires extracting all `&mut self` mutations into a command queue.
-/// See AUDIT.md QA-002 for the full plan.
-pub(crate) const MAX_TOTAL_DELAY_MS: u64 = 5_000;
+#[derive(Default)]
+pub(crate) struct WorkflowState {
+    pub(crate) context: Arc<Mutex<Option<WorkflowContext>>>,
+    pending: VecDeque<CustomActionConfig>,
+    running: Option<(mpsc::Receiver<UiRequest>, tokio::task::JoinHandle<()>)>,
+}
 
-/// Deadline for the `git rev-parse` invocation backing a `GitBranch` condition.
-/// Sub-millisecond for a healthy local repository.
-const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+impl Drop for WorkflowState {
+    fn drop(&mut self) {
+        if let Some((_, job)) = &self.running {
+            job.abort();
+        }
+    }
+}
 
-/// Cap on captured `ShellCommand` output stored in a [`WorkflowContext`].
-pub(crate) const MAX_CAPTURED_OUTPUT_CHARS: usize = 65536;
+enum UiRequest {
+    Execute(UiAction, Instant, oneshot::Sender<StepOutcome>),
+    CurrentDirectory(oneshot::Sender<String>),
+    Toast(String),
+}
+
+enum UiAction {
+    Builtin(String),
+    Custom(Box<CustomActionConfig>),
+}
 
 impl WindowState {
-    /// Execute an action as a workflow step and return a typed outcome.
-    ///
-    /// Returns:
-    /// - `StepOutcome::Success` for most action types (they don't "fail")
-    /// - `StepOutcome::Failure` if a `ShellCommand` with `capture_output` exits non-zero,
-    ///   or if a `Condition` check evaluates to false
-    /// - `StepOutcome::Abort` if the action is not found, a circular reference is
-    ///   detected, or a `capture_output` `ShellCommand` hits `timeout_secs` or
-    ///   cannot be spawned
-    ///
-    /// Every `Abort` path shows a toast before returning, so a halted workflow
-    /// always leaves the user something to read.
-    pub(crate) fn execute_action_as_step(
-        &mut self,
-        action_id: &str,
-        ctx: &Arc<Mutex<Option<WorkflowContext>>>,
-        visited: &mut HashSet<String>,
-    ) -> StepOutcome {
-        if visited.contains(action_id) {
-            self.show_toast(format!(
-                "Workflow: circular reference detected ({})",
-                action_id
-            ));
-            return StepOutcome::Abort;
+    pub(crate) fn enqueue_workflow(&mut self, action: CustomActionConfig) -> bool {
+        if self.workflow.pending.len() >= MAX_PENDING_WORKFLOWS {
+            self.show_toast("Workflow: too many queued actions");
+            return false;
         }
+        self.workflow.pending.push_back(action);
+        true
+    }
 
-        let action = match self
-            .config
-            .load()
-            .actions
-            .iter()
-            .find(|a| a.id() == action_id)
+    fn start_next_workflow(&mut self, waker: Option<WorkflowWake>) {
+        if self.workflow.running.is_some() {
+            return;
+        }
+        let Some(action) = self.workflow.pending.pop_front() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel(1);
+        let mut workflow = Workflow {
+            config: self.config.load_full(),
+            context: Arc::clone(&self.workflow.context),
+            deadline: Instant::now() + WORKFLOW_TIMEOUT,
+            delay_left: MAX_TOTAL_DELAY,
+            steps_left: MAX_STEPS,
+            visited: HashSet::new(),
+            tx,
+            waker: waker.clone(),
+        };
+        let job = self.runtime.spawn(async move {
+            workflow.run(action, true).await;
+            drop(workflow);
+            wake(waker.as_ref());
+        });
+        self.workflow.running = Some((rx, job));
+    }
+
+    /// Process a bounded amount of UI work per wake, retaining window affinity.
+    pub(crate) fn poll_workflow(&mut self, waker: Option<WorkflowWake>) {
+        if self.is_shutting_down {
+            return;
+        }
+        let Some((rx, _)) = self.workflow.running.as_mut() else {
+            self.start_next_workflow(waker);
+            return;
+        };
+        match rx.try_recv() {
+            Ok(UiRequest::Execute(action, deadline, reply)) => {
+                if !reply.is_closed() && Instant::now() < deadline {
+                    let outcome = match action {
+                        UiAction::Custom(action) => {
+                            self.execute_custom_action_payload(&action);
+                            StepOutcome::Success
+                        }
+                        UiAction::Builtin(id) => {
+                            if self.execute_keybinding_action(&id) {
+                                StepOutcome::Success
+                            } else {
+                                self.show_persistent_toast(format!(
+                                    "Workflow: action '{id}' failed"
+                                ));
+                                StepOutcome::Abort
+                            }
+                        }
+                    };
+                    let _ = reply.send(outcome);
+                }
+            }
+            Ok(UiRequest::CurrentDirectory(reply)) => {
+                let _ = reply.send(self.badge_state.variables.read().path.clone());
+            }
+            Ok(UiRequest::Toast(message)) => self.show_toast(message),
+            Err(mpsc::error::TryRecvError::Disconnected) => {
+                self.workflow.running = None;
+                self.start_next_workflow(waker);
+            }
+            Err(mpsc::error::TryRecvError::Empty) => {}
+        }
+    }
+}
+
+struct Workflow {
+    config: Arc<crate::config::Config>,
+    context: Arc<Mutex<Option<WorkflowContext>>>,
+    deadline: Instant,
+    delay_left: Duration,
+    steps_left: usize,
+    visited: HashSet<String>,
+    tx: mpsc::Sender<UiRequest>,
+    waker: Option<WorkflowWake>,
+}
+
+impl Workflow {
+    async fn send(&self, request: UiRequest) -> Option<()> {
+        self.tx.send(request).await.ok()?;
+        wake(self.waker.as_ref());
+        Some(())
+    }
+
+    async fn abort(&self, message: impl Into<String>) -> StepOutcome {
+        let _ = self.send(UiRequest::Toast(message.into())).await;
+        StepOutcome::Abort
+    }
+
+    fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    async fn delay(&mut self, ms: u64) -> bool {
+        let duration = Duration::from_millis(ms);
+        if duration > self.delay_left || duration >= self.remaining() {
+            self.abort("Workflow: delay or time limit reached").await;
+            return false;
+        }
+        self.delay_left -= duration;
+        if !duration.is_zero() {
+            tokio::time::sleep(duration).await;
+        }
+        true
+    }
+
+    async fn step(&mut self, id: String, direct: bool) -> StepOutcome {
+        if self.remaining().is_zero() || self.steps_left == 0 {
+            return self.abort("Workflow: step or time limit reached").await;
+        }
+        self.steps_left -= 1;
+        if let Some(action) = self.config.actions.iter().find(|a| a.id() == id).cloned() {
+            self.run(action, direct).await
+        } else if builtin_step_id(&id) {
+            self.execute(UiAction::Builtin(id)).await
+        } else {
+            self.abort(format!("Workflow: action '{id}' not found"))
+                .await
+        }
+    }
+
+    async fn execute(&self, action: UiAction) -> StepOutcome {
+        let (reply, response) = oneshot::channel();
+        match tokio::time::timeout(self.remaining(), async {
+            self.send(UiRequest::Execute(action, self.deadline, reply))
+                .await?;
+            response.await.ok()
+        })
+        .await
         {
-            Some(a) => a.clone(),
-            // UX.md PN15: a step may name a built-in action (split_right,
-            // equalize_panes, …) as well as a user action; user actions win
-            // a name clash.
-            None if builtin_step_id(action_id) => {
-                return if self.execute_keybinding_action(action_id) {
+            Ok(Some(outcome)) => outcome,
+            Ok(None) if self.remaining().is_zero() => {
+                self.abort("Workflow: time limit reached").await
+            }
+            Ok(None) => StepOutcome::Abort,
+            Err(_) => self.abort("Workflow: time limit reached").await,
+        }
+    }
+
+    fn run(
+        &mut self,
+        action: CustomActionConfig,
+        direct: bool,
+    ) -> Pin<Box<dyn Future<Output = StepOutcome> + Send + '_>> {
+        Box::pin(async move {
+            let id = action.id().to_owned();
+            if self.visited.len() >= MAX_DEPTH {
+                return self.abort("Workflow: nesting limit reached").await;
+            }
+            if !self.visited.insert(id.clone()) {
+                return self
+                    .abort(format!("Workflow: circular reference detected ({id})"))
+                    .await;
+            }
+            let outcome = self.run_action(action, direct).await;
+            self.visited.remove(&id);
+            outcome
+        })
+    }
+
+    async fn run_action(&mut self, action: CustomActionConfig, direct: bool) -> StepOutcome {
+        match action {
+            CustomActionConfig::Sequence { steps, .. } => {
+                for step in steps {
+                    if !self.delay(step.delay_ms).await {
+                        return StepOutcome::Abort;
+                    }
+                    match self.step(step.action_id.clone(), false).await {
+                        StepOutcome::Success => {}
+                        StepOutcome::Abort => return StepOutcome::Abort,
+                        StepOutcome::Failure => match step.on_failure {
+                            SequenceStepBehavior::Continue => {}
+                            SequenceStepBehavior::Stop => return StepOutcome::Failure,
+                            SequenceStepBehavior::Abort => {
+                                return self
+                                    .abort(format!(
+                                        "Workflow: step '{}' failed, aborting sequence",
+                                        step.action_id
+                                    ))
+                                    .await;
+                            }
+                        },
+                    }
+                }
+                StepOutcome::Success
+            }
+            CustomActionConfig::Repeat {
+                action_id,
+                count,
+                delay_ms,
+                stop_on_success,
+                stop_on_failure,
+                ..
+            } => {
+                for i in 0..count.min(100) {
+                    if i > 0 && !self.delay(delay_ms).await {
+                        return StepOutcome::Abort;
+                    }
+                    match self.step(action_id.clone(), false).await {
+                        StepOutcome::Abort => return StepOutcome::Abort,
+                        StepOutcome::Success if stop_on_success => break,
+                        StepOutcome::Failure if stop_on_failure => return StepOutcome::Failure,
+                        _ => {}
+                    }
+                }
+                StepOutcome::Success
+            }
+            CustomActionConfig::Condition {
+                check,
+                on_true_id,
+                on_false_id,
+                ..
+            } => {
+                let yes = self.check(check).await;
+                if direct && let Some(id) = if yes { on_true_id } else { on_false_id } {
+                    self.step(id, true).await
+                } else if yes {
                     StepOutcome::Success
                 } else {
-                    self.show_persistent_toast(format!("Workflow: action '{action_id}' failed"));
-                    StepOutcome::Abort
-                };
+                    StepOutcome::Failure
+                }
             }
-            None => {
-                self.show_toast(format!("Workflow: action '{}' not found", action_id));
-                return StepOutcome::Abort;
-            }
-        };
-
-        visited.insert(action_id.to_string());
-
-        let outcome = match &action {
             CustomActionConfig::ShellCommand {
-                capture_output,
+                capture_output: true,
                 command,
                 args,
                 notify_on_success,
@@ -103,403 +308,141 @@ impl WindowState {
                 title,
                 ..
             } => {
-                if *capture_output {
-                    // Run synchronously: the exit code determines the step outcome, so
-                    // this cannot be moved off-thread without the command queue that
-                    // QA-002 tracks.  Bound it instead — an unbounded `output()` here
-                    // freezes the event loop for as long as the command runs.
+                let deadline = self.deadline;
+                let result = tokio::task::spawn_blocking(move || {
                     let mut cmd = std::process::Command::new(command);
                     cmd.args(args);
-                    let output_result = crate::process_timeout::output_with_timeout(
-                        &mut cmd,
-                        std::time::Duration::from_secs(*timeout_secs),
-                    );
-                    match output_result {
-                        Ok(output) => {
-                            let exit_code = output.status.code().unwrap_or(-1);
-                            let mut combined = String::new();
-                            combined.push_str(&output.stdout);
-                            combined.push_str(&output.stderr);
-                            // By characters, not bytes: `String::truncate` panics on a
-                            // byte index that falls inside a multi-byte character.
-                            if combined.chars().count() > MAX_CAPTURED_OUTPUT_CHARS {
-                                combined = truncate_chars(&combined, MAX_CAPTURED_OUTPUT_CHARS)
-                                    .to_string();
-                            }
-                            let wf_ctx = WorkflowContext {
+                    let timeout = Duration::from_secs(timeout_secs)
+                        .min(deadline.saturating_duration_since(Instant::now()));
+                    if timeout.is_zero() {
+                        return Err("time limit reached".to_string());
+                    }
+                    crate::process_timeout::output_with_timeout(&mut cmd, timeout)
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                match result {
+                    Ok(output) => {
+                        let exit_code = output.status.code().unwrap_or(-1);
+                        let combined = output.stdout + &output.stderr;
+                        let output_text = truncate_chars(&combined, MAX_CAPTURED_OUTPUT_CHARS);
+                        if let Ok(mut context) = self.context.lock() {
+                            *context = Some(WorkflowContext {
                                 last_exit_code: Some(exit_code),
-                                last_output: if combined.is_empty() {
-                                    None
-                                } else {
-                                    Some(combined)
-                                },
-                            };
-                            if let Ok(mut guard) = ctx.lock() {
-                                *guard = Some(wf_ctx);
+                                last_output: (!output_text.is_empty())
+                                    .then(|| output_text.to_string()),
+                            });
+                        }
+                        if output.status.success() {
+                            if notify_on_success {
+                                log::info!("Command '{title}' output captured");
                             }
-                            if output.status.success() {
-                                log::info!("Step ShellCommand '{}' succeeded", title);
-                                if *notify_on_success {
-                                    log::info!("Command '{}' output captured", title);
-                                }
-                                StepOutcome::Success
-                            } else {
-                                log::error!(
-                                    "Step ShellCommand '{}' failed with exit code {}",
-                                    title,
-                                    exit_code
-                                );
-                                StepOutcome::Failure
-                            }
-                        }
-                        Err(e) => {
-                            // Timeout or spawn failure. This halts the whole
-                            // workflow, so it has to be visible: the log line
-                            // alone left the user watching a sequence stop for
-                            // no stated reason.
-                            log::error!("Step command '{}' did not complete: {}", title, e);
-                            self.show_toast(format!(
-                                "Workflow: step '{}' did not complete: {}",
-                                title, e
-                            ));
-                            StepOutcome::Abort
+                            StepOutcome::Success
+                        } else {
+                            log::error!(
+                                "Step ShellCommand '{title}' failed with exit code {exit_code}"
+                            );
+                            StepOutcome::Failure
                         }
                     }
-                } else {
-                    // Fire-and-forget for non-capturing shell commands (always succeed from step perspective)
-                    let id = action.id().to_string();
-                    self.execute_custom_action(&id);
-                    StepOutcome::Success
-                }
-            }
-            CustomActionConfig::Condition { check, .. } => {
-                if self.evaluate_condition_check(check, ctx) {
-                    StepOutcome::Success
-                } else {
-                    StepOutcome::Failure
-                }
-            }
-            CustomActionConfig::Sequence { steps, .. } => {
-                // Use the same visited set so that cross-sequence cycles are detected.
-                // action_id is already in visited (inserted above); any nested action that
-                // directly or indirectly references it will be caught when execute_action_as_step
-                // checks visited at entry.
-                let steps = steps.clone();
-                self.execute_sequence_steps(&steps, ctx, visited)
-            }
-            CustomActionConfig::Repeat {
-                action_id: rep_id,
-                count,
-                delay_ms: rep_delay,
-                stop_on_success,
-                stop_on_failure,
-                ..
-            } => {
-                // Use the same visited set so that cross-repeat cycles are detected.
-                let rep_id = rep_id.clone();
-                // QA-004: Clamp repeat count to prevent config-based DoS.
-                // QA-002: Also cap total delay to MAX_TOTAL_DELAY_MS so the event loop
-                // is never frozen for more than a few seconds. The count cap alone
-                // doesn't bound delay time (100 iterations * 1s = 100s freeze).
-                const MAX_SAFE_REPEAT_COUNT: u32 = 100;
-                let count = (*count).min(MAX_SAFE_REPEAT_COUNT);
-                let rep_delay = *rep_delay;
-                let max_iterations_for_delay = MAX_TOTAL_DELAY_MS
-                    .checked_div(rep_delay)
-                    .map(|d| d.max(1) as u32)
-                    .unwrap_or(count);
-                let count = count.min(max_iterations_for_delay);
-                let stop_on_success = *stop_on_success;
-                let stop_on_failure = *stop_on_failure;
-                let mut final_outcome = StepOutcome::Success;
-                for i in 0..count {
-                    let outcome = self.execute_action_as_step(&rep_id, ctx, visited);
-                    // Reset visited between repetitions: re-entering the same action
-                    // in the next iteration is not a cycle.
-                    visited.clear();
-                    match outcome {
-                        StepOutcome::Abort => {
-                            // An aborted iteration breaks the loop regardless of
-                            // `stop_on_failure` — the abort is not a failure the
-                            // Repeat gets to override. The toast came from
-                            // execute_action_as_step.
-                            final_outcome = StepOutcome::Abort;
-                            break;
-                        }
-                        StepOutcome::Success if stop_on_success => break,
-                        StepOutcome::Failure if stop_on_failure => {
-                            final_outcome = StepOutcome::Failure;
-                            break;
-                        }
-                        _ => {}
-                    }
-                    if rep_delay > 0 && i < count - 1 {
-                        std::thread::sleep(std::time::Duration::from_millis(rep_delay));
+                    Err(e) => {
+                        log::error!("Step command '{title}' did not complete: {e}");
+                        self.abort(format!("Workflow: step '{title}' did not complete: {e}"))
+                            .await
                     }
                 }
-                final_outcome
             }
-            _ => {
-                // InsertText, KeySequence, NewTab, SplitPane always succeed
-                let id = action.id().to_string();
-                self.execute_custom_action(&id);
-                StepOutcome::Success
-            }
-        };
-
-        visited.remove(action_id);
-        outcome
+            leaf => self.execute(UiAction::Custom(Box::new(leaf))).await,
+        }
     }
 
-    /// Evaluate a `ConditionCheck` and return true if the check passes.
-    pub(crate) fn evaluate_condition_check(
-        &self,
-        check: &ConditionCheck,
-        ctx: &Arc<Mutex<Option<WorkflowContext>>>,
-    ) -> bool {
+    async fn cwd(&self) -> Option<String> {
+        let (reply, response) = oneshot::channel();
+        tokio::time::timeout(self.remaining(), async {
+            self.send(UiRequest::CurrentDirectory(reply)).await?;
+            response.await.ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    async fn check(&self, check: ConditionCheck) -> bool {
         match check {
             ConditionCheck::ExitCode { value } => {
-                if let Ok(guard) = ctx.lock()
-                    && let Some(wf_ctx) = guard.as_ref()
-                {
-                    return wf_ctx.last_exit_code == Some(*value);
-                }
-                false
+                self.context
+                    .lock()
+                    .ok()
+                    .and_then(|ctx| ctx.as_ref().and_then(|ctx| ctx.last_exit_code))
+                    == Some(value)
             }
             ConditionCheck::OutputContains {
                 pattern,
                 case_sensitive,
-            } => {
-                if let Ok(guard) = ctx.lock()
-                    && let Some(wf_ctx) = guard.as_ref()
-                    && let Some(output) = &wf_ctx.last_output
-                {
-                    return if *case_sensitive {
-                        output.contains(pattern.as_str())
-                    } else {
-                        output.to_lowercase().contains(&pattern.to_lowercase())
-                    };
-                }
-                false
-            }
-            ConditionCheck::EnvVar { name, value } => match std::env::var(name) {
-                Ok(env_val) => {
-                    if let Some(expected) = value {
-                        &env_val == expected
-                    } else {
-                        true // existence check
-                    }
-                }
-                Err(_) => false,
-            },
+            } => self
+                .context
+                .lock()
+                .ok()
+                .and_then(|ctx| {
+                    ctx.as_ref().map(|ctx| {
+                        ctx.last_output.as_deref().is_some_and(|output| {
+                            if case_sensitive {
+                                output.contains(&pattern)
+                            } else {
+                                output.to_lowercase().contains(&pattern.to_lowercase())
+                            }
+                        })
+                    })
+                })
+                .unwrap_or(false),
+            ConditionCheck::EnvVar { name, value } => std::env::var(name)
+                .is_ok_and(|actual| value.is_none_or(|expected| expected == actual)),
             ConditionCheck::DirMatches { pattern } => {
-                // Use the terminal's reported CWD (from shell integration / OSC 7) stored
-                // in session variables, rather than par-term's own process CWD.
-                let cwd = {
-                    let vars = self.badge_state.variables.read();
-                    vars.path.clone()
+                let Some(cwd) = self.cwd().await else {
+                    return false;
                 };
                 let cwd = if cwd.is_empty() {
-                    // Fallback to process CWD if shell has not yet reported its path.
                     std::env::current_dir()
                         .ok()
-                        .and_then(|p| p.to_str().map(|s| s.to_string()))
+                        .and_then(|path| path.into_os_string().into_string().ok())
                         .unwrap_or_default()
                 } else {
                     cwd
                 };
-                glob_match(pattern, &cwd)
+                glob_match(&pattern, &cwd)
             }
             ConditionCheck::GitBranch { pattern } => {
-                // Run git in the terminal's CWD so the branch reflects the active shell's
-                // repository, not par-term's own process directory.
-                let cwd = {
-                    let vars = self.badge_state.variables.read();
-                    vars.path.clone()
+                let Some(cwd) = self.cwd().await else {
+                    return false;
                 };
-                let mut cmd = std::process::Command::new("git");
-                cmd.args(["rev-parse", "--abbrev-ref", "HEAD"]);
-                if !cwd.is_empty() {
-                    cmd.current_dir(&cwd);
-                }
-                // Bounded: this runs on the event loop thread from a keybinding, and a
-                // network-mounted .git or a stale index.lock would otherwise freeze the UI.
-                let branch = crate::process_timeout::stdout_with_timeout(&mut cmd, GIT_TIMEOUT)
-                    .unwrap_or_else(|e| {
-                        log::warn!("git rev-parse for GitBranch condition failed: {e}");
-                        String::new()
-                    });
-                glob_match(pattern, &branch)
-            }
-        }
-    }
-
-    /// Execute sequence steps synchronously (called from event loop thread or background thread).
-    ///
-    /// # Blocking note (QA-002)
-    ///
-    /// This method is called from the event loop thread. Steps with `delay_ms > 0` will
-    /// block the event loop for the delay duration. Total delay is capped at
-    /// `MAX_TOTAL_DELAY_MS` to prevent extended UI freezes. The proper fix is to
-    /// dispatch to a background Tokio task communicating via mpsc, but that requires
-    /// extracting all `&mut self` mutations into a command queue (deferred).
-    pub(crate) fn execute_sequence_sync(
-        &mut self,
-        steps: Vec<par_term_config::snippets::SequenceStep>,
-        ctx: &Arc<Mutex<Option<WorkflowContext>>>,
-    ) {
-        let mut visited: HashSet<String> = HashSet::new();
-        self.execute_sequence_steps(&steps, ctx, &mut visited);
-    }
-
-    /// Core sequence execution loop. Accepts an external `visited` set so that cycle
-    /// detection is shared across nested Sequence and Repeat actions within a single
-    /// workflow execution. The `visited` set grows as actions are entered and shrinks
-    /// as they return, allowing the same action to appear in separate (non-nested) steps.
-    ///
-    /// Returns:
-    /// - `StepOutcome::Abort` -- a step aborted (missing action, circular ref, or a
-    ///   captured `ShellCommand` that timed out or could not be spawned), or a step
-    ///   failed with `on_failure = Abort`. A toast has been shown either way.
-    /// - `StepOutcome::Failure` -- a step failed with `on_failure = Stop` (silent early exit)
-    /// - `StepOutcome::Success` -- all steps completed (including any `Continue`-on-failure steps)
-    ///
-    /// An abort is deliberately *not* a failure: it halts without reading
-    /// `step.on_failure`, so `continue` does not keep the sequence going past
-    /// one. See the "abort vs. failure" note in `docs/features/SNIPPETS.md`.
-    pub(crate) fn execute_sequence_steps(
-        &mut self,
-        steps: &[par_term_config::snippets::SequenceStep],
-        ctx: &Arc<Mutex<Option<WorkflowContext>>>,
-        visited: &mut HashSet<String>,
-    ) -> StepOutcome {
-        // QA-002: Track cumulative delay to cap total event-loop freeze time.
-        let mut total_delay_ms: u64 = 0;
-        for step in steps {
-            if step.delay_ms > 0 {
-                // QA-002: Cap per-step delay so total never exceeds MAX_TOTAL_DELAY_MS.
-                let remaining = MAX_TOTAL_DELAY_MS.saturating_sub(total_delay_ms);
-                if remaining == 0 {
-                    log::warn!(
-                        "Sequence: total delay cap ({MAX_TOTAL_DELAY_MS}ms) reached, \
-                         skipping remaining steps"
-                    );
-                    break;
-                }
-                let actual_delay = step.delay_ms.min(remaining);
-                total_delay_ms += actual_delay;
-                std::thread::sleep(std::time::Duration::from_millis(actual_delay));
-            }
-
-            let outcome = self.execute_action_as_step(&step.action_id, ctx, visited);
-
-            match outcome {
-                StepOutcome::Abort => {
-                    // Halt without reading `step.on_failure` — an abort overrides
-                    // even `continue`, by design (see the doc comment above).
-                    // execute_action_as_step has already toasted the reason.
-                    return StepOutcome::Abort;
-                }
-                StepOutcome::Success => {
-                    // Continue to next step
-                }
-                StepOutcome::Failure => {
-                    match step.on_failure {
-                        SequenceStepBehavior::Abort => {
-                            self.show_toast(format!(
-                                "Workflow: step '{}' failed, aborting sequence",
-                                step.action_id
-                            ));
-                            return StepOutcome::Abort;
-                        }
-                        SequenceStepBehavior::Stop => {
-                            return StepOutcome::Failure; // silent stop, propagate as failure
-                        }
-                        SequenceStepBehavior::Continue => {
-                            // continue to next step
-                        }
+                let deadline = self.deadline;
+                let branch = tokio::task::spawn_blocking(move || {
+                    let mut cmd = std::process::Command::new("git");
+                    cmd.args(["rev-parse", "--abbrev-ref", "HEAD"]);
+                    if !cwd.is_empty() {
+                        cmd.current_dir(cwd);
                     }
-                }
-            }
-        }
-        StepOutcome::Success
-    }
-
-    /// Execute a Condition action when triggered directly (not inside a Sequence).
-    pub(crate) fn execute_condition_standalone(
-        &mut self,
-        check: &ConditionCheck,
-        on_true_id: Option<&str>,
-        on_false_id: Option<&str>,
-    ) {
-        let ctx = Arc::clone(&self.last_workflow_context);
-        let result = self.evaluate_condition_check(check, &ctx);
-        let target_id = if result { on_true_id } else { on_false_id };
-        if let Some(id) = target_id {
-            let id = id.to_string();
-            self.execute_custom_action(&id);
-        }
-    }
-
-    /// Execute a Repeat action: run action_id up to count times with optional delay.
-    ///
-    /// # Blocking note (QA-002)
-    ///
-    /// This method is called from the event loop thread. Iterations with `delay_ms > 0` will
-    /// block the event loop for the delay duration. Total delay is capped at
-    /// `MAX_TOTAL_DELAY_MS` to prevent extended UI freezes. The proper fix is to dispatch
-    /// to a background Tokio task communicating via mpsc, but that requires extracting all
-    /// `&mut self` mutations into a command queue (deferred).
-    pub(crate) fn execute_repeat(
-        &mut self,
-        action_id: &str,
-        count: u32,
-        delay_ms: u64,
-        stop_on_success: bool,
-        stop_on_failure: bool,
-        ctx: Arc<Mutex<Option<WorkflowContext>>>,
-    ) {
-        // QA-002: Cap total delay to MAX_TOTAL_DELAY_MS.
-        let delay_cap = MAX_TOTAL_DELAY_MS
-            .checked_div(delay_ms)
-            .map(|d| d.max(1) as u32)
-            .unwrap_or(count);
-        let count = count.min(delay_cap);
-
-        let mut visited: HashSet<String> = HashSet::new();
-
-        for i in 0..count {
-            let outcome = self.execute_action_as_step(action_id, &ctx, &mut visited);
-            visited.clear(); // Reset visited between repetitions to allow re-entry
-
-            match outcome {
-                // Abort breaks the loop whatever `stop_on_failure` says; the
-                // toast came from execute_action_as_step.
-                StepOutcome::Abort => break,
-                StepOutcome::Success => {
-                    if stop_on_success {
-                        break;
+                    let timeout =
+                        GIT_TIMEOUT.min(deadline.saturating_duration_since(Instant::now()));
+                    if timeout.is_zero() {
+                        return String::new();
                     }
-                }
-                StepOutcome::Failure => {
-                    if stop_on_failure {
-                        break;
-                    }
-                }
-            }
-
-            // Sleep between iterations (not after the last one)
-            if delay_ms > 0 && i < count - 1 {
-                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    crate::process_timeout::stdout_with_timeout(&mut cmd, timeout).unwrap_or_else(
+                        |e| {
+                            log::warn!("git rev-parse for GitBranch condition failed: {e}");
+                            String::new()
+                        },
+                    )
+                })
+                .await
+                .unwrap_or_default();
+                glob_match(&pattern, &branch)
             }
         }
     }
 }
 
-/// Whether a sequence step id names a built-in action (UX.md PN15): an
-/// exact dispatch-table key or a `layout:` preset. Prefix forms that run
-/// user content (`action:`, `snippet:`) are excluded so a sequence cannot
-/// recurse through them past the circular-reference guard.
+/// Built-in action identifiers exclude prefixes that dispatch user content.
 pub(crate) fn builtin_step_id(action_id: &str) -> bool {
     let id = par_term_config::config::keybindings_methods::current_action_id(action_id);
     super::super::keybinding_actions::ACTION_HANDLERS
@@ -511,7 +454,7 @@ pub(crate) fn builtin_step_id(action_id: &str) -> bool {
         || id.starts_with("layout:")
 }
 
-/// Simple glob pattern matching (supports `*` as wildcard, no `?` or `[` brackets).
+/// Simple glob matching with `*` as the only wildcard.
 pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
     // Fast path: no wildcard
     if !pattern.contains('*') {
@@ -544,3 +487,7 @@ pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+#[path = "workflow_tests.rs"]
+mod tests;

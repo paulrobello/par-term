@@ -5,7 +5,7 @@
 //! Uses adaptive polling with exponential backoff for inactive tabs.
 //!
 //! [`spawn_refresh_task`] is the one polling loop shared by `Tab` and `Pane`
-//! (AUDIT.md ARC-005), so a scheduling or generation-tracking fix lands on
+//! so a scheduling or generation-tracking fix lands on
 //! both paths at once.
 
 use crate::tab::Tab;
@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 /// Spawn the adaptive refresh polling loop for one terminal.
 ///
 /// Sleeps one active-FPS interval while `is_active` is set, otherwise the
-/// inactive interval with exponential backoff (capped at 250 ms) while idle,
+/// inactive interval with exponential backoff (capped at 1 second or the configured interval, whichever is greater) while idle,
 /// requests a redraw whenever the terminal's update generation advances,
 /// and redraws once when the terminal's child dies without output (the
 /// shell-exit handling runs in RedrawRequested).
@@ -31,24 +31,21 @@ pub(crate) fn spawn_refresh_task(
     active_fps: u32,
     inactive_fps: u32,
 ) -> JoinHandle<()> {
-    let active_interval_ms = (1000 / active_fps.max(1)) as u64;
-    let inactive_interval_ms = (1000 / inactive_fps.max(1)) as u64;
+    let active_interval_ms = u64::from((1000 / active_fps.max(1)).max(1));
+    let inactive_interval_ms = u64::from((1000 / inactive_fps.max(1)).max(1));
 
     runtime.spawn(async move {
         let mut last_gen = 0u64;
         let mut was_running: Option<bool> = None;
         let mut idle_streak = 0u32;
-        const MAX_INACTIVE_IDLE_INTERVAL_MS: u64 = 250;
 
         loop {
             let is_active_now = is_active.load(Ordering::Relaxed);
             // Keep the active tab responsive: only apply backoff to inactive tabs.
             let interval_ms = if is_active_now {
                 active_interval_ms
-            } else if idle_streak > 0 {
-                (inactive_interval_ms << idle_streak.min(4)).min(MAX_INACTIVE_IDLE_INTERVAL_MS)
             } else {
-                inactive_interval_ms
+                inactive_poll_interval(inactive_interval_ms, idle_streak)
             };
             tokio::time::sleep(tokio::time::Duration::from_millis(interval_ms)).await;
 
@@ -87,6 +84,10 @@ pub(crate) fn spawn_refresh_task(
     })
 }
 
+fn inactive_poll_interval(base_ms: u64, idle_streak: u32) -> u64 {
+    (base_ms << idle_streak.min(10)).min(base_ms.max(1000))
+}
+
 impl Tab {
     /// Start the refresh polling task for this tab
     pub fn start_refresh_task(
@@ -96,6 +97,14 @@ impl Tab {
         active_fps: u32,
         inactive_fps: u32,
     ) {
+        self.stop_refresh_task();
+        if let Some(manager) = &mut self.pane_manager {
+            for pane in manager.all_panes_mut() {
+                if Arc::ptr_eq(&pane.terminal, &self.terminal) {
+                    pane.stop_refresh_task();
+                }
+            }
+        }
         self.refresh_task = Some(spawn_refresh_task(
             &runtime,
             Arc::clone(&self.terminal),
@@ -128,7 +137,17 @@ fn refresh_redraw_on_death(was_running: &mut Option<bool>, running: bool) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::refresh_redraw_on_death;
+    use super::{inactive_poll_interval, refresh_redraw_on_death};
+
+    #[test]
+    fn inactive_polling_never_accelerates_when_idle() {
+        assert_eq!(inactive_poll_interval(500, 0), 500);
+        assert_eq!(inactive_poll_interval(500, 1), 1000);
+        assert_eq!(inactive_poll_interval(500, 20), 1000);
+        assert_eq!(inactive_poll_interval(1000, 20), 1000);
+        assert_eq!(inactive_poll_interval(16, 2), 64);
+        assert_eq!(inactive_poll_interval(1, 20), 1000);
+    }
 
     #[test]
     fn death_edge_fires_once_and_not_on_first_poll() {

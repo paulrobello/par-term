@@ -634,21 +634,23 @@ impl WindowState {
     /// `%sessions-changed` broadcasts tear the view down through the
     /// same path as a session killed by another client.
     pub(crate) fn end_attached_mux_session(&mut self) {
-        let Some(transport) = self.tmux_state.transport.as_ref() else {
-            return; // the view already ended; there is nothing to kill
-        };
         let Some(session_id) = self.tmux_state.mux_session_id else {
             return; // attach pairs the transport with the session id
         };
-        match transport.send_command(&format!("kill-session -t ${session_id}")) {
+        // QA-015: the kill rides the send worker; the daemon's
+        // `%window-close` / `%sessions-changed` broadcasts tear the view
+        // down through the same path as a session killed by another
+        // client, so the reply only decides the error surface.
+        let command = format!("kill-session -t ${session_id}");
+        self.queue_deferred_mux_command(command.clone(), move |ws, result| match result {
             Ok(_) => {
-                log::info!("MUX: end session — kill-session ${session_id} sent");
+                log::info!("MUX: end session — kill-session sent ({command})");
             }
             Err(e) => {
-                log::error!("MUX: end session — kill-session ${session_id} failed: {e}");
-                self.record_mux_error(format!("par-mux: kill-session failed — {e}"));
+                log::error!("MUX: end session — {command} failed: {e}");
+                ws.record_mux_error(format!("par-mux: kill-session failed — {e}"));
             }
-        }
+        });
     }
 
     /// Push the current theme colors to the daemon — the theme-change hook

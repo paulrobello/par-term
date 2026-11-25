@@ -352,7 +352,7 @@ fn a_slow_in_flight_daemon_command_does_not_skip_the_job_confirmation() {
     // flight on the attached connection, holding the client lock.
     proxy.arm("refresh-client -t %0", STALL);
     let transport = ws.tmux_state.transport.as_ref().expect("transport");
-    assert!(transport.submit_job(MuxJob::SeedPanes(vec![0])));
+    assert!(transport.submit_job(MuxJob::SeedPanes(vec![0])).is_ok());
     // The close must race a command already in flight, or it proves nothing.
     wait_until("the seed query is held at the proxy", || proxy.fired());
 
@@ -559,7 +559,7 @@ fn closing_an_attached_tab_with_a_daemon_job_asks_first_past_a_slow_command() {
 
     proxy.arm("refresh-client -t %0", STALL);
     let transport = ws.tmux_state.transport.as_ref().expect("transport");
-    assert!(transport.submit_job(MuxJob::SeedPanes(vec![0])));
+    assert!(transport.submit_job(MuxJob::SeedPanes(vec![0])).is_ok());
     wait_until("the seed query is held at the proxy", || proxy.fired());
 
     let started = Instant::now();

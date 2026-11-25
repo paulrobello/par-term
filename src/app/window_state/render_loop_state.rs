@@ -95,6 +95,4 @@ pub(crate) struct RenderLoopState {
     /// Config changes this window made on its own, awaiting persistence by
     /// the window manager.
     pub(crate) external_config_changes: Vec<ExternalConfigChange>,
-    /// config.yaml was reloaded from disk this tick (SS10).
-    pub(crate) config_reloaded_from_disk: bool,
 }

@@ -250,7 +250,7 @@ sequenceDiagram
         Input->>Term: write(bytes)
         Term->>PTY: stdin bytes
     end
-    PTY->>Term: stdout/stderr bytes (async reader)
+    PTY->>Term: stdout/stderr bytes (reader thread)
     Term->>Term: VT parser updates cell grid
     winit->>Render: render() called next frame
     Render->>User: GPU frame presented
@@ -265,7 +265,8 @@ sequenceDiagram
 4. Otherwise, bytes are written to **`TerminalManager`** via the `write()` method, which
    forwards them to the shell's PTY stdin.
 5. The shell processes the input and writes response bytes to PTY stdout.
-6. The **async PTY reader task** reads those bytes and calls the core VT parser, which
+6. The **PTY reader thread** (a dedicated `std::thread` inside the core library's
+   `PtySession`, not a Tokio task) reads those bytes and calls the core VT parser, which
    updates the in-memory cell grid, scrollback, and graphics state.
 7. On the next frame, the **render pipeline** calls `gather_render_data()` which calls
    `try_read()` on the `TerminalManager`'s `RwLock` and snapshots the current cell grid.

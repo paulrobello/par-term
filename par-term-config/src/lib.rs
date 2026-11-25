@@ -244,7 +244,7 @@ pub use assistant_prompts::{
 pub use error::ConfigError;
 
 // Core types
-pub use cell::Cell;
+pub use cell::{Cell, Grapheme};
 pub use config::{
     ALLOWED_ENV_VARS, AiInspectorConfig, AssistantInputHistoryMode, AutomationConfig,
     BackgroundConfig, BadgeConfig, ClipboardConfig, CommandSeparatorConfig, Config, CursorConfig,

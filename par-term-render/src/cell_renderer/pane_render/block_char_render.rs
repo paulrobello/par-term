@@ -33,6 +33,7 @@ pub(super) struct BlockCharRenderParams<'a> {
     pub text_alpha: f32,
     /// Current write index into `CellRenderer::text_instances`.
     pub text_index: usize,
+    pub text_end: usize,
 }
 
 impl CellRenderer {
@@ -62,6 +63,7 @@ impl CellRenderer {
             render_fg_color,
             text_alpha,
             mut text_index,
+            text_end,
         } = params;
 
         let char_type = block_chars::classify_char(ch);
@@ -105,7 +107,7 @@ impl CellRenderer {
                     0.0
                 };
 
-                if text_index < self.buffers.max_text_instances {
+                if text_index < text_end {
                     self.text_instances[text_index] = TextInstance {
                         position: [
                             (rect.x - ext_x) / self.config.width as f32 * 2.0 - 1.0,
@@ -144,7 +146,7 @@ impl CellRenderer {
             };
 
             // Top half: [y0, y_mid)
-            if text_index < self.buffers.max_text_instances {
+            if text_index < text_end {
                 self.text_instances[text_index] = TextInstance {
                     position: [
                         x0 / self.config.width as f32 * 2.0 - 1.0,
@@ -163,7 +165,7 @@ impl CellRenderer {
             }
 
             // Bottom half: [y_mid, y1)
-            if text_index < self.buffers.max_text_instances {
+            if text_index < text_end {
                 self.text_instances[text_index] = TextInstance {
                     position: [
                         x0 / self.config.width as f32 * 2.0 - 1.0,
@@ -190,7 +192,7 @@ impl CellRenderer {
         if let Some(rect) =
             block_chars::get_geometric_shape_rect(ch, x0, y0, char_w, snapped_cell_height)
         {
-            if text_index < self.buffers.max_text_instances {
+            if text_index < text_end {
                 self.text_instances[text_index] = TextInstance {
                     position: [
                         rect.x / self.config.width as f32 * 2.0 - 1.0,
@@ -218,7 +220,7 @@ impl CellRenderer {
         if let Some(geo_block) = block_chars::get_geometric_block(ch) {
             let rect = geo_block.to_snapped_rect(x0, x1, y0, y1);
 
-            if text_index < self.buffers.max_text_instances {
+            if text_index < text_end {
                 self.text_instances[text_index] = TextInstance {
                     position: [
                         rect.x / self.config.width as f32 * 2.0 - 1.0,

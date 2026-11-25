@@ -353,60 +353,96 @@ pub(super) fn apply_terminal_settings(
     // seeds every new terminal's capacity at construction).
     if changes.scrollback_lines {
         let cap = config.scrollback.scrollback_lines;
-        for tab in window_state.tab_manager.tabs_mut() {
-            let tab_terminal = Arc::clone(&tab.terminal);
-            if let Ok(term) = tab.terminal.try_read() {
-                term.set_max_scrollback(cap);
-            }
-            if let Some(pm) = tab.pane_manager_mut() {
-                for pane in pm.all_panes_mut() {
-                    if !Arc::ptr_eq(&pane.terminal, &tab_terminal)
-                        && let Ok(term) = pane.terminal.try_read()
-                    {
-                        term.set_max_scrollback(cap);
-                    }
-                }
-            }
-        }
+        for_each_terminal(window_state, |term| term.set_max_scrollback(cap));
     }
 
     // Toggle xterm.js-style reflow resize live across all tabs and split panes
     if changes.xterm_resize_reflow {
         let on = config.scrollback.xterm_resize_reflow;
-        for tab in window_state.tab_manager.tabs_mut() {
-            let tab_terminal = Arc::clone(&tab.terminal);
-            if let Ok(term) = tab.terminal.try_read() {
-                term.set_xterm_resize(on);
-            }
-            if let Some(pm) = tab.pane_manager_mut() {
-                for pane in pm.all_panes_mut() {
-                    if !Arc::ptr_eq(&pane.terminal, &tab_terminal)
-                        && let Ok(term) = pane.terminal.try_read()
-                    {
-                        term.set_xterm_resize(on);
-                    }
-                }
-            }
-        }
+        for_each_terminal(window_state, |term| term.set_xterm_resize(on));
+    }
+
+    // Compact history rows are stored without their trailing blank cells
+    if changes.compact_scrollback {
+        let compact = config.scrollback.compact_scrollback;
+        for_each_terminal(window_state, |term| term.set_compact_scrollback(compact));
     }
 
     // Toggle per-code-point emoji widths live across all tabs and split panes
     if changes.codepoint_emoji_widths {
         let on = config.unicode.codepoint_emoji_widths;
-        for tab in window_state.tab_manager.tabs_mut() {
-            let tab_terminal = Arc::clone(&tab.terminal);
-            if let Ok(term) = tab.terminal.try_read() {
-                term.set_codepoint_widths(on);
-            }
-            if let Some(pm) = tab.pane_manager_mut() {
-                for pane in pm.all_panes_mut() {
-                    if !Arc::ptr_eq(&pane.terminal, &tab_terminal)
-                        && let Ok(term) = pane.terminal.try_read()
-                    {
-                        term.set_codepoint_widths(on);
-                    }
+        for_each_terminal(window_state, |term| term.set_codepoint_widths(on));
+    }
+}
+
+/// Run `set` on every tab's terminal and on each pane that owns its own. A
+/// terminal whose lock is contended keeps its previous setting until the next
+/// config apply.
+fn for_each_terminal(
+    window_state: &mut WindowState,
+    mut set: impl FnMut(&par_term_terminal::TerminalManager),
+) {
+    for tab in window_state.tab_manager.tabs_mut() {
+        let tab_terminal = Arc::clone(&tab.terminal);
+        if let Ok(term) = tab_terminal.try_read() {
+            set(&term);
+        }
+        if let Some(pm) = tab.pane_manager_mut() {
+            for pane in pm.all_panes_mut() {
+                if !Arc::ptr_eq(&pane.terminal, &tab_terminal)
+                    && let Ok(term) = pane.terminal.try_read()
+                {
+                    set(&term);
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A config reload reaches terminals that are already running: the
+    /// scrollback storage setting flips for the lines they store from then on.
+    #[test]
+    fn terminal_settings_follow_a_config_reload() {
+        use crate::app::window_state::WindowState;
+        use crate::app::window_state::config_updates::ConfigChanges;
+        use crate::tab::Tab;
+
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime"),
+        );
+        let mut window = WindowState::new(Config::default(), runtime);
+        window.tab_manager.push_tab_for_test(Tab::new_stub(1, 1));
+        let config = Config {
+            scrollback: par_term_config::config::ScrollbackConfig {
+                compact_scrollback: !Config::default().scrollback.compact_scrollback,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let changes = ConfigChanges::detect(&window.config.load(), &config);
+        assert!(changes.compact_scrollback, "the reload must be detected");
+        let compact = |window: &WindowState| {
+            window.tab_manager.tabs()[0]
+                .terminal
+                .try_read()
+                .expect("terminal lock")
+                .compact_scrollback()
+        };
+        let before = compact(&window);
+
+        apply_terminal_settings(&mut window, &config, &changes);
+
+        assert_eq!(
+            compact(&window),
+            !before,
+            "a config reload must move running terminals to the new setting"
+        );
     }
 }

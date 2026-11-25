@@ -1,7 +1,8 @@
 //! Offscreen frame capture through the live pane render path (QA-011).
 
 use super::pane_render::{
-    PaneCaptureInput, PaneLayoutOptions, gather_pane_render_data, with_pane_capture_params,
+    PaneCaptureInput, PaneGatherOutput, PaneLayoutOptions, gather_pane_render_data,
+    with_pane_capture_params,
 };
 use super::types::RendererSizing;
 
@@ -69,25 +70,35 @@ impl crate::app::window_state::WindowState {
         // Same call the live frame makes. `resize_terminal_with_cell_dims` inside
         // is a no-op when the dimensions already match, so a capture does not
         // resize the PTY or emit SIGWINCH.
-        let Some((pane_data, dividers, pane_titles, focused_viewport, _)) =
-            self.tab_manager.active_tab_mut().and_then(|tab| {
-                gather_pane_render_data(
-                    tab,
-                    &config,
-                    &sizing,
-                    effective_pane_padding,
-                    cursor_opacity,
-                    pane_count,
-                    PaneLayoutOptions {
-                        scrollbar_inset: sizing.scrollbar_width,
-                        mux_attached,
-                    },
-                    &self.copy_mode,
-                )
-            })
-        else {
+        let Some(gathered) = self.tab_manager.active_tab_mut().and_then(|tab| {
+            gather_pane_render_data(
+                tab,
+                &config,
+                &sizing,
+                effective_pane_padding,
+                cursor_opacity,
+                pane_count,
+                PaneLayoutOptions {
+                    scrollbar_inset: sizing.scrollbar_width,
+                    mux_attached,
+                },
+                &self.copy_mode,
+            )
+        }) else {
             return Err("No pane data available for screenshot".to_string());
         };
+        let PaneGatherOutput {
+            pane_data,
+            dividers,
+            pane_titles,
+            focused_viewport,
+            stale_cells,
+            lock_misses,
+            ..
+        } = gathered;
+
+        self.focus_state.stale_cells_pending_retry |= stale_cells;
+        self.debug.gather_lock_misses += lock_misses;
 
         with_pane_capture_params(
             renderer,

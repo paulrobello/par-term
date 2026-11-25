@@ -363,7 +363,16 @@ impl SettingsUI {
                 );
                 self.last_live_opacity = self.config.window.window_opacity;
             }
-            Some(self.config.clone())
+            // Live-apply only when a control changed the config this frame,
+            // or when Save, Revert, or Reset to Defaults replaced the
+            // working config (the consumed pending signal). QA-023: an
+            // unchanged frame used to return the full config every time,
+            // and the host re-applied it to every terminal window.
+            if changes_this_frame || std::mem::take(&mut self.live_update_pending) {
+                Some(self.config.clone())
+            } else {
+                None
+            }
         };
 
         (

@@ -387,6 +387,29 @@ impl Renderer {
                     rgba_diag_summary(&graphic.pixels)
                 );
             }
+
+            let (width_cells, height_cells) = graphic.cell_span(
+                self.cell_renderer.cell_width() as u32,
+                self.cell_renderer.cell_height() as u32,
+            );
+
+            // Cull graphics entirely off-screen before uploading (QA-001): the
+            // graphics list includes scrollback graphics far above the
+            // viewport, which otherwise paid a texture upload or refresh every
+            // frame. Partially visible graphics keep the clip path.
+            let fully_above = screen_row + height_cells as isize <= 0;
+            let fully_below = screen_row >= visible_rows as isize;
+            if fully_above || fully_below {
+                log::trace!(
+                    "[PANE_GRAPHICS] culled off-screen graphic id={} screen_row={} height_cells={} visible_rows={}",
+                    id,
+                    screen_row,
+                    height_cells,
+                    visible_rows
+                );
+                continue;
+            }
+
             // Upload / refresh texture in the shared cache
             self.graphics_renderer.get_or_create_texture(
                 self.cell_renderer.device(),
@@ -396,11 +419,6 @@ impl Renderer {
                 graphic.width as u32,
                 graphic.height as u32,
             )?;
-
-            let (width_cells, height_cells) = graphic.cell_span(
-                self.cell_renderer.cell_width() as u32,
-                self.cell_renderer.cell_height() as u32,
-            );
 
             let effective_clip_rows = if screen_row < 0 {
                 (-screen_row) as usize
@@ -667,7 +685,7 @@ mod virtual_placement_tests {
         let g = ((image_id >> 8) & 0xFF) as u8;
         let b = (image_id & 0xFF) as u8;
         Cell {
-            grapheme: create_placeholder_with_diacritics(row_idx, col_idx, None),
+            grapheme: create_placeholder_with_diacritics(row_idx, col_idx, None).into(),
             fg_color: [r, g, b, 255],
             ..Default::default()
         }
@@ -675,7 +693,7 @@ mod virtual_placement_tests {
 
     fn blank_cell() -> Cell {
         Cell {
-            grapheme: " ".to_string(),
+            grapheme: " ".into(),
             ..Default::default()
         }
     }
@@ -701,7 +719,7 @@ mod virtual_placement_tests {
         assert!(decode_placeholder_cell(&cell).is_none());
 
         let mut letter = blank_cell();
-        letter.grapheme = "a".to_string();
+        letter.grapheme = "a".into();
         assert!(decode_placeholder_cell(&letter).is_none());
     }
 

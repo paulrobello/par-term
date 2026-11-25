@@ -1,6 +1,6 @@
 # ENH-006 — Decompose `SettingsUI` (215 fields) into per-tab state structs
 
-> **Impact**: medium · **Effort**: large · **Source**: AUDIT.md **ARC-002** (High) — deferred out of the
+> **Impact**: medium · **Effort**: large · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) **ARC-002** (High) — deferred out of the
 > remediation cycle
 
 ## Goal

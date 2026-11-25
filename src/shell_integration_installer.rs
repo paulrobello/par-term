@@ -381,6 +381,79 @@ fn home_relative_str(path: &Path) -> String {
     path.display().to_string()
 }
 
+/// Escape `s` for a double-quoted POSIX shell string (bash/zsh).
+///
+/// Inside double quotes only `\`, `"`, `$`, and the backtick are special;
+/// backslashing each makes it literal. The `$` escape is what stops a
+/// hostile path from becoming `$(...)` command substitution (SEC-019).
+fn posix_dq_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' | '$' | '`' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escape `s` for a double-quoted fish string. Fish's special set inside
+/// double quotes is `\`, `"`, and `$` (the backtick is literal there).
+fn fish_dq_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' | '$' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escape `s` for a double-quoted PowerShell string, where the backtick is
+/// the escape character for `"`, `$`, and itself.
+fn powershell_dq_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' | '$' | '`' => {
+                out.push('`');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Render `path_str` (from [`home_relative_str`]) as one double-quoted shell
+/// literal for `shell`, keeping the `$HOME` prefix expandable while escaping
+/// every other character that could expand or close the string.
+///
+/// Without the escape (SEC-019) a quote, backtick, or `$()` inside the
+/// configured path — e.g. a hostile `XDG_CONFIG_HOME` — became code executed
+/// by every later shell startup. Ordinary paths pass through byte-for-byte,
+/// so this changes nothing for the standard layout.
+fn quote_path_for_shell(shell: ShellType, path_str: &str) -> String {
+    let escape = |s: &str| match shell {
+        ShellType::PowerShell => powershell_dq_escape(s),
+        ShellType::Fish => fish_dq_escape(s),
+        _ => posix_dq_escape(s),
+    };
+    let escaped = if let Some(rest) = path_str.strip_prefix("$HOME") {
+        format!("$HOME{}", escape(rest))
+    } else {
+        escape(path_str)
+    };
+    format!("\"{escaped}\"")
+}
+
 /// Generate the source block with markers for a given shell
 fn generate_source_block(shell: ShellType) -> String {
     let integration_dir = Config::shell_integration_dir();
@@ -390,42 +463,37 @@ fn generate_source_block(shell: ShellType) -> String {
 
     let script_path_str = home_relative_str(&script_path);
     let bin_dir_str = home_relative_str(&bin_dir);
+    build_source_block(shell, &script_path_str, &bin_dir_str)
+}
+
+/// Build the marked shell-source block from `$HOME`-relative path strings.
+///
+/// Pure helper so the escaping (SEC-019) can be tested without touching the
+/// real config directory.
+fn build_source_block(shell: ShellType, script_path_str: &str, bin_dir_str: &str) -> String {
+    let script_q = quote_path_for_shell(shell, script_path_str);
+    let bin_q = quote_path_for_shell(shell, bin_dir_str);
 
     match shell {
         ShellType::PowerShell => {
             // PowerShell block: PATH separator is ';' and sourcing is a dot
             format!(
-                "{}\nif (Test-Path \"{}\") {{\n    $env:PATH = \"{};$env:PATH\"\n}}\nif (Test-Path \"{}\") {{\n    . \"{}\"\n}}\n{}\n",
-                MARKER_START,
-                bin_dir_str,
-                bin_dir_str,
-                script_path_str,
-                script_path_str,
-                MARKER_END
+                "{}\nif (Test-Path {}) {{\n    $env:PATH = {} + ';' + \"$env:PATH\"\n}}\nif (Test-Path {}) {{\n    . {}\n}}\n{}\n",
+                MARKER_START, bin_q, bin_q, script_q, script_q, MARKER_END
             )
         }
         ShellType::Fish => {
             // Fish uses 'source' command with different syntax
             format!(
-                "{}\nif test -d \"{}\"\n    set -gx PATH \"{}\" $PATH\nend\nif test -f \"{}\"\n    source \"{}\"\nend\n{}\n",
-                MARKER_START,
-                bin_dir_str,
-                bin_dir_str,
-                script_path_str,
-                script_path_str,
-                MARKER_END
+                "{}\nif test -d {}\n    set -gx PATH {} $PATH\nend\nif test -f {}\n    source {}\nend\n{}\n",
+                MARKER_START, bin_q, bin_q, script_q, script_q, MARKER_END
             )
         }
         _ => {
             // Bash and Zsh use similar syntax
             format!(
-                "{}\nif [ -d \"{}\" ]; then\n    export PATH=\"{}:$PATH\"\nfi\nif [ -f \"{}\" ]; then\n    source \"{}\"\nfi\n{}\n",
-                MARKER_START,
-                bin_dir_str,
-                bin_dir_str,
-                script_path_str,
-                script_path_str,
-                MARKER_END
+                "{}\nif [ -d {} ]; then\n    export PATH={}:$PATH\nfi\nif [ -f {} ]; then\n    source {}\nfi\n{}\n",
+                MARKER_START, bin_q, bin_q, script_q, script_q, MARKER_END
             )
         }
     }
@@ -470,6 +538,104 @@ fn remove_marker_block(content: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SEC-019: a hostile path must reach the rc block as inert text in all
+    /// three dialects. Every special character that could expand or close
+    /// the double-quoted string inside the emitted block must be escaped.
+    #[test]
+    fn hostile_paths_are_escaped_in_every_shell_dialect() {
+        let evil = "$HOME/'$(touch /tmp/pwned)`rm -rf /`\" x\"y\\z";
+
+        for shell in [ShellType::Bash, ShellType::Zsh] {
+            let block = build_source_block(shell, "$HOME/.\"$(evil)`b`/bin", "$HOME/bin");
+            // The hostile path reaches the `source` line; every `"` `$` `` ` ``
+            // `\` inside it must be backslashed there.
+            let inner = block
+                .lines()
+                .find(|l| l.contains("source "))
+                .expect("source line");
+            assert!(
+                !inner.contains("$HOME/.\""),
+                "unescaped quote reached the {} block: {inner}",
+                shell.extension()
+            );
+            assert!(
+                inner.contains("\\$(evil)"),
+                "the $ in the hostile path must be escaped: {inner}"
+            );
+            assert!(
+                inner.contains("\\`b\\`"),
+                "the backticks in the hostile path must be escaped: {inner}"
+            );
+        }
+
+        let fish_block = build_source_block(ShellType::Fish, evil, "$HOME/.config/par-term/bin");
+        assert!(
+            !fish_block.contains("\\`"),
+            "backtick must stay literal in fish: {fish_block}"
+        );
+        let ps_block =
+            build_source_block(ShellType::PowerShell, "$HOME/.`whoami`/bin", "$HOME/bin");
+        assert!(
+            ps_block.contains("``whoami``"),
+            "PowerShell backticks must be doubled (literal): {ps_block}"
+        );
+    }
+
+    /// SEC-019: the PATH export for bash/zsh must not contain an unescaped
+    /// `$(...)` when the path carries one.
+    #[test]
+    fn command_substitution_is_neutralized_in_posix_blocks() {
+        let block = build_source_block(
+            ShellType::Bash,
+            "$HOME/.config/$(touch /tmp/pwned)/par-term/bin",
+            "$HOME/.config/par-term/bin",
+        );
+        // The `$(` must arrive backslashed (inert inside double quotes), not
+        // bare.
+        assert!(
+            block.contains("\\$(touch /tmp/pwned)"),
+            "the command substitution must be escaped, not bare: {block}"
+        );
+        assert!(
+            !block.contains("$HOME/.config/$("),
+            "an unescaped command substitution reached the block: {block}"
+        );
+    }
+
+    /// Ordinary paths emit the same block shape as before the fix.
+    #[test]
+    fn ordinary_paths_keep_the_block_shape() {
+        let block = build_source_block(
+            ShellType::Zsh,
+            "$HOME/.config/par-term/shell_integration.zsh",
+            "$HOME/.config/par-term/bin",
+        );
+        assert!(block.contains("export PATH=\"$HOME/.config/par-term/bin\":$PATH"));
+        assert!(block.contains("source \"$HOME/.config/par-term/shell_integration.zsh\""));
+        let fish = build_source_block(
+            ShellType::Fish,
+            "$HOME/.config/par-term/shell_integration.fish",
+            "$HOME/.config/par-term/bin",
+        );
+        assert!(fish.contains("set -gx PATH \"$HOME/.config/par-term/bin\" $PATH"));
+        let ps = build_source_block(
+            ShellType::PowerShell,
+            "$HOME/.config/par-term/shell_integration.ps1",
+            "$HOME/.config/par-term/bin",
+        );
+        assert!(ps.contains("$env:PATH = \"$HOME/.config/par-term/bin\" + ';' + \"$env:PATH\""));
+    }
+
+    /// The escape helpers cover their dialect's special characters and leave
+    /// ordinary text untouched.
+    #[test]
+    fn escape_helpers_cover_their_special_sets() {
+        assert_eq!(posix_dq_escape("plain/path"), "plain/path");
+        assert_eq!(posix_dq_escape("a\"b$c`d\\e"), "a\\\"b\\$c\\`d\\\\e");
+        assert_eq!(fish_dq_escape("a\"b$c`d\\e"), "a\\\"b\\$c`d\\\\e");
+        assert_eq!(powershell_dq_escape("a\"b$c`d\\e"), "a`\"b`$c``d\\e");
+    }
 
     #[test]
     fn test_remove_marker_block() {

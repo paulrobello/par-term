@@ -1,6 +1,5 @@
 #!/bin/bash
-# Performance benchmark script for par-term text shaping
-# Tests rendering performance with various content types
+# PTY write stress test for par-term with several Unicode workloads.
 
 set -euo pipefail
 
@@ -17,11 +16,10 @@ WARMUP_LINES=100
 
 echo ""
 echo "╔══════════════════════════════════════════════════════════════╗"
-echo "║  par-term Text Shaping Performance Benchmark                ║"
+echo "║  par-term PTY Write Stress Test                             ║"
 echo "╚══════════════════════════════════════════════════════════════╝"
 echo ""
-echo -e "${YELLOW}NOTE: This benchmark should be run inside par-term${NC}"
-echo -e "${YELLOW}      Compare results with enable_text_shaping: true vs false${NC}"
+echo -e "${YELLOW}Run inside par-term. The reported rate measures writes, not rendered frames.${NC}"
 echo ""
 
 # Function to print a separator
@@ -154,37 +152,6 @@ echo "╔═══════════════════════�
 echo "║  Benchmark Complete                                          ║"
 echo "╚══════════════════════════════════════════════════════════════╝"
 echo ""
-echo -e "${GREEN}All benchmarks completed!${NC}"
-echo ""
-echo "Performance Analysis:"
-echo "  1. ASCII baseline: Should be fastest (simple glyphs)"
-echo "  2. CJK: May be slower (wide chars, fallback fonts)"
-echo "  3. Simple emoji: Moderate (color glyphs)"
-echo "  4. Emoji + skin tones: Tests multi-codepoint grapheme cache"
-echo "  5. Flags: Tests Regional Indicator shaping"
-echo "  6. ZWJ sequences: Most complex (multi-component graphemes)"
-echo "  7. Arabic/RTL: Tests contextual shaping + BiDi"
-echo "  8. Devanagari/Thai: Tests complex ligature formation"
-echo "  9. Mixed content: Real-world stress test"
-echo ""
-echo "Comparison Instructions:"
-echo "  1. Run benchmark with enable_text_shaping: true"
-echo "  2. Edit ~/.config/par-term/config.yaml"
-echo "  3. Set enable_text_shaping: false"
-echo "  4. Reload config (F5) or restart par-term"
-echo "  5. Run benchmark again"
-echo "  6. Compare throughput (lines/sec) for each test"
-echo ""
-echo "Expected Results:"
-echo "  - ASCII: Minimal difference (simple caching either way)"
-echo "  - CJK: Similar performance (direct glyph lookup)"
-echo "  - Complex scripts: Shaped rendering may be slightly slower"
-echo "  - Multi-component emoji: Shaped rendering much better quality"
-echo "  - Overall: Text shaping overhead should be minimal (<10%)"
-echo "  - Cache warmup: Second run should be faster (LRU cache)"
-echo ""
-echo "Debug Info:"
-echo "  - Check RUST_LOG=debug output for cache hit rates"
-echo "  - Monitor 'PERF:' log entries for timing details"
-echo "  - Use 'grep \"shaped\" | grep \"cache\"' to analyze caching"
+echo -e "${GREEN}PTY write stress test complete.${NC}"
+echo "For frame timing and profiling, see docs/guides/MEASURING_PERFORMANCE.md."
 echo ""

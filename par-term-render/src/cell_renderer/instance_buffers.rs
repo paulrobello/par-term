@@ -51,15 +51,6 @@ pub(crate) const STIPPLE_OFF_PX: f32 = 2.0;
 /// 2× because wide (double-width) characters can emit two instances.
 pub(crate) const TEXT_INSTANCES_PER_CELL: usize = 2;
 
-/// Text instances budgeted per cell when sizing a *pane batch*.
-///
-/// Higher than [`TEXT_INSTANCES_PER_CELL`] because the pane emitters can exceed
-/// two instances for a single cell: a stippled link underline emits one quad per
-/// dash across the cell, and geometrically drawn block/box-drawing characters emit
-/// several rectangles. Sizing exactly to 2× would let one such cell eat into the
-/// next pane's region.
-pub(crate) const PANE_TEXT_INSTANCES_PER_CELL: usize = 3;
-
 /// Compute the text foreground color when a block cursor covers a cell.
 ///
 /// If the cursor has an explicit `text_color` (RGB, 3 components), that is used
@@ -126,6 +117,8 @@ impl CellRenderer {
     /// incrementally. After processing all rows, cursor overlay, separator, and gutter
     /// instances are built and uploaded in a single write per region.
     pub(crate) fn build_instance_buffers(&mut self) -> Result<()> {
+        // The single-grid path writes the same buffers with a different layout.
+        self.pane_build_cache.clear();
         for row in 0..self.grid.rows {
             if self.dirty_rows[row] || self.row_cache[row].is_none() {
                 let start = row * self.grid.cols;

@@ -128,17 +128,6 @@ impl KeybindingRegistry {
         registry
     }
 
-    /// Look up an action for a key event.
-    ///
-    /// Returns the action name if a matching keybinding is found.
-    pub fn lookup(
-        &self,
-        event: &winit::event::KeyEvent,
-        modifiers: &winit::event::Modifiers,
-    ) -> Option<&str> {
-        self.lookup_with_options(event, modifiers, &ModifierRemapping::default(), false)
-    }
-
     /// Look up an action for a key event with advanced options.
     ///
     /// # Arguments

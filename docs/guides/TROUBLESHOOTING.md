@@ -511,7 +511,7 @@ Update to par-term v0.30.6+ — par-term now matches iTerm2's `iTermModifyOtherK
 
 par-term now emits correct xterm-standard modifier-parameterized sequences for all special keys with `Shift`, `Ctrl`, `Alt`, and their combinations when running outside a tmux session. No configuration changes are required.
 
-> **📝 Note:** Inside tmux, tmux handles modifier encoding independently.
+> **Note:** Inside tmux, tmux handles modifier encoding independently.
 
 ### Ctrl+Alt+Letter Shortcuts Behave Identically to Plain Ctrl+Letter
 
@@ -686,26 +686,41 @@ URL underline positioning now correctly accounts for split pane offsets, scrollb
 
 1. Reduce shader complexity or disable shaders temporarily to isolate the cause
 2. Update GPU drivers to the latest version
-3. Check the debug log for rendering bottlenecks:
+3. Reproduce the lag with frame timing enabled, then read the log. The `FRAME_TIMING` and `EVENT_LOOP` lines come from par-term's own debug macros, which the `DEBUG_LEVEL` environment variable gates — `--log-level`, `log_level`, and `RUST_LOG` do not enable them:
 
    ```bash
-   par-term --log-level debug
-   grep -i "render\|frame\|fps\|FRAME_TIMING\|EVENT_LOOP" "${TMPDIR:-/tmp}"/par_term_debug.log
+   DEBUG_LEVEL=2 par-term
+   grep -i "FRAME_TIMING\|EVENT_LOOP" "${TMPDIR:-/tmp}"/par_term_debug.log
    ```
 
-   Per-phase render timing (`FRAME_TIMING`) reports animation, layout, gather, GPU, and post-render durations for frames exceeding 16ms. Inter-frame gap detection (`EVENT_LOOP`) reports gaps exceeding 100ms in the event loop.
+   Per-phase render timing (`FRAME_TIMING`) reports animation, layout, gather, GPU, and post-render durations for frames exceeding 16ms. Inter-frame gap detection (`EVENT_LOOP`) reports gaps exceeding 100ms between event-loop iterations. Both thresholds are fixed constants. For development builds, `make run-debug` and `make run-trace` set `DEBUG_LEVEL=3` and `4`.
+4. For a no-log diagnosis, press **F3** (`toggle_fps_overlay`, also `Ctrl+Alt+B`) to show the app's own rolling FPS overlay, reproduce the lag, and read the number directly. For deeper measurement procedure, see [Measuring Performance](MEASURING_PERFORMANCE.md).
 
 ### High Memory Usage
 
-**Symptom:** par-term memory usage grows over time.
+**Symptom:** par-term memory footprint is larger than comparable terminals.
 
-**Cause:** Large scrollback buffers, many open tabs, or cached inline graphics.
+**Cause:** Full-width scrollback rows, cached inline graphics, and per-pane background textures; the shared instance buffers also grow to hold the summed capacity of every pane in the window and are never shrunk.
 
 **Solution:**
 
 1. Reduce the scrollback buffer size in **Settings > Advanced > Terminal Emulation > Scrollback > Scrollback Lines**
 2. Close unused tabs
 3. Large inline images are cached in RGBA texture memory -- closing tabs with many inline images frees this memory
+
+### Costs and caps worth knowing while tuning
+
+- **`custom_shader_auto_dim_under_text` draws every pane twice** when enabled with a non-zero `custom_shader_auto_dim_strength`: panes are rendered into the shader's intermediate texture as a content mask, then rendered again into the surface. That is the one configuration costing two pane submits per frame; disable auto-dim if frame time matters more than the effect.
+- **The inline-image cache is hard-capped at 100 entries and 256 MiB** and is not configurable (`par-term-render/src/graphics_renderer/upload.rs`). When either bound is exceeded, the least-recently-used textures are evicted and a scrolled-back image is re-uploaded when scrolled into view again.
+- **Instance-buffer exhaustion is logged, never asserted.** When a frame's instances exceed the renderer's buffers, par-term logs `Instance buffers exhausted while building a pane batch: ... Later panes in this frame will be missing content.` and keeps going: panes drawn later in that frame lose content until the next frame. Grep the debug log for `Instance buffers exhausted` if content flickers in or out per frame.
+
+### Known performance limits
+
+Measured on an installed par-term build on an Apple Silicon Mac (M4), 2026-11-24, during ordinary use with one par-mux tab streaming output and the Settings window open for part of the capture; no load was generated. On that capture, 43,582 frames took a median 2.72 ms of work per frame (p90 5.02 ms), but only 39.5% of frame gaps were under 20 ms: 26.4% of gaps fell in the 52-58 ms band. The dominant causes were identified by the frame-path review and are being remediated, so treat these as current-state numbers rather than a permanent ceiling.
+
+- **Many panes under a custom background shader.** Frame rate collapses when many panes share a window while a custom shader is active; the frame-path review attributed the cost to blocking core terminal locks taken about thirteen times per pane per drawn frame, on the same locks the PTY reader holds while parsing, plus a full rebuild of every pane each frame. This scenario has **not** been re-measured on the current build. Workaround: use fewer panes while a custom shader is enabled, or disable the shader while working in many-pane layouts.
+- **Memory footprint.** par-term's footprint is several times Ghostty's for comparable content; a 2026 profiling effort measured 837 MB for a multi-pane composition. The largest contributors are full-width scrollback rows (the core's compact scrollback mode is not enabled), per-pane background-image textures that are never evicted, and the caps described above. Not re-measured on the current build.
+- **The old macOS frame-rate cap is unverified.** A 2025 changelog entry recorded macOS holding about 22-25 FPS despite `displaySyncEnabled = false` on the pre-wgpu rendering stack. Whether that cap still applies on the current wgpu-based renderer has **not** been re-measured; do not assume it is still current in either direction. The entry in [CHANGELOG.md](../../CHANGELOG.md) carries the same annotation.
 
 ## Configuration Issues
 

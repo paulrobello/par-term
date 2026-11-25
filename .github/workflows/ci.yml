@@ -7,7 +7,7 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    # Nightly full test suite (AUDIT.md ARC-008), 09:17 UTC.
+    # Nightly full test suite (from the 2026-06 audit), 09:17 UTC.
     - cron: '17 9 * * *'
 
 permissions:

@@ -16,7 +16,8 @@
 
 use par_term_emu_core_rust::terminal::ActionResult;
 use par_term_scripting::confirm::{
-    MAX_PENDING_WRITE_TEXT_PROMPTS, describe_write_text, write_text_action_id,
+    MAX_PENDING_WRITE_TEXT_PROMPTS, MAX_WRITE_TEXT_PROMPT_CHARS, describe_write_text,
+    write_text_action_id, write_text_exceeds_prompt_limit,
 };
 
 use super::WindowManager;
@@ -76,6 +77,22 @@ impl WindowManager {
         target: AutomationTarget,
         text: String,
     ) {
+        // SEC-008: the dialog displays the payload in full and is not
+        // scrollable, so a payload longer than the prompt limit is refused
+        // rather than queued. Without this refusal an approval could cover
+        // text the dialog did not display.
+        if write_text_exceeds_prompt_limit(&text) {
+            log::warn!(
+                "AUDIT Script[{}] WriteText outcome=refused-payload-limit script={:?} tab={} bytes={} limit={} chars",
+                config_index,
+                script_name,
+                target.tab_id,
+                text.len(),
+                MAX_WRITE_TEXT_PROMPT_CHARS
+            );
+            return;
+        }
+
         // A script repeating one payload into one tab would otherwise stack an
         // identical dialog per event cycle. The id is tab-scoped, so the same
         // payload aimed at a different tab is a different prompt.
@@ -101,13 +118,15 @@ impl WindowManager {
             return;
         }
 
-        crate::debug_info!(
-            "SCRIPT",
-            "AUDIT Script[{}] WriteText queued for confirmation script={:?} tab={} text={:?}",
+        // SEC-022: the queued-payload audit record carries the outcome and
+        // the payload length only — never the text, which can hold secrets
+        // and was previously logged in full when DEBUG_LEVEL was raised.
+        log::warn!(
+            "AUDIT Script[{}] WriteText outcome=queued-for-confirmation script={:?} tab={} bytes={}",
             config_index,
             script_name,
             target.tab_id,
-            text
+            text.len()
         );
 
         // The dialog adds a line naming the target tab, resolved when it

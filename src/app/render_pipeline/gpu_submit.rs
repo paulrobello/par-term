@@ -45,10 +45,11 @@ impl WindowState {
 
         let render_start = std::time::Instant::now();
 
+        // Only the interval-gated PERF log below reads this; it is assigned
+        // its real value after the render call returns, and the ZERO initial
+        // value is never read on the early-return paths.
         #[allow(unused_assignments)]
-        // Only the interval-gated PERF log reads this; the final assignment feeds no later reader
         let mut debug_actual_render_time = std::time::Duration::ZERO;
-        let _ = &debug_actual_render_time;
 
         // Agent messages are drained from `about_to_wait`, not here: gating the
         // drain on a frame being drawn stalled the agent whenever the window was
@@ -229,7 +230,6 @@ impl WindowState {
         if let (Some(renderer), Some(gpu)) = (&mut self.renderer, gpu_result) {
             let super::renderer_ops::GpuUploadResult {
                 debug_update_cells_time,
-                debug_graphics_time,
                 debug_anim_time,
                 sizing,
                 ..
@@ -252,37 +252,6 @@ impl WindowState {
 
             // Update FPS value for overlay display
             self.debug.fps_value = fps;
-
-            // Log debug info every 60 frames (about once per second at 60 FPS)
-            if self.debug.frame_times.len() >= 60 {
-                let (cache_gen, cache_has_cells) = self
-                    .tab_manager
-                    .active_tab()
-                    .map(|t| {
-                        (
-                            t.active_cache().generation,
-                            t.active_cache().cells.is_some(),
-                        )
-                    })
-                    .unwrap_or((0, false));
-                log::info!(
-                    "PERF: FPS={:.1} Frame={:.2}ms CellGen={:.2}ms({}) URLDetect={:.2}ms Anim={:.2}ms Graphics={:.2}ms egui={:.2}ms UpdateCells={:.2}ms ActualRender={:.2}ms Total={:.2}ms Cells={} Gen={} Cache={}",
-                    fps,
-                    avg_frame_time.as_secs_f64() * 1000.0,
-                    self.debug.cell_gen_time.as_secs_f64() * 1000.0,
-                    if self.frame.cache_hit { "HIT" } else { "MISS" },
-                    debug_url_detect_time.as_secs_f64() * 1000.0,
-                    debug_anim_time.as_secs_f64() * 1000.0,
-                    debug_graphics_time.as_secs_f64() * 1000.0,
-                    debug_egui_time.as_secs_f64() * 1000.0,
-                    debug_update_cells_time.as_secs_f64() * 1000.0,
-                    debug_actual_render_time.as_secs_f64() * 1000.0,
-                    self.debug.render_time.as_secs_f64() * 1000.0,
-                    cells.len(),
-                    cache_gen,
-                    if cache_has_cells { "YES" } else { "NO" }
-                );
-            }
 
             // pane_count was already computed before the renderer borrow to inform
             // effective_pane_padding; reuse it here.
@@ -322,109 +291,35 @@ impl WindowState {
                     )
                 });
 
-                if let Some((
-                    mut pane_data,
-                    dividers,
-                    pane_titles,
-                    focused_viewport,
-                    focused_pane_scrollback_len,
-                )) = pane_render_data
-                {
+                if let Some(gathered) = pane_render_data {
+                    let pane_render::PaneGatherOutput {
+                        mut pane_data,
+                        dividers,
+                        pane_titles,
+                        focused_viewport,
+                        focused_scrollback_len,
+                        stale_cells,
+                        lock_misses,
+                    } = gathered;
+                    self.focus_state.stale_cells_pending_retry |= stale_cells;
+                    self.debug.gather_lock_misses += lock_misses;
+
                     // Update tab cache with the focused pane's scrollback_len so that scroll
                     // operations see the correct limit. Always write (even when 0) so
                     // that a newly-split pane with no scrollback clears any stale value.
                     if let Some(tab) = self.tab_manager.active_tab_mut() {
-                        tab.active_cache_mut().scrollback_len = focused_pane_scrollback_len;
+                        tab.active_cache_mut().scrollback_len = focused_scrollback_len;
                     }
 
-                    // Apply transient text overlays.
-                    // Search highlights and URL underlines must be final-layer cell
-                    // mutations.
+                    if let Some(pane) = pane_data.iter_mut().find(|pane| pane.viewport.focused)
+                        && let Some(tab) = self.tab_manager.active_tab_mut()
                     {
-                        let search_matches = self.overlay_ui.search_ui.matches();
-                        let has_search_matches = !search_matches.is_empty();
-                        let current_match_idx = self.overlay_ui.search_ui.current_match_index();
-                        let highlight_color = self.config.load().search.search_highlight_color;
-                        let current_highlight_color =
-                            self.config.load().search.search_current_highlight_color;
-
-                        let url_overlay = self.tab_manager.active_tab().and_then(|tab| {
-                            let detected_urls = &tab.active_mouse().detected_urls;
-                            if detected_urls.is_empty() {
-                                return None;
-                            }
-                            let c = self.config.load().semantic_history.link_highlight_color;
-                            Some((
-                                detected_urls,
-                                tab.active_mouse().url_detect_scroll_offset,
-                                tab.active_mouse().hovered_url_bounds,
-                                [c[0], c[1], c[2], 255],
-                                self.config
-                                    .load()
-                                    .semantic_history
-                                    .link_highlight_color_enabled,
-                                self.config.load().semantic_history.link_highlight_underline,
-                            ))
-                        });
-
-                        if has_search_matches || url_overlay.is_some() {
-                            for pane in &mut pane_data {
-                                if pane.viewport.focused {
-                                    // `pane.cells` is always an `Arc::clone` of a cache
-                                    // entry, so `Arc::make_mut` here would deep-clone the
-                                    // whole grid every frame — inside the cache built to
-                                    // avoid exactly that. Overlays are transient
-                                    // decoration and must not be written back into the
-                                    // cache, so apply them to a persistent scratch buffer
-                                    // whose element allocations survive across frames.
-                                    let cells = self.frame.refresh_overlay_scratch(&pane.cells);
-                                    if has_search_matches {
-                                        crate::app::window_state::search_highlight::apply_search_highlights_to_cells(
-                                            crate::app::window_state::search_highlight::SearchHighlightParams {
-                                                cells,
-                                                cols: pane.grid_size.0,
-                                                scroll_offset: pane.scroll_offset,
-                                                scrollback_len: pane.scrollback_len,
-                                                visible_lines: pane.grid_size.1,
-                                                matches: search_matches,
-                                                current_match_idx,
-                                                highlight_color,
-                                                current_highlight_color,
-                                            },
-                                        );
-                                    }
-
-                                    if let Some((
-                                        detected_urls,
-                                        url_scroll_offset,
-                                        hovered_bounds,
-                                        url_color,
-                                        do_color,
-                                        do_underline,
-                                    )) = url_overlay
-                                    {
-                                        super::overlay_cells::apply_url_overlays_to_cells(
-                                            super::overlay_cells::UrlOverlayParams {
-                                                cells,
-                                                cols: pane.grid_size.0,
-                                                detected_urls,
-                                                url_scroll_offset,
-                                                hovered_bounds,
-                                                url_color,
-                                                do_color,
-                                                do_underline,
-                                            },
-                                        );
-                                    }
-                                    // Point this frame's render at the scratch buffer.
-                                    // The clone is dropped when `render_split_panes_with_data`
-                                    // returns, so next frame's `Arc::make_mut` sees a
-                                    // refcount of 1 and does not copy.
-                                    pane.cells = std::sync::Arc::clone(&self.frame.overlay_scratch);
-                                    break; // Only one focused pane
-                                }
-                            }
-                        }
+                        super::overlay_cells::decorate_pane(
+                            pane,
+                            tab,
+                            &self.overlay_ui.search_ui,
+                            &self.config.load(),
+                        );
                     }
 
                     // Get hovered divider index for hover color rendering
@@ -478,6 +373,8 @@ impl WindowState {
                 }
                 Ok(false)
             };
+            // Read before the match: its arms borrow all of `self`.
+            let pane_build_ms = renderer.pane_instance_build_time().as_secs_f64() * 1000.0;
 
             match render_result {
                 Ok(rendered) => {
@@ -546,18 +443,30 @@ impl WindowState {
                     }
                 }
                 Err(e) => {
-                    if let Some(RenderError::Surface(msg)) = e.downcast_ref::<RenderError>() {
-                        let lower = msg.to_ascii_lowercase();
-                        if lower.contains("outdated") || lower.contains("lost") {
-                            log::warn!("Surface error detected ({}), reconfiguring...", msg);
-                            self.force_surface_reconfigure();
-                        } else if lower.contains("timeout") || lower.contains("occluded") {
-                            // Per-frame while the window is occluded; occlusion is
-                            // normal OS behavior, not a fault (cf. ARC-004 note above).
-                            crate::debug_log!("RENDER", "Surface {}, will retry next frame", msg);
-                            self.request_redraw();
-                        } else {
-                            log::error!("Surface error: {}", msg);
+                    if let Some(RenderError::Surface(surface_result)) =
+                        e.downcast_ref::<RenderError>()
+                    {
+                        match surface_error_recovery(surface_result) {
+                            SurfaceRecovery::Reconfigure => {
+                                log::warn!(
+                                    "Surface error detected ({:?}), reconfiguring...",
+                                    surface_result
+                                );
+                                self.force_surface_reconfigure();
+                            }
+                            SurfaceRecovery::RetryNextFrame => {
+                                // Per-frame while the window is occluded; occlusion is
+                                // normal OS behavior, not a fault (cf. ARC-004 note above).
+                                crate::debug_log!(
+                                    "RENDER",
+                                    "Surface {:?}, will retry next frame",
+                                    surface_result
+                                );
+                                self.request_redraw();
+                            }
+                            SurfaceRecovery::Fatal => {
+                                log::error!("Surface error: {:?}", surface_result);
+                            }
                         }
                     } else if let Some(RenderError::ShaderUnavailable(msg)) =
                         e.downcast_ref::<RenderError>()
@@ -570,9 +479,46 @@ impl WindowState {
                 }
             }
             debug_actual_render_time = actual_render_start.elapsed();
-            let _ = debug_actual_render_time;
 
             self.debug.render_time = render_start.elapsed();
+
+            // Log frame timing every 60 submitted frames (about once per
+            // second at 60 FPS), after the render call so ActualRender and
+            // Total carry real durations. QA-016: the old gate
+            // `frame_times.len() >= 60` stayed true on every frame after
+            // warm-up, so the line was written every frame, with
+            // ActualRender still zero.
+            self.debug.perf_log_frame_count = self.debug.perf_log_frame_count.wrapping_add(1);
+            if self.debug.perf_log_frame_count.is_multiple_of(60) {
+                let (cache_gen, cache_has_cells) = self
+                    .tab_manager
+                    .active_tab()
+                    .map(|t| {
+                        (
+                            t.active_cache().generation,
+                            t.active_cache().cells.is_some(),
+                        )
+                    })
+                    .unwrap_or((0, false));
+                log::info!(
+                    "PERF: FPS={:.1} Frame={:.2}ms CellGen={:.2}ms({}) URLDetect={:.2}ms Anim={:.2}ms Build={:.2}ms egui={:.2}ms UpdateCells={:.2}ms ActualRender={:.2}ms Total={:.2}ms Cells={} Gen={} Cache={} LockMiss={}",
+                    fps,
+                    avg_frame_time.as_secs_f64() * 1000.0,
+                    self.debug.cell_gen_time.as_secs_f64() * 1000.0,
+                    if self.frame.cache_hit { "HIT" } else { "MISS" },
+                    debug_url_detect_time.as_secs_f64() * 1000.0,
+                    debug_anim_time.as_secs_f64() * 1000.0,
+                    pane_build_ms,
+                    debug_egui_time.as_secs_f64() * 1000.0,
+                    debug_update_cells_time.as_secs_f64() * 1000.0,
+                    debug_actual_render_time.as_secs_f64() * 1000.0,
+                    self.debug.render_time.as_secs_f64() * 1000.0,
+                    cells.len(),
+                    cache_gen,
+                    if cache_has_cells { "YES" } else { "NO" },
+                    self.debug.gather_lock_misses
+                );
+            }
         }
 
         actions
@@ -596,6 +542,63 @@ fn dump_frame_history(ws: &WindowState) {
         let age_ms = at.elapsed().as_millis();
         log::warn!(
             "FRAME-HISTORY[{i}] {age_ms}ms ago: generation={generation:?} rendered={rendered}"
+        );
+    }
+}
+
+/// What the frame-submission path does with a typed surface error (QA-019).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceRecovery {
+    /// The surface no longer matches the window or was lost: reconfigure
+    /// and let the next invalidation redraw.
+    Reconfigure,
+    /// Transient (timeout, occlusion): skip this frame and retry.
+    RetryNextFrame,
+    /// Anything else: log as an error.
+    Fatal,
+}
+
+/// Classify a `get_current_texture` result. Pure so the classification is
+/// unit-testable without a GPU device. Replaces the substring tests on the
+/// formatted `Debug` string that QA-019 removed.
+fn surface_error_recovery(result: &wgpu::CurrentSurfaceTexture) -> SurfaceRecovery {
+    match result {
+        wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+            SurfaceRecovery::Reconfigure
+        }
+        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+            SurfaceRecovery::RetryNextFrame
+        }
+        _ => SurfaceRecovery::Fatal,
+    }
+}
+
+#[cfg(test)]
+mod surface_error_tests {
+    use super::*;
+
+    #[test]
+    fn surface_errors_classify_typed_not_by_substring() {
+        use wgpu::CurrentSurfaceTexture as Cst;
+        assert_eq!(
+            surface_error_recovery(&Cst::Outdated),
+            SurfaceRecovery::Reconfigure
+        );
+        assert_eq!(
+            surface_error_recovery(&Cst::Lost),
+            SurfaceRecovery::Reconfigure
+        );
+        assert_eq!(
+            surface_error_recovery(&Cst::Timeout),
+            SurfaceRecovery::RetryNextFrame
+        );
+        assert_eq!(
+            surface_error_recovery(&Cst::Occluded),
+            SurfaceRecovery::RetryNextFrame
+        );
+        assert_eq!(
+            surface_error_recovery(&Cst::Validation),
+            SurfaceRecovery::Fatal
         );
     }
 }

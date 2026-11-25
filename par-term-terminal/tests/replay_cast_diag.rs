@@ -87,7 +87,7 @@ fn grid_hash(manager: &par_term_terminal::TerminalManager) -> u64 {
     let text: String = cells
         .iter()
         .filter(|c| !c.wide_char_spacer)
-        .map(|c| c.grapheme.clone())
+        .map(|c| c.grapheme.as_str().to_owned())
         .collect();
     text.hash(&mut hasher);
     std::hash::Hasher::finish(&hasher)
@@ -102,7 +102,7 @@ fn dump_grid(manager: &par_term_terminal::TerminalManager) {
         let line: String = cells[row * cols..(row + 1) * cols]
             .iter()
             .filter(|c| !c.wide_char_spacer)
-            .map(|c| c.grapheme.clone())
+            .map(|c| c.grapheme.as_str().to_owned())
             .collect();
         let trimmed = line.trim_end();
         if !trimmed.is_empty() {

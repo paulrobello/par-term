@@ -5,10 +5,11 @@
 use crate::config::watcher::ConfigWatcher;
 
 /// State for file and request watchers.
+///
+/// The config.yaml watcher is process-wide on `WindowManager` (ARC-022);
+/// these are the per-window MCP request/response protocol files.
 #[derive(Default)]
 pub(crate) struct WatcherState {
-    /// Config file watcher for automatic reload (e.g., when user modifies config.yaml)
-    pub(crate) config_watcher: Option<ConfigWatcher>,
     /// Watcher for `.config-update.json` written by the MCP server
     pub(crate) config_update_watcher: Option<ConfigWatcher>,
     /// Watcher for `.screenshot-request.json` written by the MCP server

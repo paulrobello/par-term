@@ -141,7 +141,7 @@ impl WindowState {
 
             pending_snap_size: None,
 
-            last_workflow_context: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            workflow: Default::default(),
         }
     }
 
@@ -352,9 +352,6 @@ impl WindowState {
 
         // Initialize shader watcher if hot reload is enabled
         self.init_shader_watcher();
-
-        // Initialize config file watcher for automatic reload
-        self.init_config_watcher();
 
         // Initialize config-update file watcher (MCP server writes here)
         self.init_config_update_watcher();

@@ -7,7 +7,6 @@
 
 use crate::app::window_state::WindowState;
 use crate::pane::PaneId;
-use std::sync::Arc;
 
 impl WindowState {
     /// Toggle broadcast for the active tab (I18).
@@ -92,15 +91,11 @@ impl WindowState {
             if self.route_mux_pane_write(tab.id, id, bytes) {
                 continue;
             }
-            if let Some(pane) = pm.get_pane(id) {
-                let terminal = Arc::clone(&pane.terminal);
-                let bytes = bytes.to_vec();
-                self.runtime.spawn(async move {
-                    let term = terminal.read().await;
-                    if let Err(e) = term.write(&bytes) {
-                        crate::debug_error!("INPUT", "PTY write failed (broadcast): {e}");
-                    }
-                });
+            if let Some(pane) = pm.get_pane(id)
+                && let Err(e) =
+                    crate::app::input_events::queue_terminal_input(&pane.terminal, bytes.to_vec())
+            {
+                log::warn!("Broadcast input not sent to pane {id}: {e}");
             }
         }
         true
@@ -140,16 +135,13 @@ impl WindowState {
             if self.route_mux_pane_write(tab.id, id, &burst) {
                 continue;
             }
-            let terminal = Arc::clone(&pane.terminal);
-            let text = text.to_string();
-            self.runtime.spawn(async move {
-                let term = terminal.read().await;
-                if delay_ms > 0 && text.contains('\n') {
-                    let _ = term.paste_with_delay(&text, delay_ms).await;
-                } else {
-                    let _ = term.paste(&text);
-                }
-            });
+            if let Err(e) = crate::app::input_events::queue_terminal_paste(
+                &pane.terminal,
+                text.to_owned(),
+                delay_ms,
+            ) {
+                log::warn!("Broadcast paste not sent to pane {id}: {e}");
+            }
         }
         true
     }

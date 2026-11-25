@@ -25,7 +25,7 @@ pub(crate) mod claims;
 mod clipboard;
 mod command_history;
 mod config_reload;
-mod dispatch_phases;
+pub(super) mod dispatch_phases;
 
 #[cfg(test)]
 mod chord_tests;

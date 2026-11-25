@@ -28,12 +28,16 @@ impl SettingsWindow {
                 // as flicker in the main window. Silence here hides that storm.
                 log::warn!("Settings window surface outdated/lost — reconfiguring");
                 self.surface.configure(&self.device, &self.surface_config);
+                self.repaint_at =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(100));
                 return SettingsWindowAction::None;
             }
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
                 // Per-frame while occluded — retry, not a fault (unlike the
                 // outdated/lost storm above, which is loud on purpose).
                 crate::debug_log!("RENDER", "Settings window surface timeout/occluded");
+                self.repaint_at =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(250));
                 return SettingsWindowAction::None;
             }
             wgpu::CurrentSurfaceTexture::Validation => {
@@ -45,6 +49,8 @@ impl SettingsWindow {
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+
+        self.settings_ui.poll_update_install_status();
 
         // Track settings results
         let mut config_to_save = None;
@@ -69,6 +75,22 @@ impl SettingsWindow {
             shader_apply = shader;
             cursor_shader_apply = cursor_shader;
         });
+
+        let delay = egui_output
+            .viewport_output
+            .values()
+            .map(|v| v.repaint_delay)
+            .min();
+        let delay = if self.settings_ui.has_pending_background_operation() {
+            Some(
+                delay
+                    .unwrap_or(std::time::Duration::MAX)
+                    .min(std::time::Duration::from_millis(100)),
+            )
+        } else {
+            delay
+        };
+        self.repaint_at = delay.and_then(|delay| std::time::Instant::now().checked_add(delay));
 
         // Handle platform output (clipboard, cursor)
         // Manually handle clipboard copy as a fallback for macOS menu accelerator issues.
@@ -257,9 +279,6 @@ impl SettingsWindow {
                 return SettingsWindowAction::InstallUpdate(version);
             }
         }
-
-        // Poll for update install completion
-        self.settings_ui.poll_update_install_status();
 
         // Check for coprocess start/stop actions
         if let Some((index, start)) = self.settings_ui.pending_coprocess_actions.pop() {

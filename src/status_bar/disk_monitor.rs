@@ -37,19 +37,28 @@ mod inner {
 
     use super::DiskMonitorData;
 
+    /// One spawned worker: its own cancellation flag, so a stop-then-start
+    /// cycle cannot revive the old thread (a shared flag would, when the new
+    /// start flips it back before the sleeping old thread re-checks it).
+    struct MonitorWorker {
+        running: Arc<AtomicBool>,
+        _handle: JoinHandle<()>,
+    }
+
     /// Background disk free-space monitor.
     ///
     /// Spawns a polling thread that periodically refreshes disk free space via
     /// `sysinfo`. The monitored disk defaults to the one containing par-term's
     /// launch directory; with `set_follow_cwd(true)` it follows the active
-    /// tab/pane's working directory instead.
+    /// tab/pane's working directory instead. The UI thread never joins the
+    /// worker: stop paths signal and detach it, and it exits on its own within
+    /// one 50 ms tick.
     pub struct DiskMonitor {
         data: Arc<Mutex<DiskMonitorData>>,
         cwd: Arc<Mutex<Option<String>>>,
         follow_cwd: Arc<Mutex<bool>>,
         launch_dir: Arc<Mutex<PathBuf>>,
-        running: Arc<AtomicBool>,
-        thread: Mutex<Option<JoinHandle<()>>>,
+        worker: Mutex<Option<MonitorWorker>>,
     }
 
     impl DiskMonitor {
@@ -64,18 +73,14 @@ mod inner {
                 cwd: Arc::new(Mutex::new(None)),
                 follow_cwd: Arc::new(Mutex::new(false)),
                 launch_dir: Arc::new(Mutex::new(launch_dir)),
-                running: Arc::new(AtomicBool::new(false)),
-                thread: Mutex::new(None),
+                worker: Mutex::new(None),
             }
         }
 
         /// Start the polling thread. No-op if already running.
         pub fn start(&self, poll_interval_secs: f32) {
-            if self
-                .running
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-            {
+            let mut slot = self.worker.lock();
+            if slot.is_some() {
                 return;
             }
 
@@ -83,7 +88,8 @@ mod inner {
             let cwd = Arc::clone(&self.cwd);
             let follow_cwd = Arc::clone(&self.follow_cwd);
             let launch_dir = Arc::clone(&self.launch_dir);
-            let running = Arc::clone(&self.running);
+            let running = Arc::new(AtomicBool::new(true));
+            let worker_flag = Arc::clone(&running);
             let interval = Duration::from_secs_f32(poll_interval_secs.max(5.0));
 
             let handle = std::thread::Builder::new()
@@ -127,11 +133,15 @@ mod inner {
                 });
 
             match handle {
-                Ok(h) => *self.thread.lock() = Some(h),
+                Ok(h) => {
+                    *slot = Some(MonitorWorker {
+                        running: worker_flag,
+                        _handle: h,
+                    });
+                }
                 Err(e) => {
-                    // Reset running so start() can be retried; degrade
+                    // The slot stays empty so start() can be retried; degrade
                     // gracefully rather than crashing the session.
-                    self.running.store(false, Ordering::SeqCst);
                     crate::debug_error!(
                         "SESSION_LOGGER",
                         "failed to spawn disk monitor thread: {:?}",
@@ -141,22 +151,26 @@ mod inner {
             }
         }
 
-        /// Signal the polling thread to stop without waiting.
+        /// Signal the worker to stop and detach it. The UI thread never joins:
+        /// the worker exits on its own within one 50 ms tick (ARC-007/ARC-014).
         pub fn signal_stop(&self) {
-            self.running.store(false, Ordering::SeqCst);
+            if let Some(worker) = self.worker.lock().take() {
+                worker.running.store(false, Ordering::SeqCst);
+            }
         }
 
-        /// Stop the polling thread and wait for it to finish.
+        /// Signal-only stop; kept as the historical join-and-wait name for
+        /// callers that checked `is_running()` after a stop.
         pub fn stop(&self) {
             self.signal_stop();
-            if let Some(handle) = self.thread.lock().take() {
-                let _ = handle.join();
-            }
         }
 
         /// Whether the polling thread is currently running.
         pub fn is_running(&self) -> bool {
-            self.running.load(Ordering::SeqCst)
+            self.worker
+                .lock()
+                .as_ref()
+                .is_some_and(|w| w.running.load(Ordering::SeqCst))
         }
 
         /// Get a clone of the current data snapshot.
@@ -165,8 +179,13 @@ mod inner {
         }
 
         /// Update the active tab's working directory (called each frame).
+        /// Skips the rewrite (and its allocation) when the path is unchanged.
         pub fn set_cwd(&self, new_cwd: Option<&str>) {
-            *self.cwd.lock() = new_cwd.map(String::from);
+            let mut guard = self.cwd.lock();
+            if guard.as_deref() == new_cwd {
+                return;
+            }
+            *guard = new_cwd.map(String::from);
         }
 
         /// Toggle between launch-disk (false) and follow-active-CWD (true).
@@ -345,6 +364,27 @@ mod tests {
         assert!(!monitor.is_running());
         monitor.start(5.0);
         assert!(monitor.is_running());
+        monitor.stop();
+        assert!(!monitor.is_running());
+    }
+
+    /// ARC-014: a stop-then-start cycle must not revive the old worker (a
+    /// shared flag would, when the new start flips it back before the
+    /// sleeping old thread re-checks it), and set_cwd skips equal values.
+    #[cfg(feature = "system-monitor")]
+    #[test]
+    fn disk_monitor_restart_spawns_fresh_worker_and_cwd_skip_works() {
+        let monitor = DiskMonitor::new();
+        monitor.start(5.0);
+        monitor.set_cwd(Some("/tmp"));
+        monitor.signal_stop();
+        assert!(!monitor.is_running());
+        // start() after signal_stop spawns a fresh worker; the detached old
+        // one cannot be revived by the new flag.
+        monitor.start(5.0);
+        assert!(monitor.is_running());
+        monitor.set_cwd(Some("/tmp"));
+        monitor.set_cwd(None);
         monitor.stop();
         assert!(!monitor.is_running());
     }

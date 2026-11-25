@@ -549,7 +549,8 @@ impl Renderer {
     /// Load a per-pane background image into the texture cache.
     /// Delegates to CellRenderer::load_pane_background.
     pub fn load_pane_background(&mut self, path: &str) -> Result<bool, crate::error::RenderError> {
-        self.cell_renderer.load_pane_background(path)
+        let limit = self.size.width.max(self.size.height).max(1);
+        self.cell_renderer.load_pane_background(path, limit)
     }
 
     /// Update inline image scaling mode (nearest vs linear filtering).

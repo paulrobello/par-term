@@ -2,7 +2,7 @@
 //! attach env with local-tab parity, and only a live mux session persists
 //! its name.
 //!
-//! Split from `mux.rs`'s test module (AUDIT.md ARC-003); the shared
+//! Split from `mux.rs`'s test module; the shared
 //! daemon helpers stay in `mux::tests`.
 
 use super::mux::tests::{

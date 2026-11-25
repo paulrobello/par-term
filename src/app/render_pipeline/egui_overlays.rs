@@ -437,7 +437,14 @@ pub(super) fn render_trigger_prompt_dialog(
                 .inner_margin(egui::Margin::same(8))
                 .corner_radius(4.0)
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new(&description).monospace());
+                    // The action text is shown in full (a WriteText payload can
+                    // be 2,000 chars), so it scrolls inside a bounded height:
+                    // the decision buttons must stay inside the window.
+                    egui::ScrollArea::vertical()
+                        .max_height(220.0)
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(&description).monospace());
+                        });
                 });
 
             ui.add_space(4.0);

@@ -1,5 +1,5 @@
 //! HTTP client helper with native-tls support: par-term's single validated-HTTP
-//! surface (AUDIT.md ARC-004).
+//! surface.
 //!
 //! Both the self-updater and the root crate's shader downloader
 //! (`par_term::http`) fetch through this module. Each caller owns its host
@@ -55,7 +55,7 @@ pub const MAX_DOWNLOAD_SIZE: u64 = 50 * 1024 * 1024;
 /// Caller-owned configuration for the validated-HTTP surface.
 ///
 /// This module is the single implementation of HTTPS enforcement, per-hop
-/// redirect revalidation and URL redaction (AUDIT.md ARC-004). What differs per
+/// redirect revalidation and URL redaction. What differs per
 /// caller is *which hosts are trusted* and how errors are worded, so each
 /// caller supplies a `HostPolicy`: the self-updater uses [`UPDATE_POLICY`], the
 /// root crate's shader downloader defines its own in `par_term::http`.

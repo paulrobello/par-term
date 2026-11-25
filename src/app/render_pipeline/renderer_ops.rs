@@ -41,7 +41,6 @@ pub(super) struct GpuStateUpdateParams<'a> {
 /// Values produced by the GPU-state-upload phase and consumed by the render phase.
 pub(super) struct GpuUploadResult {
     pub(super) debug_update_cells_time: std::time::Duration,
-    pub(super) debug_graphics_time: std::time::Duration,
     pub(super) debug_anim_time: std::time::Duration,
     pub(super) sizing: RendererSizing,
     pub(super) hovered_mark: Option<crate::config::ScrollbackMark>,
@@ -55,8 +54,9 @@ pub(super) struct GpuUploadResult {
 /// - Scrollbar position and marks
 /// - Gutter indicators for prettified blocks
 /// - Animation frame updates
-/// - Terminal graphics (Sixel/iTerm2/Kitty)
 /// - Visual bell flash intensity
+///
+/// Inline graphics are uploaded per pane by the pane render path.
 ///
 /// Returns timing measurements and the computed renderer sizing for use in phase 4.
 pub(super) fn update_gpu_renderer_state(
@@ -86,9 +86,6 @@ pub(super) fn update_gpu_renderer_state(
         custom_status_bar_height,
     } = p;
     let mut debug_update_cells_time = std::time::Duration::ZERO;
-    #[allow(unused_assignments)]
-    // The ZERO initializer is always overwritten once the graphics update below completes
-    let mut debug_graphics_time = std::time::Duration::ZERO;
 
     // Disable cursor shader when alt screen is active (TUI apps like vim, htop)
     let disable_cursor_shader = config.shader.cursor_shader_disable_in_alt_screen && is_alt_screen;
@@ -189,49 +186,6 @@ pub(super) fn update_gpu_renderer_state(
     }
     let debug_anim_time = anim_start.elapsed();
 
-    // Update graphics from terminal.
-    // In split-pane mode each pane has its own PTY terminal; graphics are collected
-    // per-pane inside the pane data gather loop and do not go through here.
-    let graphics_start = std::time::Instant::now();
-    let has_pane_manager_for_graphics = tab_manager
-        .active_tab()
-        .and_then(|t| t.pane_manager.as_ref())
-        .map(|pm| pm.pane_count() > 0)
-        .unwrap_or(false);
-    if !has_pane_manager_for_graphics
-        && let Some(tab) = tab_manager.active_tab()
-        && let Ok(terminal) = tab.terminal.try_read()
-    {
-        // Remove graphics whose rows have been overwritten by cell writes
-        // (e.g. tmux redraw after split/clear doesn't send ED 2).
-        terminal.invalidate_overwritten_graphics();
-
-        let mut graphics = terminal.get_graphics_with_animations();
-        let scrollback_len_for_gfx = terminal.scrollback_len();
-
-        let scrollback_graphics = terminal.get_scrollback_graphics();
-        let scrollback_count = scrollback_graphics.len();
-        graphics.extend(scrollback_graphics);
-
-        crate::debug_info!(
-            "APP",
-            "Got {} graphics ({} scrollback) from terminal (scroll_offset={}, scrollback_len={})",
-            graphics.len(),
-            scrollback_count,
-            scroll_offset,
-            scrollback_len_for_gfx
-        );
-        if let Err(e) = renderer.update_graphics(
-            &graphics,
-            scroll_offset,
-            scrollback_len_for_gfx,
-            visible_lines,
-        ) {
-            log::error!("Failed to update graphics: {}", e);
-        }
-    }
-    debug_graphics_time = graphics_start.elapsed();
-
     // Calculate visual bell flash intensity (0.0 = no flash, 1.0 = full flash)
     let visual_bell_flash = tab_manager
         .active_tab()
@@ -295,7 +249,6 @@ pub(super) fn update_gpu_renderer_state(
 
     GpuUploadResult {
         debug_update_cells_time,
-        debug_graphics_time,
         debug_anim_time,
         sizing,
         hovered_mark,

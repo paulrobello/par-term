@@ -12,6 +12,7 @@ pub mod observer;
 pub mod plugin_git;
 pub mod plugin_manager;
 pub mod process;
+pub mod process_timeout;
 pub mod protocol;
 pub mod restart;
 

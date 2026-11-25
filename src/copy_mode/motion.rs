@@ -3,7 +3,7 @@
 //! Vim's `w`/`b`/`e` and `W`/`B`/`E` motions differ only in which characters
 //! belong to a word: alphanumerics plus `word_chars` for words, anything that
 //! is not whitespace for WORDs. Each motion is therefore one scanner
-//! parameterized by that predicate (AUDIT.md ARC-006).
+//! parameterized by that predicate.
 
 use super::types::CopyModeState;
 use crate::smart_selection::is_word_char;
