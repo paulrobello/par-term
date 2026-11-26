@@ -496,24 +496,16 @@ impl TerminalManager {
 
     // === File Transfer Methods ===
 
-    /// Returns all currently in-progress file transfers.
-    pub fn get_active_transfers(
+    /// Returns payload-free summaries of all in-progress transfers and the
+    /// completed ring (SEC-010). The core builds these without copying any
+    /// `data` payload, so polling no longer memcpy's in-flight buffers.
+    pub fn transfer_summaries(
         &self,
-    ) -> Vec<par_term_emu_core_rust::terminal::file_transfer::FileTransfer> {
+    ) -> par_term_emu_core_rust::terminal::file_transfer::TransferSummaries {
         let pty = self.pty_session.lock();
         let terminal = pty.terminal();
         let term = terminal.write();
-        term.get_active_transfers()
-    }
-
-    /// Returns all file transfers that have finished (success or failure).
-    pub fn get_completed_transfers(
-        &self,
-    ) -> Vec<par_term_emu_core_rust::terminal::file_transfer::FileTransfer> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let term = terminal.write();
-        term.get_completed_transfers()
+        term.transfer_summaries()
     }
 
     /// Removes and returns a completed transfer by its id, or `None` if not found.

@@ -28,6 +28,7 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ### Fixed
 
+- **File-transfer polling no longer copies payload bytes.** The per-poll scan now reads payload-free summaries, so an in-flight download is no longer memcpy'd on every poll; with a 50 MB transfer in flight the removed work measured at about 10 ms per second of main-thread time, all of it the payload copy.
 - **The frame path no longer blocks on terminal locks.** Each terminal is read once per frame through one non-blocking snapshot. The pane path used to take about 13 blocking lock pairs per pane per frame. A pane whose terminal is busy keeps its previous cursor, marks and graphics instead of drawing nothing.
 - **A pane whose cells did not change reuses its GPU instance buffers** instead of being rebuilt and uploaded again on every drawn frame.
 - **Agent-usage and plugin upkeep run from a 250 ms poll instead of inside rendered frames.** An idle window keeps both current without redrawing.

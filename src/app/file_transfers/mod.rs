@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use par_term_emu_core_rust::terminal::file_transfer::{
-    FileTransfer, TransferDirection, TransferStatus,
+    FileTransferSummary, TransferDirection, TransferStatus,
 };
 
 use super::window_state::WindowState;
@@ -44,11 +44,12 @@ const SAVE_DIALOG_DELAY_MS: u64 = 750;
 const RECENT_TRANSFER_DISPLAY_SECS: u64 = 3;
 
 /// Minimum interval between polls of the core's transfer lists (SEC-010).
-/// The core's `get_active_transfers` and `get_completed_transfers`
-/// deep-clone every transfer payload, so this poll ran a full payload copy
-/// per event-loop iteration for the duration of a transfer. 100 ms keeps
-/// the overlay progress visibly smooth; the dialog-processing tail below
-/// inherits the same cadence, which adds at most one interval of latency.
+/// The poll itself is payload-free since the core gained
+/// `transfer_summaries()`, but it still allocates name/status strings per
+/// active transfer and holds the terminal lock while it runs, so the cadence
+/// stays bounded rather than running at event-loop iteration rate. 100 ms
+/// keeps the overlay progress visibly smooth; the dialog-processing tail
+/// below inherits the same cadence, which adds at most one interval of latency.
 const TRANSFER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Format a byte count as a human-readable string
@@ -83,24 +84,28 @@ fn sanitize_download_filename(name: &str) -> Option<String> {
     Some(base)
 }
 
-/// Extract UI transfer info from a core `FileTransfer`
-fn transfer_to_info(ft: &FileTransfer) -> TransferInfo {
-    let (bytes_transferred, total_bytes) = match &ft.status {
+/// Extract UI transfer info from a payload-free core summary (SEC-010).
+fn transfer_to_info(s: &FileTransferSummary) -> TransferInfo {
+    // Mirrors the pre-summary semantics: byte counts come from the status
+    // counters while in flight; a finished download reports its payload
+    // length as the total. The summary's bytes_transferred is an O(1) length
+    // read, not a payload copy.
+    let (bytes_transferred, total_bytes) = match &s.status {
         TransferStatus::InProgress {
             bytes_transferred,
             total_bytes,
         } => (*bytes_transferred, *total_bytes),
-        TransferStatus::Completed => (ft.data.len(), Some(ft.data.len())),
+        TransferStatus::Completed => (s.bytes_transferred, Some(s.bytes_transferred)),
         _ => (0, None),
     };
 
     TransferInfo {
-        filename: if ft.filename.is_empty() {
-            format!("transfer-{}", ft.id)
+        filename: if s.filename.is_empty() {
+            format!("transfer-{}", s.id)
         } else {
-            ft.filename.clone()
+            s.filename.clone()
         },
-        direction: ft.direction,
+        direction: s.direction,
         bytes_transferred,
         total_bytes,
     }
@@ -117,10 +122,9 @@ impl WindowState {
     /// - Track background upload progress
     /// - Process pending save/upload dialogs
     pub(crate) fn check_file_transfers(&mut self) {
-        // SEC-010: the core's transfer accessors deep-clone every payload, so
-        // iteration-rate polling copied whole transfers at frame rate. Poll at
-        // most once per interval instead; the overlay stays smooth and dialog
-        // opening gains at most one interval of latency.
+        // SEC-010: the poll is payload-free via the core's
+        // transfer_summaries(); the interval bounds the terminal-lock hold
+        // and the per-poll allocation churn instead of payload copies.
         if let Some(last) = self.file_transfer_state.last_core_poll
             && last.elapsed() < TRANSFER_POLL_INTERVAL
         {
@@ -144,17 +148,16 @@ impl WindowState {
         // is shown for this frame. The overlay will be repopulated on the next poll.
         if let Ok(term) = tab.terminal.try_read() {
             // 1. Update active transfers for overlay (terminal-side transfers like downloads)
-            let active = term.get_active_transfers();
+            let summaries = term.transfer_summaries();
             self.file_transfer_state
                 .active_transfers
-                .extend(active.iter().map(transfer_to_info));
+                .extend(summaries.active.iter().map(transfer_to_info));
 
             // 2+3. One pass over the completed ring serves both the
-            // completed-download scan and the failed-transfer scan. The
-            // second get_completed_transfers() call this replaces
-            // deep-cloned the ring a second time every iteration (SEC-010).
-            let completed = term.get_completed_transfers();
-            let completed_ids: Vec<u64> = completed
+            // completed-download scan and the failed-transfer scan (SEC-010:
+            // payload-free summaries, no per-poll payload copy).
+            let completed_ids: Vec<u64> = summaries
+                .completed
                 .iter()
                 .filter(|ft| {
                     ft.direction == TransferDirection::Download
@@ -162,7 +165,8 @@ impl WindowState {
                 })
                 .map(|ft| ft.id)
                 .collect();
-            let failed: Vec<(u64, String)> = completed
+            let failed: Vec<(u64, String)> = summaries
+                .completed
                 .iter()
                 .filter_map(|ft| {
                     if let TransferStatus::Failed(reason) = &ft.status {
