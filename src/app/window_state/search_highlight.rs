@@ -73,10 +73,12 @@ pub(crate) fn apply_search_highlights_to_cells(params: SearchHighlightParams<'_>
     }
 }
 
-/// Get all searchable lines (scrollback + current screen) as an iterator of (line_index, line_text).
+/// Get all searchable lines (scrollback + current screen) as (line_index, line_text) pairs.
 ///
-/// This function ensures consistent handling of wide characters by converting all content
-/// from cells rather than using pre-built scrollback strings.
+/// ARC-004: rows come from `TerminalManager::with_searchable_lines`, the lazy
+/// core the frame path consumes directly. This collected form stays for the
+/// diagnostic and test callers. Text keeps one character per cell column so
+/// match columns double as cell columns.
 ///
 /// # Arguments
 /// * `term` - The terminal manager
@@ -84,68 +86,15 @@ pub(crate) fn apply_search_highlights_to_cells(params: SearchHighlightParams<'_>
 ///
 /// # Returns
 /// Iterator of (absolute_line_index, line_text) pairs where line 0 is the oldest scrollback line.
+///
+/// Test-only: all callers live in `#[cfg(test)]` modules (crash-triage and mux
+/// tests); the frame path consumes [`TerminalManager::with_searchable_lines`]
+/// directly.
+#[cfg(test)]
 pub(crate) fn get_all_searchable_lines(
     term: &par_term_terminal::TerminalManager,
     visible_lines: usize,
 ) -> impl Iterator<Item = (usize, String)> {
-    let cols = term.dimensions().0;
-    let scrollback_len = term.scrollback_len();
-
-    // Get scrollback lines from their cell representation
-    let scrollback_lines = term.scrollback_as_cells();
-    let scrollback_iter = scrollback_lines
+    term.with_searchable_lines(visible_lines, |rows| rows.collect::<Vec<_>>())
         .into_iter()
-        .enumerate()
-        .map(move |(idx, cells)| {
-            let line = cells_row_to_string(&cells, cols);
-            (idx, line)
-        });
-
-    // Get current screen lines
-    let screen_cells = term.get_cells_with_scrollback(0, None, false, None);
-    let current_lines = cells_to_lines(&screen_cells, cols, visible_lines);
-    let current_iter = current_lines
-        .into_iter()
-        .enumerate()
-        .map(move |(idx, line)| (scrollback_len + idx, line));
-
-    scrollback_iter.chain(current_iter)
-}
-
-/// Convert a flat array of cells into lines.
-fn cells_to_lines(cells: &[Cell], cols: usize, num_lines: usize) -> Vec<String> {
-    let mut lines = Vec::with_capacity(num_lines);
-
-    for row in 0..num_lines {
-        let row_start = row * cols;
-        let row_end = (row_start + cols).min(cells.len());
-
-        if row_start >= cells.len() {
-            lines.push(String::new());
-            continue;
-        }
-
-        let line = cells_row_to_string(&cells[row_start..row_end], cols);
-        lines.push(line);
-    }
-
-    lines
-}
-
-/// Convert a row of cells to a string for searching.
-/// Wide character spacers are converted to spaces to maintain cell index alignment.
-fn cells_row_to_string(cells: &[Cell], _cols: usize) -> String {
-    let line: String = cells
-        .iter()
-        .map(|cell| {
-            if cell.grapheme.is_empty() || cell.wide_char_spacer {
-                ' '
-            } else {
-                cell.grapheme.chars().next().unwrap_or(' ')
-            }
-        })
-        .collect();
-
-    // Trim trailing whitespace but keep the line
-    line.trim_end().to_string()
 }

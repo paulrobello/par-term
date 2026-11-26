@@ -228,12 +228,14 @@ impl WindowState {
             std::time::Duration::ZERO
         };
 
-        if self.overlay_ui.search_ui.visible {
-            // ARC-004: the conversion is O(scrollback x cols) under the core
-            // write lock, so ask whether the search needs a run BEFORE
-            // materialising any lines. The generation comes from the focused
-            // pane's per-frame snapshot (no new lock); the dimensions from a
-            // try-read on the same terminal the lines are read from.
+        let search_ui = &mut self.overlay_ui.search_ui;
+        if search_ui.visible {
+            // ARC-004: a run converts the whole scrollback, so ask the gate
+            // BEFORE materialising any rows, then consume rows lazily straight
+            // from the core grid inside the read-lock window — no eager
+            // Vec<(line, String)> collection. The generation comes from the
+            // focused pane's per-frame snapshot (no new lock); the dimensions
+            // from the same try-read the rows come from.
             let snapshot_generation = self
                 .tab_manager
                 .active_tab()
@@ -247,21 +249,17 @@ impl WindowState {
                 .zip(grid_dims)
                 .map(|(generation, (cols, rows))| (generation, cols, rows));
 
-            if content_key.is_some_and(|key| self.overlay_ui.search_ui.should_search(key))
+            if let Some(key) = content_key
+                && search_ui.should_search(key)
                 && let Some(tab) = self.tab_manager.active_tab()
-                && let Some(lines) = tab.try_with_read_terminal(|term| {
-                    crate::app::window_state::search_highlight::get_all_searchable_lines(
-                        term,
-                        visible_lines,
-                    )
-                    .collect::<Vec<_>>()
-                })
-                && let Some(content_key) = content_key
             {
-                let reran = self
-                    .overlay_ui
-                    .search_ui
-                    .update_search(lines.into_iter(), content_key);
+                let reran = tab
+                    .try_with_read_terminal(|term| {
+                        term.with_searchable_lines(visible_lines, |lines| {
+                            search_ui.update_search(lines, key)
+                        })
+                    })
+                    .unwrap_or(false);
 
                 // Force the GPU cell update only when the match set may have
                 // changed: highlights are applied to pane cells per frame, but

@@ -320,6 +320,50 @@ impl TerminalManager {
         result
     }
 
+    /// Run `search` with a lazy iterator over `(absolute_line, line_text)`
+    /// pairs covering the scrollback plus up to `screen_lines` current screen
+    /// rows (ARC-004).
+    ///
+    /// Same rows and the same per-row text as the eager
+    /// [`Self::scrollback_as_cells`] pipeline the search bar previously drove,
+    /// produced one row at a time straight from the core grid: no
+    /// whole-scrollback `Vec<Vec<Cell>>` materialisation, no collected line
+    /// list, and nothing converted unless the callback pulls an item. Text
+    /// keeps one character per cell column (wide-character spacer cells become
+    /// spaces, only each grapheme's base character is kept) and drops trailing
+    /// whitespace, so engine character offsets stay aligned with cell columns
+    /// for match highlighting.
+    ///
+    /// Blocking locks, same window as the eager accessors; the callback runs
+    /// with the core read lock held.
+    pub fn with_searchable_lines<R>(
+        &self,
+        screen_lines: usize,
+        search: impl FnOnce(&mut dyn Iterator<Item = (usize, String)>) -> R,
+    ) -> R {
+        let pty = self.pty_session.lock();
+        let terminal = pty.terminal();
+        let term = terminal.read();
+        let grid = term.active_grid();
+        let cols = grid.cols();
+        let scrollback_len = grid.scrollback_len();
+        let screen_rows = grid.rows().min(screen_lines);
+
+        let mut lines = (0..scrollback_len + screen_rows).map(|line_idx| {
+            let mut text = String::with_capacity(cols);
+            if line_idx < scrollback_len {
+                if let Some(line) = grid.scrollback_line(line_idx) {
+                    push_search_text(line, cols, &mut text);
+                }
+            } else if let Some(row) = grid.row(line_idx - scrollback_len) {
+                push_search_text(row, cols, &mut text);
+            }
+            text.truncate(text.trim_end().len());
+            (line_idx, text)
+        });
+        search(&mut lines)
+    }
+
     /// Get all scrollback lines as Cell arrays.
     ///
     /// QA-021: the per-line conversion is the shared [`push_render_line`]
@@ -424,5 +468,114 @@ impl TerminalManager {
         results.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.column.cmp(&b.column)));
 
         results
+    }
+}
+
+/// One row's search text, character per cell column (ARC-004).
+///
+/// Wide-character spacer cells become spaces so string offsets stay aligned
+/// with cell columns (the search engine's character offsets double as cell
+/// columns for highlighting); only the base character of each grapheme is
+/// kept. Callers trim trailing whitespace once the row is complete.
+fn push_search_text(cells: &[par_term_emu_core_rust::cell::Cell], cols: usize, text: &mut String) {
+    for cell in cells.iter().take(cols) {
+        text.push(if cell.flags().wide_char_spacer() {
+            ' '
+        } else {
+            cell.base_char()
+        });
+    }
+}
+
+#[cfg(test)]
+mod searchable_lines_tests {
+    use super::*;
+
+    /// Replicates the eager pipeline the search bar drove before ARC-004:
+    /// scrollback rows via [`TerminalManager::scrollback_as_cells`], screen
+    /// rows via `get_cells_with_scrollback`, converted one character per cell
+    /// (spacer cells as spaces, first grapheme char only), trailing
+    /// whitespace trimmed.
+    fn eager_searchable_lines(
+        manager: &TerminalManager,
+        visible_lines: usize,
+    ) -> Vec<(usize, String)> {
+        let cols = manager.dimensions().0;
+        let mut rows: Vec<String> = manager
+            .scrollback_as_cells()
+            .into_iter()
+            .map(|row| {
+                let mut text = String::new();
+                for cell in row.iter().take(cols) {
+                    text.push(if cell.wide_char_spacer {
+                        ' '
+                    } else {
+                        cell.grapheme.chars().next().unwrap_or(' ')
+                    });
+                }
+                text.trim_end().to_string()
+            })
+            .collect();
+
+        let screen = manager.get_cells_with_scrollback(0, None, false, None);
+        for row in 0..visible_lines {
+            let start = row * cols;
+            if start >= screen.len() {
+                rows.push(String::new());
+                continue;
+            }
+            let end = (start + cols).min(screen.len());
+            let mut text = String::new();
+            for cell in screen[start..end].iter() {
+                text.push(if cell.wide_char_spacer {
+                    ' '
+                } else {
+                    cell.grapheme.chars().next().unwrap_or(' ')
+                });
+            }
+            rows.push(text.trim_end().to_string());
+        }
+        rows.into_iter().enumerate().collect()
+    }
+
+    #[test]
+    fn lazy_pairs_match_the_eager_pipeline() {
+        let manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
+        manager.process_data(b"123456789\r\n");
+        manager.process_data("漢字 test\r\n".as_bytes());
+        manager.process_data(b"\r\n\r\nneedle here\r\n");
+        manager.process_data(b"more output\r\n");
+        manager.process_data(b"needle again");
+        manager.process_data(b"\x1b[32mgreen\x1b[0m plain\r\n");
+
+        let lazy = manager.with_searchable_lines(3, |lines| lines.collect::<Vec<_>>());
+        let eager = eager_searchable_lines(&manager, 3);
+        assert_eq!(lazy.len(), eager.len());
+        assert_eq!(lazy, eager);
+        assert!(
+            lazy.iter().any(|(_, text)| text.contains("needle")),
+            "needle must appear in the searchable rows"
+        );
+    }
+
+    #[test]
+    fn screen_lines_cap_limits_search_rows() {
+        let manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
+        manager.process_data(b"abc\r\ndef\r\nghi\r\n");
+        let sb_len = manager.scrollback_len();
+        assert!(sb_len > 0);
+        let capped = manager.with_searchable_lines(1, |l| l.count());
+        assert_eq!(capped, sb_len + 1);
+    }
+
+    #[test]
+    fn wide_char_spacers_stay_column_aligned() {
+        let manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
+        manager.process_data("a漢b".as_bytes());
+        let rows = manager.with_searchable_lines(3, |l| l.collect::<Vec<_>>());
+        assert_eq!(
+            rows[0].1, "a漢 b",
+            "spacer column becomes a space: 'b' stays at column 3"
+        );
     }
 }

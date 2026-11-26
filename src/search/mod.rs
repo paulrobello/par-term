@@ -20,7 +20,7 @@ pub(crate) const SEARCH_BAR_KEYS: &[(&str, &str)] = &[
 
 use egui::{Color32, Context, Frame, Key, RichText, Window, epaint::Shadow};
 use par_term_config::text::truncate_chars;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Search debounce delay in milliseconds.
 const SEARCH_DEBOUNCE_MS: u64 = 150;
@@ -490,6 +490,16 @@ impl SearchUI {
                     );
                 });
             });
+
+        // ARC-004: a query edit schedules a run once the debounce elapses;
+        // request that frame from egui even when the terminal is idle, so the
+        // gate in `apply_url_and_search_highlights` gets its chance to fire.
+        if let Some(last_change) = self.last_query_change
+            && let Some(remaining) =
+                Duration::from_millis(SEARCH_DEBOUNCE_MS).checked_sub(last_change.elapsed())
+        {
+            ctx.request_repaint_after(remaining + Duration::from_millis(5));
+        }
 
         // Handle keyboard shortcuts outside the UI
         let cmd_g_shift =
