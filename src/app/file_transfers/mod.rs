@@ -32,10 +32,6 @@ use par_term_emu_core_rust::terminal::file_transfer::{
 use super::window_state::WindowState;
 use crate::config::DownloadSaveLocation;
 
-/// Chunk size for writing upload data to the PTY.
-/// Matches typical macOS PTY buffer size for efficient writes.
-const UPLOAD_CHUNK_SIZE: usize = 65536;
-
 /// How long to show the overlay before opening the save dialog (ms).
 /// Gives the egui overlay time to render before the blocking dialog steals focus.
 const SAVE_DIALOG_DELAY_MS: u64 = 750;
@@ -325,6 +321,7 @@ impl WindowState {
         }
 
         // 6. Track background upload progress
+        self.drain_prepared_uploads();
         self.poll_active_uploads();
 
         // 7. Process pending save/upload dialogs (outside the terminal lock)
@@ -395,6 +392,18 @@ impl WindowState {
         }
 
         // Add active upload progress to the transfer overlay
+        // Uploads still preparing (read/archive/encode off the main thread)
+        // show as indeterminate rows until the writer starts.
+        for prep in &self.file_transfer_state.preparing_uploads {
+            self.file_transfer_state
+                .active_transfers
+                .push(TransferInfo {
+                    filename: prep.filename.clone(),
+                    direction: TransferDirection::Upload,
+                    bytes_transferred: 0,
+                    total_bytes: None,
+                });
+        }
         for upload in &self.file_transfer_state.active_uploads {
             let wire_written = upload.bytes_written.load(Ordering::Relaxed);
             // Map wire bytes back to file-size proportion for display

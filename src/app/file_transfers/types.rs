@@ -51,6 +51,35 @@ pub(crate) struct PendingSave {
 #[derive(Debug)]
 pub(crate) struct PendingUpload {}
 
+/// An upload whose file is being read, archived, and base64-encoded on a
+/// background thread. Shown as an indeterminate overlay row while it runs.
+#[derive(Debug)]
+pub(crate) struct PreparingUpload {
+    /// Display filename
+    pub filename: String,
+}
+
+/// Handed from the upload preparation thread back to the main thread once
+/// the wire payload is ready (or the preparation failed). Keeps the
+/// read/archive/encode work - gigabytes of memory traffic for large files -
+/// off the event loop thread.
+pub(crate) enum PreparedUpload {
+    Ready {
+        filename: String,
+        file_size: usize,
+        total_wire_bytes: usize,
+        response: Vec<u8>,
+        /// The requesting tab's terminal, captured at pick time so the writer
+        /// targets the pane that asked for the upload even if the user
+        /// switches tabs while preparation runs.
+        terminal: std::sync::Arc<tokio::sync::RwLock<par_term_terminal::TerminalManager>>,
+    },
+    Failed {
+        filename: String,
+        message: String,
+    },
+}
+
 /// Tracks a background upload being written to the PTY in chunks.
 pub(crate) struct ActiveUpload {
     /// Display filename
@@ -94,6 +123,13 @@ pub(crate) struct FileTransferState {
     pub pending_save_bytes: usize,
     /// Upload requests waiting for the file picker
     pub pending_uploads: VecDeque<PendingUpload>,
+    /// Uploads currently being read/archived/encoded off the main thread
+    pub preparing_uploads: Vec<PreparingUpload>,
+    /// Channel carrying finished preparations from the upload threads back
+    /// to the main thread; `None` while no preparation is in flight.
+    pub prepared_rx: Option<std::sync::mpsc::Receiver<PreparedUpload>>,
+    /// Clone handle for preparation threads; kept alongside `prepared_rx`.
+    pub prepared_tx: Option<std::sync::mpsc::Sender<PreparedUpload>>,
     /// Background uploads being written to the PTY
     pub active_uploads: Vec<ActiveUpload>,
     /// Recently completed transfers (shown briefly in overlay)
