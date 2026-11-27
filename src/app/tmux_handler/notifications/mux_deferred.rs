@@ -5,6 +5,9 @@
 //! does; completions run from the drain's job-result applier, even on a
 //! quiet connection.
 
+use std::path::Path;
+
+use crate::app::tmux_handler::tmux_state::PendingForeignMuxReply;
 use crate::app::window_state::WindowState;
 
 use crate::session_picker_mux::MuxPickerAction;
@@ -201,6 +204,71 @@ fn begin_mux_follow_resolve(ws: &mut WindowState, displayed: u64) {
     if spawned {
         ws.tmux_state.pending_mux_follow_row = Some(rx);
     }
+}
+
+/// Queue a picker verb against a FOREIGN daemon at `socket` (QA-015): a
+/// daemon this window is not attached to never rides the attached
+/// connection's queue, and its fresh `connect` can wait out a slow
+/// daemon, so the connect+send runs on its own thread. The drain applies
+/// `complete` when the mapped reply lands.
+pub(super) fn queue_foreign_daemon_command(
+    ws: &mut WindowState,
+    socket: &Path,
+    command: String,
+    complete: impl FnOnce(&mut WindowState, &Result<Vec<String>, String>) + Send + 'static,
+) {
+    let socket = socket.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("mux-foreign-daemon-query".into())
+        .spawn(move || {
+            let reply = par_term_mux::MuxSessionClient::connect(&socket)
+                .and_then(|mut client| client.send(&command));
+            let _ = tx.send(super::mux_sessions::map_daemon_reply(&reply));
+        });
+    match spawned {
+        Ok(_) => ws
+            .tmux_state
+            .pending_foreign_mux_replies
+            .push(PendingForeignMuxReply {
+                reply: rx,
+                complete: Box::new(complete),
+            }),
+        // Thread-spawn refused: run the completion with the failure rather
+        // than drop the user-visible verb silently (UX.md M6).
+        Err(_) => complete(
+            ws,
+            &Err("could not start the foreign-daemon query thread".into()),
+        ),
+    }
+}
+
+/// Drain: apply every landed foreign-daemon picker-verb reply (QA-015).
+/// `true` when any completion ran (the drain must keep processing).
+pub(super) fn collect_foreign_mux_replies(ws: &mut WindowState) -> bool {
+    if ws.tmux_state.pending_foreign_mux_replies.is_empty() {
+        return false;
+    }
+    let pending = std::mem::take(&mut ws.tmux_state.pending_foreign_mux_replies);
+    let mut kept = Vec::with_capacity(pending.len());
+    let mut applied = false;
+    for item in pending {
+        match item.reply.try_recv() {
+            Ok(mapped) => {
+                applied = true;
+                (item.complete)(ws, &mapped);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => kept.push(item),
+            // The query thread died before answering: surface the failure —
+            // the completion runs even though no reply exists.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                applied = true;
+                (item.complete)(ws, &Err("the foreign-daemon query thread died".into()));
+            }
+        }
+    }
+    ws.tmux_state.pending_foreign_mux_replies = kept;
+    applied
 }
 
 /// Drain: consume the displayed-session resolver's row (QA-015).

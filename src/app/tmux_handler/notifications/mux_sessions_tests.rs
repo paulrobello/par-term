@@ -461,7 +461,12 @@ fn the_picker_renames_and_ends_sessions() {
     let b = rows.iter().find(|r| r.name == "b").unwrap().clone();
 
     ws.handle_mux_session_request(MuxPickerAction::Rename(a, "renamed".to_string()));
-    assert_eq!(daemon_sessions(&shared), vec!["b", "renamed"]);
+    // QA-015: a picker verb against a daemon this window is not attached
+    // to runs on its own thread, the drain applying the completion — the
+    // rename lands asynchronously, so pump instead of asserting inline.
+    pump(&mut ws, "the rename lands", |_| {
+        daemon_sessions(&shared) == vec!["b", "renamed"]
+    });
 
     ws.handle_mux_session_request(MuxPickerAction::Kill(b));
     wait_until("b ends", || daemon_sessions(&shared) == vec!["renamed"]);

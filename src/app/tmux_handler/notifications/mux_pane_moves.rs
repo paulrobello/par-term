@@ -83,6 +83,44 @@ impl WindowState {
         }
     }
 
+    /// [`Self::queue_deferred_mux_command`] for the checked form (QA-015):
+    /// the worker discriminates the reply (`%end` vs `%error`) and the
+    /// drain hands the verdict to `complete` — the shape `adopt-pane`
+    /// needs to decide accepted vs rejected. Refusal runs the completion
+    /// with a synthetic error, the same surface-the-failure contract.
+    pub(crate) fn queue_deferred_mux_command_checked(
+        &mut self,
+        command: impl Into<String>,
+        complete: impl FnOnce(&mut WindowState, &std::io::Result<(Vec<String>, bool)>) + Send + 'static,
+    ) {
+        let command = command.into();
+        if self.tmux_state.transport.is_none() {
+            return;
+        }
+        let refusal = {
+            let transport = self.tmux_state.transport.as_ref().unwrap_or_else(|| {
+                unreachable!("presence checked above");
+            });
+            transport
+                .submit_job(MuxJob::CheckedQuery {
+                    command: command.clone(),
+                    complete: Box::new(complete),
+                })
+                .err()
+        };
+        match refusal {
+            None => self.tmux_state.mux_queries_in_flight += 1,
+            Some(MuxJob::CheckedQuery { complete, .. }) => {
+                log::warn!("par-mux: send worker refused {command:?} — surfacing the failure");
+                let failure = Err(std::io::Error::other("mux send worker refused the command"));
+                complete(self, &failure);
+            }
+            Some(_) => {
+                unreachable!("queue_deferred_mux_command_checked submits only CheckedQuery jobs")
+            }
+        }
+    }
+
     /// Apply every finished [`MuxJob`]. Runs at the top of the mux drain,
     /// before its quiet-daemon early return, so results land even when the
     /// daemon sends nothing else.
@@ -132,6 +170,19 @@ impl WindowState {
                     // the connection) belongs to the dead session.
                     if self.tmux_state.transport.is_some() {
                         crate::debug_trace!("MUX", "deferred reply for {command:?} landed");
+                        complete(self, &result);
+                    }
+                }
+                MuxJobResult::CheckedReply {
+                    command,
+                    complete,
+                    result,
+                } => {
+                    self.tmux_state.mux_queries_in_flight =
+                        self.tmux_state.mux_queries_in_flight.saturating_sub(1);
+                    // Same dead-session guard as Reply (QA-015).
+                    if self.tmux_state.transport.is_some() {
+                        crate::debug_trace!("MUX", "deferred checked reply for {command:?} landed");
                         complete(self, &result);
                     }
                 }

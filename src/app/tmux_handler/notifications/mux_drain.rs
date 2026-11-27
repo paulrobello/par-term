@@ -229,7 +229,8 @@ impl WindowState {
         let paste_sent = self.tick_pending_mux_paste()
             | self.apply_mux_job_results()
             | self.collect_agent_roster()
-            | super::mux_deferred::collect_mux_session_follow(self);
+            | super::mux_deferred::collect_mux_session_follow(self)
+            | super::mux_deferred::collect_foreign_mux_replies(self);
         // A deferred completion ended the view (the gone-session probe's
         // verdict): stop here, the inline verdict path returned mid-drain —
         // the rest of this batch belongs to the session that just ended.

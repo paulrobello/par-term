@@ -241,12 +241,13 @@ impl WindowState {
         self.request_redraw();
     }
 
-    /// Queue `command` against the daemon at `socket`/`daemon` on this
-    /// window's attached transport (QA-015); a foreign daemon keeps the
-    /// short-lived inline connect — a picker action against a daemon this
-    /// window is not attached to, never the attached connection's queue.
-    /// `complete` receives the mapped result: an `%error` body is the
-    /// error string, anything else the reply body.
+    /// Queue `command` against the daemon at `socket`/`daemon` (QA-015):
+    /// ours runs on the attached transport's send worker; a foreign daemon
+    /// (a picker action against a daemon this window is not attached to,
+    /// never the attached connection's queue) runs its fresh `connect`+
+    /// `send` on its own thread, the drain applying the completion when
+    /// the mapped reply lands. `complete` receives the mapped result: an
+    /// `%error` body is the error string, anything else the reply body.
     fn send_to_daemon_deferred(
         &mut self,
         socket: &Path,
@@ -257,9 +258,7 @@ impl WindowState {
         let ours = self.tmux_state.transport.is_some()
             && self.tmux_state.mux_daemon.as_deref() == Some(daemon);
         if !ours {
-            let reply =
-                par_term_mux::MuxSessionClient::connect(socket).and_then(|mut c| c.send(&command));
-            complete(self, &map_daemon_reply(&reply));
+            super::mux_deferred::queue_foreign_daemon_command(self, socket, command, complete);
             return;
         }
         self.queue_deferred_mux_command(command, move |ws, result| {
@@ -683,7 +682,9 @@ impl WindowState {
 
 /// The `send_to_daemon_deferred` reply mapping: an `%error` body is the
 /// failure string, anything else is success.
-fn map_daemon_reply(reply: &std::io::Result<Vec<String>>) -> Result<Vec<String>, String> {
+pub(super) fn map_daemon_reply(
+    reply: &std::io::Result<Vec<String>>,
+) -> Result<Vec<String>, String> {
     match reply {
         Ok(body) if body.iter().any(|l| l.starts_with("%error")) => Err(body.join(" ")),
         Ok(body) => Ok(body.clone()),

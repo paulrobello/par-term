@@ -10,7 +10,9 @@
 //! (built by concatenation, so the echoed command line itself cannot
 //! match).
 
-use super::mux_test_seams::{DAEMON_DEADLINE, SettledSend, attached_window_with_tabs, wait_until};
+use super::mux_test_seams::{
+    DAEMON_DEADLINE, SettledSend, attached_window_with_tabs, quiesce, wait_until,
+};
 use crate::app::window_state::WindowState;
 
 /// Paint the claude idle OSC 2 title on daemon pane %0 and prove the paint
@@ -91,14 +93,18 @@ fn adopt_via_the_app_action_lands_in_the_roster() {
 }
 
 /// Criterion 3: the daemon's refusal for a kind without scrape patterns
-/// reaches the user as the persistent mux error toast slot.
+/// reaches the user as the persistent mux error toast slot. QA-015: the
+/// adopt query runs on the send worker, so the test pumps the drain and
+/// asserts on the queued-then-refused shape — the call returns whether
+/// the query was queued, not the daemon's verdict.
 #[test]
 fn adopt_refusal_for_a_kind_without_patterns_reaches_the_error_slot() {
     let (mut ws, _path) = attached_window_with_tabs("p4-adopt-refuse", 1);
     assert!(
-        !ws.adopt_pane_agent("zeta-agent"),
-        "the daemon refuses a kind without scrape patterns"
+        ws.adopt_pane_agent("zeta-agent"),
+        "the refusal query is queued"
     );
+    quiesce(&mut ws);
     assert!(
         ws.tmux_state
             .mux_last_error

@@ -96,21 +96,6 @@ fn query(ws: &WindowState, command: &str) -> Vec<String> {
         .expect("daemon query")
 }
 
-/// Drain the worker of the seed job this test queued straight on the
-/// transport. A test-submitted job registers none of the app-side
-/// in-flight bookkeeping [`quiesce`] waits on (only app-driven seeds do,
-/// via queue_mux_pane_seeds), so quiesce alone would exit without
-/// pumping and its barrier would trip on this job's leftover result —
-/// plus whatever app-queued results (a window discovery, the seeds its
-/// application cascades) sit around it in the FIFO. Registering the
-/// already-queued seed here puts the whole cascade through quiesce's
-/// real drain: pump until the bookkeeping clears, then the barrier
-/// proves the worker idle.
-fn register_test_seed_and_quiesce(ws: &mut WindowState, pane: u64) {
-    *ws.tmux_state.mux_seeds_in_flight.entry(pane).or_default() += 1;
-    quiesce(ws);
-}
-
 fn daemon_pane_count(ws: &WindowState) -> usize {
     query(ws, "list-panes")
         .iter()
@@ -168,6 +153,10 @@ fn closing_an_attached_pane_running_a_job_asks_first() {
         send(&ws, &format!("send-keys -t %{target} Enter"));
         quiesce(&mut ws);
         assert!(!ws.close_focused_pane());
+        // The deferred check's verdict lands through the drain: idle (no
+        // `cmd=` token to read), so the close proceeds — nothing asked,
+        // nothing held.
+        quiesce(&mut ws);
         assert!(!ws.overlay_ui.close_confirmation_ui.is_visible());
         wait_for_pane_count(&mut ws, 1, "unconfirmed close never killed the pane");
         let _ = std::fs::remove_file(&path);
@@ -181,14 +170,15 @@ fn closing_an_attached_pane_running_a_job_asks_first() {
     send(&ws, &format!("send-keys -t %{target} Enter"));
     wait_for_foreground(&ws, target, "sleep");
 
-    // The confirmed close sends `kill-pane` inline, which fails fast while
-    // the send worker is busy; settle the worker so the kill reaches the
-    // daemon.
-    quiesce(&mut ws);
+    // The close check is deferred (QA-015): parking it queues the
+    // pane-info probe on the send worker, and the drain applies the
+    // verdict — quiesce pumps both. The later confirmed kill rides the
+    // same worker, already settled by the pump.
     assert!(
         !ws.close_focused_pane(),
         "the close must wait for the dialog"
     );
+    quiesce(&mut ws);
     assert!(
         ws.overlay_ui.close_confirmation_ui.is_visible(),
         "a running foreground job must raise the confirmation"
@@ -302,13 +292,23 @@ fn relay_bytes(from: &Stream, to: &Stream) {
     }
 }
 
-/// How long a stalled command is held: past the transport's inline wait
-/// (250 ms) and the running-job check's own budget (1 s), short of the
-/// core client's 10 s reply timeout (the held command must still
-/// complete). The `took < STALL / 2` bounds then keep ~3 s of margin over
-/// that budget, so scheduler noise on a loaded machine cannot read as
-/// "waited out the stall".
+/// How long a stalled command is held in the slow-command tests: short of
+/// the core client's 10 s reply timeout, so the held command still
+/// completes and a check queued behind it eventually gets a REAL verdict.
+/// The `took < STALL / 2` bounds assert the close only PARKS the deferred
+/// check (QA-015) — they keep ~3 s of margin over that budget, so
+/// scheduler noise on a loaded machine cannot read as "waited out the
+/// stall". The fail-closed tests hold the check's own `pane-info` past
+/// the reply timeout instead (STALL plus a margin), so no verdict ever
+/// exists.
 const STALL: Duration = Duration::from_secs(8);
+
+/// How far past the core client's 10 s reply budget the fail-closed tests
+/// hold the check's `pane-info`: the worker's send times out first, the
+/// verdict cannot be obtained, and the unverified dialog must hold the
+/// close. Four seconds of margin over the timeout, so scheduler noise
+/// cannot deliver the reply before the budget runs out.
+const PAST_REPLY_BUDGET: Duration = Duration::from_secs(12);
 
 /// A window attached THROUGH a [`StallProxy`] to an in-process daemon, two
 /// panes mapped, the focused one running `sleep 100` as the daemon sees it.
@@ -363,18 +363,27 @@ fn a_slow_in_flight_daemon_command_does_not_skip_the_job_confirmation() {
     );
     let took = started.elapsed();
     assert!(
+        took < STALL / 2,
+        "parking the close check blocked the event loop ({took:?})"
+    );
+    assert!(
+        !ws.overlay_ui.close_confirmation_ui.is_visible(),
+        "the verdict is pending: no dialog before the drain lands it"
+    );
+    // Register the test-submitted seed BEFORE the quiesce that consumes
+    // its result: the app-side bookkeeping the drain decrements must know
+    // about it, or the counter never clears.
+    *ws.tmux_state.mux_seeds_in_flight.entry(0).or_default() += 1;
+    // The drain waits out the held seed command ahead of the check's
+    // probe in the worker queue, then lands the verdict — the close never
+    // waited for any of it.
+    quiesce(&mut ws);
+    assert!(
         ws.overlay_ui.close_confirmation_ui.is_visible(),
         "a running job behind a slow in-flight command must still raise the confirmation"
     );
     assert_eq!(ws.overlay_ui.close_confirmation_ui.command_name(), "sleep");
-    assert!(
-        took < STALL / 2,
-        "the close check waited out the in-flight command ({took:?})"
-    );
 
-    // Wait out the held seed job by draining it (not an estimated stall
-    // end); quiesce cannot see a job the test queued itself.
-    register_test_seed_and_quiesce(&mut ws, 0);
     assert_eq!(
         daemon_pane_count(&ws),
         2,
@@ -401,7 +410,10 @@ fn a_job_check_the_daemon_cannot_answer_in_time_holds_the_close() {
 
     // Settle queued jobs first, so the held `pane-info` is the close check's.
     quiesce(&mut ws);
-    proxy.arm(&format!("pane-info -t %{target}"), STALL);
+    // Hold the check's own probe past the core client's 10 s reply budget:
+    // no verdict can be obtained, and the fail-closed dialog is what
+    // holds the close.
+    proxy.arm(&format!("pane-info -t %{target}"), PAST_REPLY_BUDGET);
     let stalled_at = Instant::now();
     assert!(
         !ws.close_focused_pane(),
@@ -410,15 +422,26 @@ fn a_job_check_the_daemon_cannot_answer_in_time_holds_the_close() {
     let took = stalled_at.elapsed();
     assert!(
         took < STALL / 2,
-        "the close blocked the event loop on an unanswered check ({took:?})"
+        "parking the close check blocked the event loop ({took:?})"
     );
+    assert!(
+        !ws.overlay_ui.close_confirmation_ui.is_visible(),
+        "the verdict is pending: the unverified dialog waits for it"
+    );
+
+    // The worker's reply budget runs out against the held probe: no
+    // verdict exists to wait for, and the check fails CLOSED — the
+    // unverified dialog holds the close, and nothing is killed.
+    quiesce(&mut ws);
     assert!(
         ws.overlay_ui.close_confirmation_ui.is_visible(),
         "a check that could not answer must hold the close for confirmation"
     );
-
-    // Wait for the actual job/worker completion, not an estimated stall end.
-    quiesce(&mut ws);
+    assert_eq!(
+        ws.overlay_ui.close_confirmation_ui.command_name(),
+        "",
+        "the dialog is the fail-closed unverified one, not a named job"
+    );
     assert_eq!(
         daemon_pane_count(&ws),
         2,
@@ -566,18 +589,27 @@ fn closing_an_attached_tab_with_a_daemon_job_asks_first_past_a_slow_command() {
     assert!(!ws.close_current_tab(), "the close must not end the window");
     let took = started.elapsed();
     assert!(
+        took < STALL / 2,
+        "parking the tab close check blocked the event loop ({took:?})"
+    );
+    assert!(
+        !ws.overlay_ui.close_confirmation_ui.is_visible(),
+        "the verdict is pending: no dialog before the drain lands it"
+    );
+    // Register the test-submitted seed BEFORE the quiesce that consumes
+    // its result: the app-side bookkeeping the drain decrements must know
+    // about it, or the counter never clears.
+    *ws.tmux_state.mux_seeds_in_flight.entry(0).or_default() += 1;
+    // The drain waits out the held seed command ahead of the check's
+    // probes in the worker queue, then lands the verdict — the close
+    // never waited for any of it.
+    quiesce(&mut ws);
+    assert!(
         ws.overlay_ui.close_confirmation_ui.is_visible(),
         "a daemon job in the tab must raise the confirmation"
     );
     assert_eq!(ws.overlay_ui.close_confirmation_ui.command_name(), "sleep");
-    assert!(
-        took < STALL / 2,
-        "the close check waited out the in-flight command ({took:?})"
-    );
 
-    // Wait out the held seed job by draining it (not an estimated stall
-    // end); quiesce cannot see a job the test queued itself.
-    register_test_seed_and_quiesce(&mut ws, 0);
     assert_eq!(
         daemon_window_count(&ws),
         2,
@@ -599,21 +631,35 @@ fn a_tab_job_check_the_daemon_cannot_answer_in_time_holds_the_close() {
         return;
     };
 
-    proxy.arm("pane-info", STALL);
+    // Hold the tab check's first probe past the core client's 10 s reply
+    // budget: no verdict can be obtained, and the fail-closed dialog is
+    // what holds the close.
+    proxy.arm("pane-info", PAST_REPLY_BUDGET);
     let stalled_at = Instant::now();
     assert!(!ws.close_current_tab(), "the close must not end the window");
     let took = stalled_at.elapsed();
     assert!(
         took < STALL / 2,
-        "the close blocked the event loop on an unanswered check ({took:?})"
+        "parking the tab close check blocked the event loop ({took:?})"
     );
+    assert!(
+        !ws.overlay_ui.close_confirmation_ui.is_visible(),
+        "the verdict is pending: the unverified dialog waits for it"
+    );
+
+    // The worker's reply budget runs out against the held probe: the
+    // check fails CLOSED — the unverified dialog holds the close, and
+    // nothing is killed.
+    quiesce(&mut ws);
     assert!(
         ws.overlay_ui.close_confirmation_ui.is_visible(),
         "a check that could not answer must hold the close for confirmation"
     );
-
-    // Wait for the actual job/worker completion, not an estimated stall end.
-    quiesce(&mut ws);
+    assert_eq!(
+        ws.overlay_ui.close_confirmation_ui.command_name(),
+        "",
+        "the dialog is the fail-closed unverified one, not a named job"
+    );
     assert_eq!(
         daemon_window_count(&ws),
         2,
@@ -646,6 +692,8 @@ fn confirming_a_job_on_the_last_attached_tab_still_asks_about_the_session() {
         !ws.close_current_tab(),
         "the close must wait for the dialog"
     );
+    // The deferred check's verdict lands through the drain (QA-015).
+    quiesce(&mut ws);
     assert!(
         ws.overlay_ui.close_confirmation_ui.is_visible(),
         "the job is asked about first"

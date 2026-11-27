@@ -28,18 +28,6 @@ pub(crate) trait TmuxTransport {
     );
     /// Run one control-mode command, returning the reply block body.
     fn send_command(&self, command: &str) -> std::io::Result<Vec<String>>;
-    /// Run one read-only query, returning within `budget` (a `TimedOut`
-    /// error past it) whatever command is already in flight. The default
-    /// is [`TmuxTransport::send_command`]; the par-mux transport asks on a
-    /// connection of its own, since replies on the attached one arrive in
-    /// order behind any slow command already sent.
-    fn query_bounded(
-        &self,
-        command: &str,
-        _budget: std::time::Duration,
-    ) -> std::io::Result<Vec<String>> {
-        self.send_command(command)
-    }
     /// Fire-and-forget form of [`TmuxTransport::send_command`] for
     /// commands whose reply the caller never reads (keystrokes, size
     /// pushes, pastes). The default runs the synchronous call; the par-mux
@@ -61,19 +49,6 @@ pub(crate) trait TmuxTransport {
         let (tx, rx) = std::sync::mpsc::channel();
         let _ = tx.send(self.send_command(command));
         Ok(rx)
-    }
-    /// Run one par-mux command whose ok reply carries a body (adopt-pane's
-    /// classification): the body plus the reply's ok (`%end`) vs error
-    /// (`%error`) close — the split `send_command`'s empty-body-means-ok
-    /// convention cannot express. The default is the honest "unsupported":
-    /// the tmux gateway never asks (a gateway pane is never a daemon pane
-    /// in `tmux_pane_owners`, so the caller refuses before sending).
-    #[cfg(feature = "mux")]
-    fn send_command_checked(&self, _command: &str) -> std::io::Result<(Vec<String>, bool)> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "send_command_checked requires the par-mux transport",
-        ))
     }
     /// A daemon-liveness transition to surface as a toast: `Some(message)`
     /// when the daemon just became unresponsive (or just recovered);
@@ -132,6 +107,61 @@ pub(crate) enum MuxJob {
         command: String,
         complete: DeferredMuxCompletion,
     },
+    /// One reply-needing command whose reply the worker also discriminates
+    /// (`%end` vs `%error`, QA-015): the checked form `adopt-pane` needs.
+    /// Same off-loop contract as [`MuxJob::Query`].
+    CheckedQuery {
+        command: String,
+        complete: CheckedMuxCompletion,
+    },
+}
+
+/// A [`MuxJob::CheckedQuery`] completion: the reply body plus its ok
+/// (`%end`) vs error (`%error`) close, applied on the event loop.
+pub(crate) type CheckedMuxCompletion = Box<
+    dyn FnOnce(&mut crate::app::window_state::WindowState, &std::io::Result<(Vec<String>, bool)>)
+        + Send,
+>;
+
+/// The close-confirmation target a deferred running-job check (QA-015)
+/// parked: the dialog (or the confirmed close) its verdict lands on.
+#[cfg(feature = "mux")]
+pub(crate) enum MuxCloseCheckTarget {
+    /// The focused pane's close (`Cmd+Shift+W` shape).
+    Pane {
+        tab_id: crate::tab::TabId,
+        pane_id: crate::pane::PaneId,
+        tab_title: String,
+    },
+    /// The active tab's close (`Cmd+W` shape).
+    Tab,
+}
+
+/// A parked deferred running-job check (QA-015): the panes still to ask
+/// (one `pane-info` query each, chained through the drain), the first
+/// foreground job found, and the target the verdict lands on.
+#[cfg(feature = "mux")]
+pub(crate) struct MuxCloseCheckPending {
+    pub(crate) target: MuxCloseCheckTarget,
+    pub(crate) remaining: std::collections::VecDeque<u64>,
+    pub(crate) found: Option<String>,
+}
+
+/// A foreign-daemon picker verb's completion: the mapped reply (an
+/// `%error` body is the error string, anything else the reply body),
+/// applied on the event loop.
+#[cfg(feature = "mux")]
+pub(crate) type ForeignMuxCompletion = Box<
+    dyn FnOnce(&mut crate::app::window_state::WindowState, &Result<Vec<String>, String>) + Send,
+>;
+
+/// One deferred foreign-daemon picker-verb reply (QA-015): the mapped
+/// `connect`+`send` result and the completion that applies it on
+/// the event loop.
+#[cfg(feature = "mux")]
+pub(crate) struct PendingForeignMuxReply {
+    pub(crate) reply: std::sync::mpsc::Receiver<Result<Vec<String>, String>>,
+    pub(crate) complete: ForeignMuxCompletion,
 }
 
 /// Why an unattached window began the default-session attach behind the
@@ -183,6 +213,13 @@ pub(crate) enum MuxJobResult {
         command: String,
         complete: DeferredMuxCompletion,
         result: std::io::Result<Vec<String>>,
+    },
+    /// A deferred checked query's discriminated reply (QA-015): the body
+    /// plus its ok (`%end`) vs error (`%error`) close.
+    CheckedReply {
+        command: String,
+        complete: CheckedMuxCompletion,
+        result: std::io::Result<(Vec<String>, bool)>,
     },
 }
 
@@ -368,6 +405,20 @@ pub(crate) struct TmuxState {
     #[cfg(feature = "mux")]
     pub(crate) pending_mux_follow_row:
         Option<std::sync::mpsc::Receiver<Option<crate::session_picker_mux::MuxSessionRow>>>,
+    /// Deferred picker-verb replies to a FOREIGN daemon (QA-015): one
+    /// entry per verb, the connect+send run on its own thread (a fresh
+    /// connection can wait out a slow daemon, so it never runs on the
+    /// event loop), the drain applies the mapped completions.
+    #[cfg(feature = "mux")]
+    pub(crate) pending_foreign_mux_replies: Vec<PendingForeignMuxReply>,
+    /// The deferred running-job close check (QA-015): parked while its
+    /// per-pane `pane-info` queries ride the send worker, the verdict
+    /// landing from the drain.
+    /// The deferred running-job close check (QA-015): parked while its
+    /// per-pane `pane-info` queries ride the send worker, the verdict
+    /// landing from the drain.
+    #[cfg(feature = "mux")]
+    pub(crate) mux_close_check: Option<MuxCloseCheckPending>,
     /// Set when a deferred completion ended the mux view (the gone-session
     /// probe's verdict): the drain stops processing the rest of its batch —
     /// the early return the inline verdict path performed mid-drain.
@@ -529,6 +580,10 @@ impl TmuxState {
             #[cfg(feature = "mux")]
             pending_mux_follow_row: None,
             #[cfg(feature = "mux")]
+            pending_foreign_mux_replies: Vec::new(),
+            #[cfg(feature = "mux")]
+            mux_close_check: None,
+            #[cfg(feature = "mux")]
             mux_deferred_view_end: false,
             #[cfg(feature = "mux")]
             agent_roster: super::notifications::agent_roster::AgentRoster::new(),
@@ -580,6 +635,8 @@ impl TmuxState {
         self.mux_discoveries_in_flight = 0;
         self.mux_queries_in_flight = 0;
         self.pending_mux_follow_row = None;
+        self.pending_foreign_mux_replies.clear();
+        self.mux_close_check = None;
         self.pending_agent_roster = None;
         self.mux_mode_probes_in_flight = 0;
         self.mux_deferred_view_end = false;
@@ -595,6 +652,7 @@ impl TmuxState {
                 || self.mux_mode_probes_in_flight > 0
                 || self.mux_queries_in_flight > 0
                 || self.pending_mux_follow_row.is_some()
+                || !self.pending_foreign_mux_replies.is_empty()
                 || self.pending_agent_roster.is_some())
     }
 

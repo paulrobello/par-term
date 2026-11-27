@@ -68,6 +68,11 @@ impl PaneContextMenuUI {
         self.pane.is_some()
     }
 
+    /// The pane the menu is open for, when it is open.
+    pub(crate) fn open_pane(&self) -> Option<crate::pane::PaneId> {
+        self.pane
+    }
+
     /// Show the viewer-count row for a mux pane; call right after
     /// [`Self::open`] with what the pane-info probe returned.
     #[cfg_attr(not(feature = "mux"), allow(dead_code))]

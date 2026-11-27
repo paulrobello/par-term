@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::super::window_state::WindowState;
+use crate::app::tmux_handler::tmux_state::{MuxCloseCheckPending, MuxCloseCheckTarget};
 
 impl WindowState {
     /// Shared implementation for trigger- and keyboard-initiated pane splits.
@@ -380,99 +381,66 @@ impl WindowState {
         self.close_focused_pane_immediately()
     }
 
-    /// Whether the focused attached (par-mux) pane runs a foreground job
-    /// that should hold a close for confirmation.
-    #[cfg(feature = "mux")]
-    fn check_mux_pane_running_job(&self) -> MuxJobCheck {
-        match self.focused_mux_pane_from_native() {
-            Some(pane) => self.check_mux_panes_running_job(&[pane]),
-            None => MuxJobCheck::Idle,
-        }
-    }
-
-    /// Whether any of `panes` (attached par-mux panes) runs a foreground
-    /// job that should hold a close for confirmation.
-    ///
-    /// The job runs daemon-side, so the local hidden shell cannot answer:
-    /// this asks the daemon (`pane-info`, foreground command name) and
-    /// applies the same `jobs_to_ignore` list as the local check. The
-    /// queries share one [`MUX_JOB_CHECK_BUDGET`] and do not queue behind a
-    /// slow command already in flight on the attached connection. A daemon
-    /// that ANSWERED without evidence of a job (an `%error` reply from a
-    /// daemon without `pane-info`, a reply without the `cmd=` token) is
-    /// `Idle`; one that could not be asked in time is `Unanswered`.
-    #[cfg(feature = "mux")]
-    pub(super) fn check_mux_panes_running_job(&self, panes: &[u64]) -> MuxJobCheck {
-        let Some(transport) = self.tmux_state.transport.as_ref() else {
-            return MuxJobCheck::Idle;
-        };
-        let deadline = std::time::Instant::now() + MUX_JOB_CHECK_BUDGET;
-        for &pane in panes {
-            let budget = deadline.saturating_duration_since(std::time::Instant::now());
-            let reply = match transport.query_bounded(&format!("pane-info -t %{pane}"), budget) {
-                Ok(reply) => reply,
-                Err(e) => {
-                    log::warn!("par-mux pane-info failed, confirming close unverified: {e}");
-                    return MuxJobCheck::Unanswered;
-                }
-            };
-            if let Some(job) =
-                par_term_mux::pane_foreground_command(&reply, pane).and_then(|name| {
-                    mux_foreground_job(&name, &self.config.load().shell.jobs_to_ignore)
-                })
-            {
-                return MuxJobCheck::Job(job);
-            }
-        }
-        MuxJobCheck::Idle
-    }
-
     /// The right-clicked pane's pane-info presence tail, for the pane
     /// context menu's viewer-count row. The right-click focuses the pane
     /// under the pointer before the menu opens, so the focused pane IS the
     /// menu's pane; the mapping to the daemon pane is the same one input
-    /// routing uses. `None` for a local pane, when the daemon missed the
-    /// budget, or when it predates the presence tail — the menu then opens
-    /// without the row. `cpu_ms`, parsed but not surfaced in the menu,
-    /// lands in the debug log here (the metric's debug surface).
+    /// routing uses. The query is queued (QA-015): the menu opens without
+    /// the row, and the drain fills it when the reply lands — the event
+    /// loop never waits on the daemon for it. A reply whose menu has
+    /// meanwhile closed (or moved to another pane) is dropped. `cpu_ms`,
+    /// parsed but not surfaced in the menu, lands in the debug log here
+    /// (the metric's debug surface).
     #[cfg(feature = "mux")]
-    pub(crate) fn mux_menu_pane_presence(
-        &self,
-        pane_id: crate::pane::PaneId,
-    ) -> Option<par_term_mux::PanePresence> {
-        let tab = self.tab_manager.active_tab()?;
-        let pane = tab.pane_manager()?.focused_pane()?;
+    pub(crate) fn mux_menu_pane_presence(&mut self, pane_id: crate::pane::PaneId) {
+        let tab = match self.tab_manager.active_tab() {
+            Some(tab) => tab,
+            None => return,
+        };
+        let pane = match tab.pane_manager().and_then(|pm| pm.focused_pane()) {
+            Some(pane) => pane,
+            None => return,
+        };
         if pane.id != pane_id {
-            return None;
+            return;
         }
-        let mux_pane = self.tmux_state.tmux_pane_in_tab(tab.id, pane.id)?;
-        let transport = self.tmux_state.transport.as_ref()?;
-        let reply = transport
-            .query_bounded(
-                &format!("pane-info -t %{mux_pane}"),
-                MUX_MENU_PRESENCE_BUDGET,
-            )
-            .ok()?;
-        let presence = par_term_mux::pane_presence(&reply, mux_pane)?;
-        if let Some(cpu_ms) = presence.cpu_ms {
-            crate::debug_info!("MUX", "pane-info %{mux_pane}: cpu_ms={cpu_ms}ms");
+        let Some(mux_pane) = self.tmux_state.tmux_pane_in_tab(tab.id, pane.id) else {
+            return;
+        };
+        if self.tmux_state.transport.is_none() {
+            return;
         }
-        Some(presence)
+        self.queue_deferred_mux_command(format!("pane-info -t %{mux_pane}"), move |ws, result| {
+            let Ok(reply) = result else {
+                return;
+            };
+            let Some(presence) = par_term_mux::pane_presence(reply, mux_pane) else {
+                return;
+            };
+            if let Some(cpu_ms) = presence.cpu_ms {
+                crate::debug_info!("MUX", "pane-info %{mux_pane}: cpu_ms={cpu_ms}ms");
+            }
+            if ws.overlay_ui.pane_context_menu.open_pane() == Some(pane_id) {
+                ws.overlay_ui
+                    .pane_context_menu
+                    .set_mux_viewers(presence.viewer_count);
+            }
+        });
     }
 
     /// Show the running-job close confirmation for the focused attached
-    /// pane. Returns true when the dialog is now up and the close must wait
-    /// for its answer; false when the close may proceed. A check the daemon
-    /// could not answer fails closed: the dialog opens saying so.
+    /// pane. Returns true when the close is parked on a deferred check
+    /// (QA-015) or a dialog is up; false when the close may proceed. A
+    /// check the daemon could not answer fails closed: the dialog opens
+    /// saying so, from the reply's completion.
     #[cfg(feature = "mux")]
     fn confirm_mux_pane_close(&mut self) -> bool {
         if !self.config.load().shell.confirm_close_running_jobs {
             return false;
         }
-        let check = self.check_mux_pane_running_job();
-        if matches!(check, MuxJobCheck::Idle) {
+        let Some(pane) = self.focused_mux_pane_from_native() else {
             return false;
-        }
+        };
         let Some(tab) = self.tab_manager.active_tab() else {
             return false;
         };
@@ -485,15 +453,15 @@ impl WindowState {
         } else {
             tab.title.clone()
         };
-        let dialog = &mut self.overlay_ui.close_confirmation_ui;
-        match check {
-            MuxJobCheck::Job(command_name) => {
-                dialog.show_for_pane(tab_id, pane_id, &tab_title, &command_name);
-            }
-            _ => dialog.show_for_pane_unverified(tab_id, pane_id, &tab_title),
-        }
-        self.focus_state.needs_redraw = true;
-        self.request_redraw();
+        mux_close_check_begin(
+            self,
+            MuxCloseCheckTarget::Pane {
+                tab_id,
+                pane_id,
+                tab_title,
+            },
+            vec![pane],
+        );
         true
     }
 
@@ -615,28 +583,142 @@ impl WindowState {
     }
 }
 
-/// How long a close waits for the daemon to report its panes' foreground
-/// jobs. It runs on the event loop, so it bounds the stall a hung daemon can
-/// cause; past it the close is held for confirmation rather than skipped.
+/// Park a deferred running-job close check (QA-015): queue the first
+/// pane's `pane-info` on the send worker; the drain chains the rest and
+/// lands the verdict — a dialog naming the job, the fail-closed unverified
+/// dialog when the daemon could not be asked, or the confirmed close when
+/// the daemon reports nothing. The event loop never waits on the daemon
+/// for any of it.
 #[cfg(feature = "mux")]
-const MUX_JOB_CHECK_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+pub(super) fn mux_close_check_begin(
+    ws: &mut WindowState,
+    target: MuxCloseCheckTarget,
+    panes: Vec<u64>,
+) {
+    if ws.tmux_state.mux_close_check.is_some() {
+        // A check is already parked (a close raced its own re-entry, or
+        // pane- and tab-close queued within a frame): its verdict will
+        // land; do not queue a second chain behind it.
+        return;
+    }
+    ws.tmux_state.mux_close_check = Some(MuxCloseCheckPending {
+        target,
+        remaining: panes.into_iter().collect(),
+        found: None,
+    });
+    mux_close_check_next(ws);
+}
 
-/// How long the pane context menu's presence probe may hold the
-/// right-click. A quarter second — shorter than the close-confirm budget,
-/// because a menu opening late is worse than a menu without the viewer
-/// row. Past it the menu opens without the row.
+/// Ask the next parked pane (QA-015). Exhausted without a job, the check
+/// finishes: the close proceeds, confirmation answered by absence.
 #[cfg(feature = "mux")]
-const MUX_MENU_PRESENCE_BUDGET: std::time::Duration = std::time::Duration::from_millis(250);
+fn mux_close_check_next(ws: &mut WindowState) {
+    let Some(pane) = ws
+        .tmux_state
+        .mux_close_check
+        .as_mut()
+        .and_then(|pending| pending.remaining.pop_front())
+    else {
+        let Some(pending) = ws.tmux_state.mux_close_check.take() else {
+            return;
+        };
+        let verdict = match pending.found {
+            Some(job) => MuxCloseCheckVerdict::Dialog(Some(job)),
+            None => MuxCloseCheckVerdict::Proceed,
+        };
+        mux_close_check_finish(ws, pending.target, verdict);
+        return;
+    };
+    ws.queue_deferred_mux_command(format!("pane-info -t %{pane}"), move |ws, result| {
+        mux_close_check_pane_reply(ws, pane, result)
+    });
+}
 
-/// What the daemon said about the closing attached panes' foreground jobs.
+/// One pane's `pane-info` reply landed (QA-015): a daemon-side foreground
+/// job holds the close (the dialog names it); a reply without evidence of
+/// a job (an `%error` from a daemon without `pane-info`, a reply without
+/// the `cmd=` token) asks the next pane; a daemon that could not be asked
+/// fails the check closed (the unverified dialog).
 #[cfg(feature = "mux")]
-pub(super) enum MuxJobCheck {
-    /// No job to protect (or no daemon pane to ask about).
-    Idle,
-    /// This job is running.
-    Job(String),
-    /// The daemon could not be asked in time.
-    Unanswered,
+fn mux_close_check_pane_reply(
+    ws: &mut WindowState,
+    pane: u64,
+    result: &std::io::Result<Vec<String>>,
+) {
+    let Ok(reply) = result else {
+        log::warn!("par-mux pane-info failed, confirming close unverified");
+        if let Some(pending) = ws.tmux_state.mux_close_check.take() {
+            mux_close_check_finish(ws, pending.target, MuxCloseCheckVerdict::Dialog(None));
+        }
+        return;
+    };
+    let job = par_term_mux::pane_foreground_command(reply, pane)
+        .and_then(|name| mux_foreground_job(&name, &ws.config.load().shell.jobs_to_ignore));
+    match job {
+        Some(job) => {
+            if let Some(pending) = ws.tmux_state.mux_close_check.take() {
+                mux_close_check_finish(ws, pending.target, MuxCloseCheckVerdict::Dialog(Some(job)));
+            }
+        }
+        None => mux_close_check_next(ws),
+    }
+}
+
+/// The verdict a finished check lands on its target (QA-015).
+#[cfg(feature = "mux")]
+enum MuxCloseCheckVerdict {
+    /// Hold the close for confirmation; `None` is the fail-closed
+    /// unverified dialog.
+    Dialog(Option<String>),
+    /// The daemon reported nothing: the close proceeds.
+    Proceed,
+}
+
+/// Land a finished check's verdict on its target (QA-015): the dialog the
+/// confirmation flow showed inline, or the confirmed close the sync flow
+/// proceeded to when the daemon reported nothing.
+#[cfg(feature = "mux")]
+fn mux_close_check_finish(
+    ws: &mut WindowState,
+    target: MuxCloseCheckTarget,
+    verdict: MuxCloseCheckVerdict,
+) {
+    match target {
+        MuxCloseCheckTarget::Pane {
+            tab_id,
+            pane_id,
+            tab_title,
+        } => match verdict {
+            MuxCloseCheckVerdict::Dialog(Some(job)) => {
+                ws.overlay_ui
+                    .close_confirmation_ui
+                    .show_for_pane(tab_id, pane_id, &tab_title, &job);
+                ws.focus_state.needs_redraw = true;
+                ws.request_redraw();
+            }
+            MuxCloseCheckVerdict::Dialog(None) => {
+                ws.overlay_ui
+                    .close_confirmation_ui
+                    .show_for_pane_unverified(tab_id, pane_id, &tab_title);
+                ws.focus_state.needs_redraw = true;
+                ws.request_redraw();
+            }
+            MuxCloseCheckVerdict::Proceed => {
+                ws.close_focused_pane_confirmed();
+            }
+        },
+        MuxCloseCheckTarget::Tab => match verdict {
+            MuxCloseCheckVerdict::Dialog(Some(job)) => {
+                ws.show_tab_close_confirmation(Some(&job));
+            }
+            MuxCloseCheckVerdict::Dialog(None) => {
+                ws.show_tab_close_confirmation(None);
+            }
+            MuxCloseCheckVerdict::Proceed => {
+                ws.close_current_tab_confirmed();
+            }
+        },
+    }
 }
 
 /// The job name to confirm a close for, given the daemon's foreground

@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use super::super::window_state::WindowState;
 #[cfg(feature = "mux")]
-use super::pane_ops::MuxJobCheck;
+use super::pane_ops::mux_close_check_begin;
+use crate::app::tmux_handler::tmux_state::MuxCloseCheckTarget;
 
 impl WindowState {
     /// Duplicate current tab
@@ -103,12 +104,9 @@ impl WindowState {
             return false;
         }
         #[cfg(feature = "mux")]
-        if let Some(check) = self.check_mux_tab_running_job() {
-            return match check {
-                MuxJobCheck::Idle => false,
-                MuxJobCheck::Job(name) => self.show_tab_close_confirmation(Some(&name)),
-                MuxJobCheck::Unanswered => self.show_tab_close_confirmation(None),
-            };
+        if let Some(panes) = self.mux_tab_close_check_panes() {
+            mux_close_check_begin(self, MuxCloseCheckTarget::Tab, panes);
+            return true;
         }
         match self.check_current_tab_running_job() {
             Some(name) => self.show_tab_close_confirmation(Some(&name)),
@@ -116,12 +114,12 @@ impl WindowState {
         }
     }
 
-    /// The running-job check for the active tab when it mirrors a par-mux
+    /// The daemon panes of the active tab when it mirrors a par-mux
     /// daemon window, over every daemon pane in it that has not exited (a
     /// held pane has no job, and an all-held tab's close must stay the
     /// plain `kill-window`). `None` for a tab that mirrors no daemon window.
     #[cfg(feature = "mux")]
-    fn check_mux_tab_running_job(&self) -> Option<MuxJobCheck> {
+    fn mux_tab_close_check_panes(&self) -> Option<Vec<u64>> {
         let tab_id = self.tab_manager.active_tab_id()?;
         self.mux_window_for_tab(tab_id)?;
         let mut panes: Vec<u64> = self
@@ -131,13 +129,13 @@ impl WindowState {
             .filter(|pane| !self.tmux_state.mux_exited_panes.contains_key(pane))
             .collect();
         panes.sort_unstable();
-        Some(self.check_mux_panes_running_job(&panes))
+        Some(panes)
     }
 
     /// Open the running-job confirmation for the active tab, naming
     /// `command_name` (`None`: the job could not be checked). Returns true:
     /// the close waits for the answer.
-    fn show_tab_close_confirmation(&mut self, command_name: Option<&str>) -> bool {
+    pub(super) fn show_tab_close_confirmation(&mut self, command_name: Option<&str>) -> bool {
         let Some(tab) = self.tab_manager.active_tab() else {
             return false;
         };
