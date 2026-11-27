@@ -79,8 +79,8 @@ mod jobs;
 
 #[cfg(feature = "mux")]
 pub(crate) use jobs::{
-    MuxCloseCheckPending, MuxCloseCheckTarget, MuxDefaultTabOrigin, MuxJob, MuxJobResult,
-    PaneSeedPayload, PendingForeignMuxReply, PendingMuxPaste, DEFAULT_MUX_SESSION,
+    DEFAULT_MUX_SESSION, MuxCloseCheckPending, MuxCloseCheckTarget, MuxDefaultTabOrigin, MuxJob,
+    MuxJobResult, PaneSeedPayload, PendingForeignMuxReply, PendingMuxPaste,
 };
 
 pub(crate) struct TmuxState {
