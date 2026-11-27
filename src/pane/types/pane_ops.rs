@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::runtime::Runtime;
 
 use crate::config::Config;
-use crate::tab::{build_shell_env, spawn_refresh_task};
+use crate::tab::{build_shell_env, start_refresh_handle, stop_refresh_handle};
 
 use super::pane::Pane;
 
@@ -145,21 +145,20 @@ impl Pane {
         active_fps: u32,
         inactive_fps: u32,
     ) {
-        self.refresh_task = Some(spawn_refresh_task(
+        start_refresh_handle(
+            &mut self.refresh_task,
             &runtime,
             Arc::clone(&self.terminal),
             Arc::clone(&self.is_active),
             window,
             active_fps,
             inactive_fps,
-        ));
+        );
     }
 
     /// Stop the refresh polling task
     pub fn stop_refresh_task(&mut self) {
-        if let Some(handle) = self.refresh_task.take() {
-            handle.abort();
-        }
+        stop_refresh_handle(&mut self.refresh_task);
     }
 
     /// Resize the terminal to match the pane bounds.
