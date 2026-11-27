@@ -2,10 +2,13 @@
 //!
 //! # ARC-011 — Crate Size Note
 //!
-//! The root crate `src/` is ~70,587 lines across ~310 files. This is a compile-time
-//! bottleneck — any change to a single file recompiles the entire crate.
+//! The root crate `src/` is 147,369 lines across 482 files
+//! (measured 2026-11-27). This is a compile-time bottleneck — any change
+//! to a single file recompiles the entire crate.
 //!
-//! Planned decomposition (deferred — multi-sprint effort):
+//! Planned decomposition: owned by board card `01a21e98268075e9be7954a2c66d58c4`
+//! (deferred — multi-sprint effort; this comment mirrors the plan, the card is
+//! the authoritative record):
 //!
 //!   1. Extract `par-term-ui` crate (~15K lines): egui overlay modules
 //!      - ai_inspector/, clipboard_history_ui, close_confirmation_ui,
