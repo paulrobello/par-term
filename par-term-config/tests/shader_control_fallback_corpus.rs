@@ -28,10 +28,9 @@ fn expand_vec2_broadcast(literal: String) -> String {
     if let Some(inner) = literal
         .strip_prefix("vec2(")
         .and_then(|v| v.strip_suffix(')'))
+        && !inner.contains(',')
     {
-        if !inner.contains(',') {
-            return format!("vec2({}, {})", inner, inner);
-        }
+        return format!("vec2({}, {})", inner, inner);
     }
     literal
 }
