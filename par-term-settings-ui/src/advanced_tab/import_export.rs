@@ -26,6 +26,10 @@ pub(crate) fn show_import_export_section(
         true,
         collapsed,
         |ui| {
+            // Apply a completed URL fetch before drawing, so this frame's
+            // widgets already reflect the imported config.
+            poll_url_import(settings, changes_this_frame);
+
             ui.label("Export your current configuration or import settings from a file or URL.");
             ui.add_space(8.0);
 
@@ -104,7 +108,7 @@ pub(crate) fn show_import_export_section(
                     })
                     .inner;
                 if fetch_replace {
-                    import_preferences_from_url(settings, changes_this_frame, ImportMode::Replace);
+                    import_preferences_from_url(settings, ImportMode::Replace);
                 }
 
                 if ui
@@ -114,7 +118,7 @@ pub(crate) fn show_import_export_section(
                     )
                     .clicked()
                 {
-                    import_preferences_from_url(settings, changes_this_frame, ImportMode::Merge);
+                    import_preferences_from_url(settings, ImportMode::Merge);
                 }
             });
 
@@ -155,10 +159,11 @@ const MAX_IMPORT_SIZE_BYTES: u64 = 1_048_576;
 
 /// Wall-clock cap on a preference-import fetch.
 ///
-/// [`import_preferences_from_url`] runs on the winit main thread, so this bounds
-/// how long the whole window can stop redrawing. The shared agent this replaced
-/// set no timeout at all, which made an unresponsive endpoint an indefinite
-/// freeze; 30 s matches the timeout the shader downloader and self-updater use.
+/// The fetch runs on a worker thread (QA-104), so this bounds how long the
+/// "Fetching..." status can persist for an unresponsive endpoint. The shared
+/// agent this replaced set no timeout at all, which made an unresponsive
+/// endpoint an indefinite freeze; 30 s matches the timeout the shader
+/// downloader and self-updater use.
 const IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Build the agent used for preference imports.
@@ -186,7 +191,7 @@ fn import_agent() -> ureq::Agent {
 
 /// Whether to replace or merge when importing preferences.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ImportMode {
+pub(crate) enum ImportMode {
     /// Replace the entire configuration.
     Replace,
     /// Merge non-default values from the imported config.
@@ -268,20 +273,21 @@ fn import_preferences_from_file(
 
 /// Import preferences from a URL.
 ///
-/// # Blocking
-///
-/// The fetch is synchronous and runs on the winit main thread, so the window
-/// stops redrawing for its duration — bounded by [`IMPORT_TIMEOUT`]. Moving it
-/// off-thread needs somewhere to park the in-flight result between frames,
-/// which means a new field on `SettingsUI`; until then the timeout is what
-/// keeps a dead endpoint from hanging the UI indefinitely.
-fn import_preferences_from_url(
-    settings: &mut SettingsUI,
-    changes_this_frame: &mut bool,
-    mode: ImportMode,
-) {
+/// The scheme check runs synchronously (it must fail before anything is
+/// deferred); the network fetch itself runs on a worker thread (QA-104), so
+/// the winit main thread never blocks on the network. The section polls the
+/// result via [`poll_url_import`] and applies it on completion. One fetch
+/// runs at a time.
+fn import_preferences_from_url(settings: &mut SettingsUI, mode: ImportMode) {
     let url = settings.advanced_tab.temp_import_url.trim().to_string();
     if url.is_empty() {
+        return;
+    }
+    if settings
+        .advanced_tab
+        .import_fetch_receiver
+        .is_some()
+    {
         return;
     }
 
@@ -301,35 +307,63 @@ fn import_preferences_from_url(
         return;
     }
 
-    let agent = import_agent();
-    match agent.get(&url).call() {
-        // SEC-020: cap the response so a hostile or broken endpoint cannot
-        // stream an unbounded body into memory.
-        Ok(mut response) => match response
-            .body_mut()
-            .with_config()
-            .limit(MAX_IMPORT_SIZE_BYTES)
-            .read_to_string()
-        {
-            Ok(body) => {
-                apply_imported_config(settings, changes_this_frame, &body, mode);
-            }
-            Err(e) => {
-                set_import_export_status(
-                    settings,
+    let (tx, rx) = std::sync::mpsc::channel();
+    settings.advanced_tab.import_fetch_receiver = Some(rx);
+    set_import_export_status(
+        settings,
+        format!("Fetching preferences from {url}..."),
+        false,
+    );
+
+    // The agent construction is moved into the worker: ureq agent construction
+    // can touch the platform TLS store, so it must not run on the UI thread.
+    std::thread::spawn(move || {
+        let agent = import_agent();
+        let result = match agent.get(&url).call() {
+            // SEC-020: cap the response so a hostile or broken endpoint cannot
+            // stream an unbounded body into memory.
+            Ok(mut response) => response
+                .body_mut()
+                .with_config()
+                .limit(MAX_IMPORT_SIZE_BYTES)
+                .read_to_string()
+                .map_err(|e| {
+                    log::error!("Failed to read URL response body: {}", e);
                     format!(
                         "Failed to read response (limit {} bytes): {}",
                         MAX_IMPORT_SIZE_BYTES, e
-                    ),
-                    true,
-                );
-                log::error!("Failed to read URL response body: {}", e);
+                    )
+                }),
+            Err(e) => {
+                log::error!("Failed to fetch preferences from URL: {}", e);
+                Err(format!("Fetching failed: {}", e))
             }
-        },
-        Err(e) => {
-            set_import_export_status(settings, format!("Failed to fetch URL: {}", e), true);
-            log::error!("Failed to fetch preferences from URL: {}", e);
-        }
+        };
+        let _ = tx.send((mode, result));
+    });
+}
+
+/// Poll the in-flight URL fetch started by [`import_preferences_from_url`]
+/// and apply the fetched configuration when it completes (QA-104).
+///
+/// Runs on the winit main thread each frame the Import/Export section draws;
+/// the network never touches that thread. When the settings window is closed
+/// while a fetch is in flight, the receiver survives in
+/// [`crate::advanced_tab::AdvancedTabState`] and the result applies on the
+/// next frame the section draws.
+fn poll_url_import(settings: &mut SettingsUI, changes_this_frame: &mut bool) {
+    let outcome = settings
+        .advanced_tab
+        .import_fetch_receiver
+        .as_ref()
+        .and_then(|receiver| receiver.try_recv().ok());
+    let Some((mode, result)) = outcome else {
+        return;
+    };
+    settings.advanced_tab.import_fetch_receiver = None;
+    match result {
+        Ok(body) => apply_imported_config(settings, changes_this_frame, &body, mode),
+        Err(message) => set_import_export_status(settings, message, true),
     }
 }
 
@@ -442,9 +476,8 @@ mod tests {
     fn scheme_rejection_shows_an_error_banner() {
         let mut settings = SettingsUI::new_for_tests(Config::default());
         settings.advanced_tab.temp_import_url = "http://example.com/c.yaml".to_string();
-        let mut changed = false;
 
-        import_preferences_from_url(&mut settings, &mut changed, ImportMode::Merge);
+        import_preferences_from_url(&mut settings, ImportMode::Merge);
 
         assert_eq!(settings.banner().map(|b| b.kind), Some(BannerKind::Error));
     }
