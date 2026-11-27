@@ -221,6 +221,13 @@ impl Renderer {
             divider_settings,
         } = p;
 
+        // Free-on-clear (card 01a21eed): release textures the core no longer
+        // reports before this frame's uploads, so a purge (ESC[3J, clear,
+        // scroll-out, kitty delete) frees GPU memory the frame it happens
+        // instead of holding textures until LRU pressure.
+        let live = super::graphics::pane_graphics_live_ids(panes);
+        self.graphics_renderer.retain_only(&live);
+
         let has_custom_shader = self.custom_shader_renderer.is_some();
         // Only use cursor shader if it's enabled and not disabled for alt screen
         let use_cursor_shader =

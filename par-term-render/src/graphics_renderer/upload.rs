@@ -4,6 +4,7 @@
 //! cache and the GPU upload path that populates it.
 
 use crate::error::RenderError;
+use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 use wgpu::*;
@@ -336,6 +337,40 @@ impl super::GraphicsRenderer {
 
         Ok(())
     }
+
+    /// Drop cached textures whose ids the core no longer reports (free-on-clear).
+    ///
+    /// `live_ids` is the union of graphic ids across every pane gathered this
+    /// frame (`Renderer::retain_pane_graphics`). The core drops graphics on
+    /// ESC[3J / clear / scroll-out / kitty delete and the snapshot lists simply
+    /// stop carrying those ids — there is no removal event — so the texture
+    /// cache would otherwise hold GPU memory until LRU pressure. Returns the
+    /// number of textures released and the bytes their pixel data occupied.
+    pub fn retain_only(&mut self, live_ids: &HashSet<u64>) -> (usize, u64) {
+        let stale: Vec<u64> = self
+            .texture_cache
+            .keys()
+            .filter(|id| !live_ids.contains(id))
+            .copied()
+            .collect();
+        let mut freed_bytes = 0u64;
+        for id in &stale {
+            if let Some(removed) = self.texture_cache.remove(id) {
+                let bytes = texture_bytes(&removed.texture);
+                self.texture_cache_bytes.release(bytes);
+                freed_bytes += bytes;
+            }
+        }
+        if !stale.is_empty() {
+            log::debug!(
+                "[GRAPHICS] Free-on-clear: released {} stale texture(s), {} bytes, cache_bytes={}",
+                stale.len(),
+                freed_bytes,
+                self.texture_cache_bytes.total()
+            );
+        }
+        (stale.len(), freed_bytes)
+    }
 }
 
 #[cfg(test)]
@@ -444,5 +479,85 @@ mod tests {
         ledger.charge(image_bytes);
         ledger.clear();
         assert_eq!(ledger.total(), 0);
+    }
+
+    /// Headless adapter/device for the release test. Returns `None` on hosts
+    /// (or CI runners) with no wgpu adapter at all; the release test then skips
+    /// rather than failing a machine that cannot run any GPU work.
+    #[cfg(test)]
+    fn headless_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        fn block_on<F: Future>(fut: F) -> F::Output {
+            let mut fut = std::pin::pin!(fut);
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            loop {
+                if let std::task::Poll::Ready(value) = fut.as_mut().poll(&mut cx) {
+                    return value;
+                }
+                std::thread::yield_now();
+            }
+        }
+
+        let instance = wgpu::Instance::default();
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .ok()?;
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("graphics-retain-test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: Default::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            ..Default::default()
+        }))
+        .ok()?;
+        Some((device, queue))
+    }
+
+    /// Free-on-clear (card 01a21eed): a texture the core no longer reports is
+    /// released the frame it disappears from the live-id set — texture count
+    /// and ledger bytes drop — while ids still present survive.
+    #[test]
+    fn retain_only_releases_textures_the_core_no_longer_reports() {
+        let Some((device, queue)) = headless_device() else {
+            eprintln!("skipping: no wgpu adapter available");
+            return;
+        };
+        let mut renderer = super::super::GraphicsRenderer::new(
+            &device,
+            wgpu::TextureFormat::Bgra8Unorm,
+            8.0,
+            16.0,
+            0.0,
+            par_term_config::ImageScalingMode::Nearest,
+            false,
+        )
+        .expect("graphics renderer");
+
+        let pixels = Arc::new(vec![0xA5u8; 16 * 16 * 4]);
+        renderer
+            .get_or_create_texture(&device, &queue, 1, &pixels, 16, 16)
+            .expect("upload id 1");
+        renderer
+            .get_or_create_texture(&device, &queue, 2, &pixels, 16, 16)
+            .expect("upload id 2");
+        assert_eq!(renderer.cache_size(), 2);
+        assert_eq!(renderer.texture_cache_bytes.total(), 2 * 16 * 16 * 4);
+
+        // The core still reports id 1: id 2 has vanished (clear/purge) and is
+        // released; the ledger drops by exactly its pixel bytes.
+        let live: HashSet<u64> = [1u64].into_iter().collect();
+        let (released, freed) = renderer.retain_only(&live);
+        assert_eq!((released, freed), (1, 16 * 16 * 4));
+        assert_eq!(renderer.cache_size(), 1);
+        assert_eq!(renderer.texture_cache_bytes.total(), 16 * 16 * 4);
+
+        // A full purge (empty live set) empties the cache entirely.
+        let (released, freed) = renderer.retain_only(&HashSet::new());
+        assert_eq!((released, freed), (1, 16 * 16 * 4));
+        assert_eq!(renderer.cache_size(), 0);
+        assert_eq!(renderer.texture_cache_bytes.total(), 0);
     }
 }

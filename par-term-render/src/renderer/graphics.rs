@@ -1,9 +1,11 @@
 use super::Renderer;
+use super::types::PaneRenderInfo;
 use crate::cell_renderer::Cell;
 use crate::graphics_renderer::GraphicRenderInfo;
 use anyhow::Result;
 use par_term_emu_core_rust::graphics::TerminalGraphic;
 use par_term_emu_core_rust::graphics::placeholder::{PLACEHOLDER_CHAR, diacritic_to_number};
+use std::collections::HashSet;
 
 /// Synthetic GraphicRenderInfo id namespace for Kitty virtual placements.
 ///
@@ -16,6 +18,33 @@ const VIRTUAL_PLACEMENT_ID_FLAG: u64 = 1u64 << 63;
 /// Build a synthetic u64 cache id from a Kitty image_id + placement_id.
 fn virtual_placement_cache_id(image_id: u32, placement_id: u32) -> u64 {
     VIRTUAL_PLACEMENT_ID_FLAG | ((placement_id as u64) << 32) | image_id as u64
+}
+
+/// Union of graphic ids the core still reports across the gathered panes
+/// (free-on-clear, card 01a21eed).
+///
+/// The core drops graphics on ESC[3J / clear / scroll-out / kitty delete and
+/// the snapshot lists simply stop carrying those ids — there is no removal
+/// event — so diffing the texture cache against this set is the only
+/// frontend-side observation point. Graphic ids come from the core's
+/// process-wide counter, so the union across panes is collision-free. Virtual
+/// placements are cached under the synthetic `flag | image_id` id: the cell
+/// scan driving the cache id always decodes placement_id 0
+/// (`decode_placeholder_cell`), so the derivation here mirrors what
+/// `update_pane_virtual_placements` actually stores.
+pub(crate) fn pane_graphics_live_ids(panes: &[PaneRenderInfo<'_>]) -> HashSet<u64> {
+    panes
+        .iter()
+        .flat_map(|pane| {
+            pane.graphics.iter().map(|graphic| graphic.id).chain(
+                pane.virtual_placements.iter().filter_map(|placement| {
+                    placement
+                        .kitty_image_id
+                        .map(|image_id| virtual_placement_cache_id(image_id, 0))
+                }),
+            )
+        })
+        .collect()
 }
 
 /// Compact RGBA buffer statistics for debug diagnostics.
@@ -669,14 +698,17 @@ mod virtual_placement_tests {
     //! short of the GPU pipeline — `update_pane_virtual_placements` would
     //! need a wgpu device — so we test the pure logic that feeds it.
 
+    use super::super::types::PaneRenderInfo;
     use super::{
-        VIRTUAL_PLACEMENT_ID_FLAG, decode_placeholder_cell, scan_placeholder_cells,
-        virtual_placement_cache_id,
+        VIRTUAL_PLACEMENT_ID_FLAG, decode_placeholder_cell, pane_graphics_live_ids,
+        scan_placeholder_cells, virtual_placement_cache_id,
     };
     use crate::cell_renderer::Cell;
     use par_term_emu_core_rust::graphics::placeholder::{
         PLACEHOLDER_CHAR, create_placeholder_with_diacritics,
     };
+    use par_term_emu_core_rust::graphics::{GraphicProtocol, ImagePlacement, TerminalGraphic};
+    use std::sync::Arc;
 
     /// Build a placeholder cell at (row_idx, col_idx) for `image_id` (low 24
     /// bits encoded in fg_color, no MSB diacritic).
@@ -810,5 +842,78 @@ mod virtual_placement_tests {
         assert_ne!(id_a, id_b);
         assert!(id_a & VIRTUAL_PLACEMENT_ID_FLAG != 0);
         assert!(id_b & VIRTUAL_PLACEMENT_ID_FLAG != 0);
+    }
+
+    #[test]
+    fn live_ids_cover_graphics_and_virtual_placement_cache_ids() {
+        // The retain set must mirror exactly what the render path stores: raw
+        // graphic ids for sixel/iTerm2 placements, and the synthetic
+        // `flag | image_id` cache id for Kitty virtual placements (the cell
+        // scan always decodes placement_id 0).
+        fn tg(id: u64, kitty_image_id: Option<u32>) -> TerminalGraphic {
+            TerminalGraphic {
+                id,
+                protocol: GraphicProtocol::Sixel,
+                position: (0, 0),
+                width: 4,
+                height: 4,
+                original_width: 4,
+                original_height: 4,
+                pixels: Arc::new(vec![0u8; 4 * 4 * 4]),
+                cell_dimensions: None,
+                scroll_offset_rows: 0,
+                scrollback_row: None,
+                kitty_image_id,
+                kitty_placement_id: None,
+                is_virtual: false,
+                parent_image_id: None,
+                parent_placement_id: None,
+                relative_x_offset: 0,
+                relative_y_offset: 0,
+                was_compressed: false,
+                placement: ImagePlacement::default(),
+                added_at: 0,
+            }
+        }
+
+        let cells = Arc::new(vec![Cell::default()]);
+        let marks: Vec<par_term_config::ScrollbackMark> = Vec::new();
+        let pane = |graphics: Vec<TerminalGraphic>, virtual_placements: Vec<TerminalGraphic>| {
+            PaneRenderInfo {
+                viewport: crate::PaneViewport::new(0.0, 0.0, 80.0, 24.0, true, 1.0),
+                cells: &cells,
+                grid_size: (80, 24),
+                cursor_pos: None,
+                cursor_opacity: 1.0,
+                show_scrollbar: false,
+                marks: &marks,
+                scrollback_len: 0,
+                scroll_offset: 0,
+                background: None,
+                graphics,
+                virtual_placements,
+                overlay_applied: false,
+            }
+        };
+
+        let panes = [
+            pane(
+                vec![tg(5, None), tg(6, Some(9))],
+                vec![tg(100, Some(9)), tg(101, Some(3))],
+            ),
+            pane(vec![], vec![]),
+        ];
+        let live = pane_graphics_live_ids(&panes);
+        assert!(live.contains(&5));
+        assert!(live.contains(&6));
+        // Virtual placements land under the synthetic flag|image_id id, and
+        // the list entry's own `id` contributes nothing.
+        assert!(live.contains(&virtual_placement_cache_id(9, 0)));
+        assert!(live.contains(&virtual_placement_cache_id(3, 0)));
+        assert!(!live.contains(&100));
+        assert!(!live.contains(&101));
+
+        // An empty pane list empties the live set (full purge).
+        assert!(pane_graphics_live_ids(&[]).is_empty());
     }
 }
