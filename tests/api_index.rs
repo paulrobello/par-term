@@ -195,10 +195,10 @@ fn collect_from_dir(dir: &Path, names: &mut BTreeSet<String>) {
         let path = entry.path();
         if path.is_dir() {
             collect_from_dir(&path, names);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            if let Ok(text) = fs::read_to_string(&path) {
-                scan_source(&text, names);
-            }
+        } else if path.extension().is_some_and(|e| e == "rs")
+            && let Ok(text) = fs::read_to_string(&path)
+        {
+            scan_source(&text, names);
         }
     }
 }
