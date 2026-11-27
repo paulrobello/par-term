@@ -238,54 +238,6 @@ impl WindowState {
         Some(format!("send-keys -t @{} {}\n", tmux_window_id, escaped))
     }
 
-    /// Send input via tmux window target (fallback when no pane ID is set).
-    ///
-    /// This method is a planned fallback path for `TmuxSync` integration: when
-    /// the pane-level routing in `send_input_bytes` cannot resolve a pane ID,
-    /// routing via the tmux window target (`@N`) is the intended recovery.
-    /// It duplicates part of `format_send_keys_for_window` on purpose — the
-    /// caller needs to write directly rather than just format the command.
-    ///
-    /// Not yet wired up because `TmuxSync::get_window` is not yet called from
-    /// the hot-path input handler. Wire it up when implementing pane-less
-    /// gateway fallback (tracked as a GitHub issue under "tmux integration").
-    #[allow(dead_code)] // Infrastructure for TmuxSync pane-less fallback — not yet wired
-    fn send_input_via_tmux_window(&self, data: &[u8]) -> bool {
-        let active_tab_id = match self.tab_manager.active_tab_id() {
-            Some(id) => id,
-            None => return false,
-        };
-
-        // Find the tmux window for this tab
-        let tmux_window_id = match self.tmux_state.tmux_sync.get_window(active_tab_id) {
-            Some(id) => id,
-            None => {
-                crate::debug_trace!(
-                    "TMUX",
-                    "No tmux window mapping for tab {}, using untargeted send-keys",
-                    active_tab_id
-                );
-                return false;
-            }
-        };
-
-        // Format send-keys command with window target using proper escaping
-        let escaped = crate::tmux::send_keys_arguments(data);
-        let cmd = format!("send-keys -t @{} {}\n", tmux_window_id, escaped);
-
-        // Write to gateway tab
-        if self.write_to_gateway(&cmd) {
-            crate::debug_trace!(
-                "TMUX",
-                "Sent {} bytes via gateway to window @{}",
-                data.len(),
-                tmux_window_id
-            );
-            return true;
-        }
-
-        false
-    }
 
     /// Send paste text through tmux gateway mode.
     ///
