@@ -6,6 +6,7 @@
 //! runtime for window-scoped status-bar plugins.
 
 pub mod confirm;
+pub mod error;
 pub mod manager;
 pub mod manifest;
 pub mod observer;
@@ -16,5 +17,6 @@ pub mod process_timeout;
 pub mod protocol;
 pub mod restart;
 
+pub use error::ScriptError;
 pub use process::ScriptStatus;
 pub use restart::{RestartAction, ScriptRestartState};
