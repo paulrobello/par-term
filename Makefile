@@ -816,3 +816,16 @@ grind-clean-logs: ## Delete all but the newest 2 grind run dirs (latest symlink,
 	echo "$$old" | sed 's/^/  removing /'; \
 	echo "$$old" | xargs rm -rf; \
 	echo "grind-clean-logs: $$(ls -d .grind-logs/2*/ 2>/dev/null | wc -l | tr -d ' ') run dir(s) remain"
+
+# ---------------------------------------------------------------------------
+# Version-ref publish gate (ARC-108, audit 2026-11-27): verifies every
+# intra-workspace `version = "..."` ref in the sub-crate manifests matches
+# the dependency's own version, walking the CLAUDE.md layer order. Run before
+# publishing; see CLAUDE.md "Sub-Crate Dependency Graph".
+# ---------------------------------------------------------------------------
+check-version-refs:
+	@command -v python3 >/dev/null 2>&1 || { \
+		echo "python3 not found; it is required by scripts/check_version_refs.py"; \
+		exit 1; \
+	}
+	@python3 scripts/check_version_refs.py
