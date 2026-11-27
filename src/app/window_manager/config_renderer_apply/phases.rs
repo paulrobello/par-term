@@ -403,13 +403,18 @@ fn for_each_terminal(
 mod tests {
     use super::*;
 
-    /// A config reload reaches terminals that are already running: the
-    /// scrollback storage setting flips for the lines they store from then on.
+    /// A config reload reaches terminals that are already running — including
+    /// on a window with no renderer, the path `apply_config_to_windows` takes
+    /// for every restored or hidden window: the scrollback storage setting
+    /// flips for the lines they store from then on.
     #[test]
     fn terminal_settings_follow_a_config_reload() {
+        use crate::app::window_manager::WindowManager;
         use crate::app::window_state::WindowState;
         use crate::app::window_state::config_updates::ConfigChanges;
+        use crate::cli::RuntimeOptions;
         use crate::tab::Tab;
+        use winit::window::WindowId;
 
         let runtime = Arc::new(
             tokio::runtime::Builder::new_current_thread()
@@ -417,8 +422,19 @@ mod tests {
                 .build()
                 .expect("runtime"),
         );
+        let mut wm = WindowManager::new(
+            Config::default(),
+            Arc::clone(&runtime),
+            RuntimeOptions::default(),
+        );
         let mut window = WindowState::new(Config::default(), runtime);
+        assert!(
+            window.renderer.is_none(),
+            "the scenario is a window whose renderer is not initialised"
+        );
         window.tab_manager.push_tab_for_test(Tab::new_stub(1, 1));
+        wm.windows.insert(WindowId::from(1u64), window);
+
         let config = Config {
             scrollback: par_term_config::config::ScrollbackConfig {
                 compact_scrollback: !Config::default().scrollback.compact_scrollback,
@@ -426,21 +442,22 @@ mod tests {
             },
             ..Default::default()
         };
-        let changes = ConfigChanges::detect(&window.config.load(), &config);
+        let window_id = WindowId::from(1u64);
+        let changes = ConfigChanges::detect(&wm.windows[&window_id].config.load(), &config);
         assert!(changes.compact_scrollback, "the reload must be detected");
-        let compact = |window: &WindowState| {
-            window.tab_manager.tabs()[0]
+        let compact = |wm: &WindowManager| {
+            wm.windows[&window_id].tab_manager.tabs()[0]
                 .terminal
                 .try_read()
                 .expect("terminal lock")
                 .compact_scrollback()
         };
-        let before = compact(&window);
+        let before = compact(&wm);
 
-        apply_terminal_settings(&mut window, &config, &changes);
+        wm.apply_config_to_windows(&config);
 
         assert_eq!(
-            compact(&window),
+            compact(&wm),
             !before,
             "a config reload must move running terminals to the new setting"
         );

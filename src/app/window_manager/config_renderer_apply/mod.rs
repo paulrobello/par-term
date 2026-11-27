@@ -3,8 +3,9 @@
 //! Extracted from `config_propagation` to keep that file under 500 lines.
 //!
 //! `apply_renderer_config` applies all renderer-related settings from a freshly-edited
-//! `Config` to a single `WindowState` that already has its renderer initialised.
-//! Returns the shader-error results for propagation to the standalone settings window.
+//! `Config` to a single `WindowState`: terminal-level settings run even when the
+//! window's renderer is not initialised, while the renderer phases and the returned
+//! shader-error results (propagated to the standalone settings window) require one.
 
 mod phases;
 mod shaders;
@@ -24,12 +25,14 @@ pub(super) fn apply_renderer_config(
     config: &Config,
     changes: &ConfigChanges,
 ) -> (Option<Option<String>>, Option<Option<String>>) {
+    // Terminal-level settings fan out to terminal locks and need no renderer,
+    // so they also run for windows whose renderer is not initialised yet.
+    phases::apply_terminal_settings(window_state, config, changes);
     if window_state.renderer.is_none() {
         return (None, None);
     }
     phases::apply_appearance(window_state, config, changes);
     phases::apply_cursor(window_state, config, changes);
     phases::apply_backgrounds(window_state, config, changes);
-    phases::apply_terminal_settings(window_state, config, changes);
     shaders::apply_shaders(window_state, config, changes)
 }
