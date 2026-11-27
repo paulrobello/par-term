@@ -2,10 +2,13 @@
 //!
 //! # ARC-011 — Crate Size Note
 //!
-//! The root crate `src/` is ~70,587 lines across ~310 files. This is a compile-time
-//! bottleneck — any change to a single file recompiles the entire crate.
+//! The root crate `src/` is 147,369 lines across 482 files
+//! (measured 2026-11-27). This is a compile-time bottleneck — any change
+//! to a single file recompiles the entire crate.
 //!
-//! Planned decomposition (deferred — multi-sprint effort):
+//! Planned decomposition: owned by board card `01a21e98268075e9be7954a2c66d58c4`
+//! (deferred — multi-sprint effort; this comment mirrors the plan, the card is
+//! the authoritative record):
 //!
 //!   1. Extract `par-term-ui` crate (~15K lines): egui overlay modules
 //!      - ai_inspector/, clipboard_history_ui, close_confirmation_ui,
@@ -16,6 +19,13 @@
 //!   2. Extract `par-term-badge` crate (~3K lines): badge.rs + progress_bar.rs
 //!
 //!   3. Extract `par-term-session` crate (~5K lines): session/*, session_logger/
+//!
+//! Interim rules until that extraction lands (audit 2026-11-27, ARC-101):
+//!   - New `WindowState` fields are effectively frozen — the 48-field hard
+//!     ceiling is the explicit extraction trigger, not a target to refill.
+//!   - Grow the existing extracted sub-structs instead of adding fields.
+//!   - New SettingsUI form state goes in
+//!     `par-term-settings-ui/src/<tab>/state.rs`, not the `SettingsUI` hub.
 //!
 //!
 //! # Mutex Usage Policy

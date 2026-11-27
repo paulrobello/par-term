@@ -464,3 +464,47 @@ impl Drop for Pane {
         }
     }
 }
+
+/// Locking-discipline accessors for `Pane::terminal` (ARC-109, audit
+/// 2026-11-27). They encode the try-vs-blocking policy documented in
+/// `docs/architecture/MUTEX_PATTERNS.md` and on [`Pane::terminal`] so the
+/// intent is visible at the call site instead of an inline
+/// `try_read()`/`blocking_read()`.
+impl Pane {
+    /// Non-blocking read access to this pane's `TerminalManager` from the
+    /// sync winit event loop. Returns `None` on contention (expected when an
+    /// async task holds the lock) so the caller skips and retries next frame.
+    ///
+    /// # try_lock rationale
+    /// Called from the sync event loop, never inside an async runtime thread.
+    #[inline]
+    pub(crate) fn try_with_terminal<R>(&self, f: impl FnOnce(&TerminalManager) -> R) -> Option<R> {
+        // try_lock: intentional — sync event loop; skip on contention.
+        self.terminal.try_read().ok().map(|guard| f(&guard))
+    }
+
+    /// Non-blocking write access to this pane's `TerminalManager` from the
+    /// sync winit event loop. Returns `None` on contention so the caller
+    /// skips and retries next frame.
+    #[inline]
+    pub(crate) fn try_with_terminal_mut<R>(
+        &self,
+        f: impl FnOnce(&mut TerminalManager) -> R,
+    ) -> Option<R> {
+        // try_lock: intentional — sync event loop; skip on contention.
+        self.terminal
+            .try_write()
+            .ok()
+            .map(|mut guard| f(&mut guard))
+    }
+
+    /// Blocking read access for user-initiated operations that must not be
+    /// dropped (send this text, resize, kill). Only for the winit main
+    /// thread; an async task must use `.read().await`/`.write().await`
+    /// instead — `blocking_read` panics inside a runtime context.
+    #[inline]
+    pub(crate) fn blocking_with_terminal<R>(&self, f: impl FnOnce(&TerminalManager) -> R) -> R {
+        let guard = self.terminal.blocking_read();
+        f(&guard)
+    }
+}

@@ -15,6 +15,7 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 - **New setting `scrollback.compact_scrollback`, off by default.** With it on, a line is stored without its trailing blank cells when it leaves the screen, so scrollback memory follows the text on each line. Seven terminals with a full 10,000-line history of shell output need about 200 MB instead of about 450 MB at 156 columns, and about 200 MB instead of about 810 MB at 280 columns. Full-screen TUI programs write to the alternate screen, which never enters scrollback, so for them the setting changes nothing. In compact mode, text copied or exported from history lines carries no trailing blank padding. The toggle is in Settings under Advanced, Terminal Emulation, Scrollback, as "Store short lines without trailing blanks". See [SCROLLBACK.md](docs/features/SCROLLBACK.md).
 - **`make bench-frame-path`** times viewport cell extraction without a window, at 200x50 and 400x120. It is a timing to compare between builds, not a pass/fail check. See [MEASURING_PERFORMANCE.md](docs/guides/MEASURING_PERFORMANCE.md).
+- **`par_term_render::GpuContext::for_window`** builds a window's instance, surface, adapter and device in one step. The settings window now uses the same backend selection as the terminal renderer, so both windows pick the same GPU on a machine where the old macOS policy (`Backends::all()`) could disagree with the terminal policy.
 
 ### Changed
 

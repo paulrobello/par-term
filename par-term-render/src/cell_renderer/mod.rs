@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use winit::window::Window;
 
+use crate::gpu_context::GpuContext;
 use crate::scrollbar::Scrollbar;
 use crate::wgpu_conversions::{PowerPreferenceWgpu, VsyncModeWgpu};
 use par_term_config::{SeparatorMark, color_u8_to_f32_a};
@@ -293,50 +294,16 @@ impl CellRenderer {
             background_image_mode,
             background_image_opacity,
         } = config;
-        // Platform-specific backend selection for better VM compatibility
-        // Windows: Use DX12 (Vulkan may not work in VMs like Parallels)
-        // macOS: Use Metal (native)
-        // Linux: Try Vulkan first, fall back to GL for VM compatibility
-        // Platform-specific backend selection for better VM compatibility
-        // Windows: Use DX12 (Vulkan may not work in VMs like Parallels)
-        // macOS: Use Metal (native)
-        // Linux: Try Vulkan first, fall back to GL for VM compatibility
-        #[cfg(target_os = "windows")]
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::DX12,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        #[cfg(target_os = "macos")]
-        let instance = wgpu::Instance::default();
-        #[cfg(target_os = "linux")]
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let surface = instance.create_surface(window.clone())?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: power_preference.to_wgpu(),
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .context("Failed to find wgpu adapter")?;
-
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: surface::texture_limits(adapter.limits().max_texture_dimension_2d),
-                memory_hints: wgpu::MemoryHints::default(),
-                ..Default::default()
-            })
-            .await?;
-        surface::install_nonfatal_error_handler(&device);
-
-        let device = Arc::new(device);
-        let queue = Arc::new(queue);
+        let gpu = GpuContext::for_window(&window, power_preference.to_wgpu()).await?;
+        // The instance is dropped at the end of this constructor, as it was
+        // before the context extraction; surface and adapter stay alive.
+        let GpuContext {
+            instance: _,
+            surface,
+            adapter,
+            device,
+            queue,
+        } = gpu;
 
         let size = window.inner_size();
         let surface_caps = surface.get_capabilities(&adapter);

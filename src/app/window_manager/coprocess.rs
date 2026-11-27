@@ -29,10 +29,11 @@ impl WindowManager {
                 restart_policy: to_core_restart_policy(coproc_config.restart_policy),
                 restart_delay_ms: coproc_config.restart_delay_ms,
             };
-            // Acceptable risk: blocking_lock() from sync event loop for infrequent
-            // user-initiated operation. See docs/CONCURRENCY.md for mutex strategy.
-            let term = tab.terminal.blocking_read();
-            match term.start_coprocess(core_config) {
+            // Acceptable risk: blocking lock from sync event loop for infrequent
+            // user-initiated operation (ARC-109 helper). See docs/CONCURRENCY.md
+            // for mutex strategy.
+            let result = tab.blocking_with_terminal(|term| term.start_coprocess(core_config));
+            match result {
                 Ok(id) => {
                     log::info!("Started coprocess '{}' (id={})", coproc_config.name, id);
                     // Ensure coprocess_ids vec is large enough
@@ -56,7 +57,6 @@ impl WindowManager {
                     return;
                 }
             }
-            drop(term);
             // Update running state in settings window
             self.sync_coprocess_running_state();
         } else {
@@ -73,15 +73,16 @@ impl WindowManager {
             && let Some(tab) = ws.tab_manager.active_tab_mut()
         {
             if let Some(Some(id)) = tab.scripting.coprocess_ids.get(config_index).copied() {
-                // Acceptable risk: blocking_lock() from sync event loop for infrequent
-                // user-initiated operation. See docs/CONCURRENCY.md for mutex strategy.
-                let term = tab.terminal.blocking_read();
-                if let Err(e) = term.stop_coprocess(id) {
-                    log::error!("Failed to stop coprocess at index {}: {}", config_index, e);
-                } else {
-                    log::info!("Stopped coprocess at index {} (id={})", config_index, id);
-                }
-                drop(term);
+                // Acceptable risk: blocking lock from sync event loop for infrequent
+                // user-initiated operation (ARC-109 helper). See docs/CONCURRENCY.md
+                // for mutex strategy.
+                tab.blocking_with_terminal(|term| {
+                    if let Err(e) = term.stop_coprocess(id) {
+                        log::error!("Failed to stop coprocess at index {}: {}", config_index, e);
+                    } else {
+                        log::info!("Stopped coprocess at index {} (id={})", config_index, id);
+                    }
+                });
                 tab.scripting.coprocess_ids[config_index] = None;
             }
             // Update running state in settings window

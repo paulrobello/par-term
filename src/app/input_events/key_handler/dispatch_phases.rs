@@ -78,11 +78,8 @@ pub(super) fn active_tab_all_panes_running(ws: &WindowState) -> bool {
             pm.all_panes().iter().any(|p| p.is_running())
         } else {
             // Fallback: no pane manager, check tab.terminal directly
-            if let Ok(term) = tab.terminal.try_read() {
-                term.is_running()
-            } else {
-                true
-            }
+            tab.try_with_terminal(|term| term.is_running())
+                .unwrap_or(true)
         }
     } else {
         true
@@ -223,16 +220,18 @@ pub(super) fn read_active_key_modes(ws: &WindowState) -> (u8, bool, bool) {
     if let Some(tab) = ws.tab_manager.active_tab() {
         if let Some(ref pane_manager) = tab.pane_manager {
             if let Some(focused_pane) = pane_manager.focused_pane() {
-                if let Ok(term) = focused_pane.terminal.try_read() {
-                    (
-                        term.modify_other_keys_mode(),
-                        term.application_cursor(),
-                        term.is_alt_screen_active(),
-                    )
-                } else {
-                    // Lock contention on focused pane — fall back to tab's cache
-                    tab.read_or_cached_modes()
-                }
+                focused_pane
+                    .try_with_terminal(|term| {
+                        (
+                            term.modify_other_keys_mode(),
+                            term.application_cursor(),
+                            term.is_alt_screen_active(),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        // Lock contention on focused pane — fall back to tab's cache
+                        tab.read_or_cached_modes()
+                    })
             } else {
                 tab.read_or_cached_modes()
             }

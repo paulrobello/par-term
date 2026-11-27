@@ -220,21 +220,23 @@ impl WindowState {
             // try_lock: intentional -- execute_snippet called from keybinding handler in
             // sync event loop. On miss: the snippet is not sent to the terminal this
             // invocation. The user can trigger the keybinding again.
-            if let Ok(terminal) = tab.terminal.try_read() {
-                if let Err(e) = terminal.write(content_to_write.as_bytes()) {
+            match tab.try_with_terminal(|terminal| terminal.write(content_to_write.as_bytes())) {
+                Some(Ok(())) => {
+                    log::info!(
+                        "Executed snippet '{}' (auto_execute={})",
+                        snippet.title,
+                        snippet.auto_execute
+                    );
+                    return true;
+                }
+                Some(Err(e)) => {
                     log::error!("Failed to write snippet to terminal: {}", e);
                     return false;
                 }
-
-                log::info!(
-                    "Executed snippet '{}' (auto_execute={})",
-                    snippet.title,
-                    snippet.auto_execute
-                );
-                return true;
-            } else {
-                log::error!("Failed to lock terminal for snippet execution");
-                return false;
+                None => {
+                    log::error!("Failed to lock terminal for snippet execution");
+                    return false;
+                }
             }
         }
 

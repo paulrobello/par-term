@@ -1,12 +1,12 @@
 [package]
 name = "par-term-update"
 version = "0.6.1"
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
 description = "Self-update and update-check system for par-term terminal emulator"
-license = "MIT"
-repository = "https://github.com/paulrobello/par-term"
+license.workspace = true
+repository.workspace = true
 keywords = ["terminal", "update", "self-update"]
 categories = ["command-line-utilities"]
 

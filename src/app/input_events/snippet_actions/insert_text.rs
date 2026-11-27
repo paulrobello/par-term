@@ -35,17 +35,19 @@ impl WindowState {
             // try_lock: intentional -- execute_custom_action runs from keybinding
             // handler in sync event loop. On miss: the action text is not written.
             // Logged as an error so the user is aware; they can retry the keybinding.
-            if let Ok(terminal) = tab.terminal.try_read() {
-                if let Err(e) = terminal.write(substituted_text.as_bytes()) {
+            match tab.try_with_terminal(|terminal| terminal.write(substituted_text.as_bytes())) {
+                Some(Ok(())) => {
+                    log::info!("Executed insert text action");
+                    return true;
+                }
+                Some(Err(e)) => {
                     log::error!("Failed to write action text to terminal: {}", e);
                     return false;
                 }
-
-                log::info!("Executed insert text action");
-                return true;
-            } else {
-                log::error!("Failed to lock terminal for action execution");
-                return false;
+                None => {
+                    log::error!("Failed to lock terminal for action execution");
+                    return false;
+                }
             }
         }
 

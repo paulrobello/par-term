@@ -1,6 +1,14 @@
 [workspace]
 members = ["par-term-acp", "par-term-config", "par-term-fonts", "par-term-input", "par-term-keybindings", "par-term-mcp", "par-term-mux", "par-term-render", "par-term-scripting", "par-term-settings-ui", "par-term-ssh", "par-term-terminal", "par-term-tmux", "par-term-update"]
 
+# Shared package metadata inherited by every member (ARC-106, audit 2026-11-27).
+# Per-crate `version` and `description` stay literal for independent publishing.
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/paulrobello/par-term"
+
 # ---------------------------------------------------------------------------
 # Workspace-level dependency declarations (ARC-001)
 # Centralise all external deps shared across 2+ crates here.
@@ -11,8 +19,10 @@ members = ["par-term-acp", "par-term-config", "par-term-fonts", "par-term-input"
 # Terminal emulator core
 par-term-emu-core-rust = { version = "0.91.0", default-features = false, features = ["rust-only", "pty_session", "screenshot"] }
 
-# Async runtime
-tokio = { version = "1.52", features = ["full"] }
+# Async runtime — only the feature groups the workspace actually uses
+# (ARC-107, audit 2026-11-27; no tokio::net/fs/signal callers exist).
+# A crate needing more appends features: tokio = { workspace = true, features = ["..."] }.
+tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "process"] }
 
 # Serialization
 serde = { version = "1.0.228", features = ["derive"] }
@@ -120,13 +130,13 @@ serial_test = { version = "4.0.1", default-features = false }
 [package]
 name = "par-term"
 version = "0.57.0"
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
 description = "Cross-platform GPU-accelerated terminal emulator with inline graphics support (Sixel, iTerm2, Kitty)"
 readme = "README.md"
-license = "MIT"
-repository = "https://github.com/paulrobello/par-term"
+license.workspace = true
+repository.workspace = true
 documentation = "https://github.com/paulrobello/par-term/blob/main/README.md"
 keywords = ["terminal", "emulator", "tui", "gpu", "graphics"]
 categories = ["command-line-utilities", "gui"]

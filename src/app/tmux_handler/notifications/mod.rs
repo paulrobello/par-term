@@ -26,6 +26,61 @@
 //! - `layout_new_tab`: Helper that creates a new tab when a layout arrives with no mapping.
 //! - `output`:         Output routing to native pane terminals.
 //! - `flow_control`:   Pane focus, error, pause/continue, and sync-action dispatch.
+//!
+//! ## Port trait — the extraction path for handlers
+//!
+//! Handlers here historically take `&mut WindowState` wholesale (ARC-103,
+//! audit 2026-11-27), which drags the entire app state into every mux
+//! feature and makes the subsystem untestable in isolation. The narrow
+//! [`PaneTabOps`] port below is what a handler actually needs: tab/pane
+//! resolution plus a redraw request. New handlers MUST consume the trait
+//! (free functions over `&mut impl PaneTabOps`), not `&mut WindowState`;
+//! existing `impl WindowState` handlers migrate onto it opportunistically
+//! as they are touched, until `gateway.rs`'s 32-arm drain can dispatch
+//! through it and the subsystem can be extracted as a module.
+
+use crate::app::window_state::WindowState;
+use crate::pane::{PaneId, PaneManager};
+use crate::tab::TabId;
+use crate::tmux::{TmuxPaneId, TmuxWindowId};
+
+/// Narrow port between mux notification handlers and window state
+/// (`WindowState` is the current implementor). Keep it to what handlers
+/// genuinely need; grow it by named, documented methods, never by handing
+/// out `&mut WindowState`.
+pub(crate) trait PaneTabOps {
+    /// Native tab that displays a daemon window, while attached.
+    fn tab_for_tmux_window(&self, window_id: TmuxWindowId) -> Option<TabId>;
+
+    /// Native `(tab, pane)` that mirrors a daemon pane, while attached.
+    fn pane_owner_for_tmux_pane(&self, pane: TmuxPaneId) -> Option<(TabId, PaneId)>;
+
+    /// Mutable pane manager of a tab, for layout/zoom/pane-tree application.
+    fn pane_manager_mut_for_tab(&mut self, tab_id: TabId) -> Option<&mut PaneManager>;
+
+    /// Request a redraw of the hosting window after mutating handler state.
+    fn request_redraw(&mut self);
+}
+
+impl PaneTabOps for WindowState {
+    fn tab_for_tmux_window(&self, window_id: TmuxWindowId) -> Option<TabId> {
+        self.tmux_state.tmux_sync.get_tab(window_id)
+    }
+
+    fn pane_owner_for_tmux_pane(&self, pane: TmuxPaneId) -> Option<(TabId, PaneId)> {
+        self.tmux_state.tmux_pane_owner(pane)
+    }
+
+    fn pane_manager_mut_for_tab(&mut self, tab_id: TabId) -> Option<&mut PaneManager> {
+        self.tab_manager
+            .get_tab_mut(tab_id)
+            .and_then(|tab| tab.pane_manager_mut())
+    }
+
+    fn request_redraw(&mut self) {
+        self.focus_state.needs_redraw = true;
+    }
+}
 
 #[cfg(feature = "mux")]
 pub(crate) mod agent_roster;

@@ -271,6 +271,18 @@ impl Tab {
         self.terminal.try_read().ok().map(|guard| f(&guard))
     }
 
+    /// Blocking read access for user-initiated operations that must not be
+    /// dropped (send this text, resize, kill). Only for the winit main
+    /// thread; an async task must use `.read().await`/`.write().await`
+    /// instead — `blocking_read` panics inside a runtime context.
+    ///
+    /// Companion to [`Self::try_with_terminal`], which skips on contention.
+    #[inline]
+    pub(crate) fn blocking_with_terminal<R>(&self, f: impl FnOnce(&TerminalManager) -> R) -> R {
+        let guard = self.terminal.blocking_read();
+        f(&guard)
+    }
+
     /// Whether this tab renders daemon-fed mirror panes (an attached mux
     /// session or a real-tmux gateway): `terminal` is then a hidden shell
     /// and the pane terminals carry the visible output, so anything that

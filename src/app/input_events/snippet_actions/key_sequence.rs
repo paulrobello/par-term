@@ -35,18 +35,18 @@ impl WindowState {
             } else {
                 // try_lock: intentional -- send_keys action in sync event loop.
                 // On miss: the key sequences are not written. User can retry.
-                match tab.terminal.try_read() {
-                    Ok(terminal) => {
-                        let mut err: Option<String> = None;
-                        for bytes in &byte_sequences {
-                            if let Err(e) = terminal.write(bytes) {
-                                err = Some(format!("{}", e));
-                                break;
-                            }
+                match tab.try_with_terminal(|terminal| {
+                    let mut err: Option<String> = None;
+                    for bytes in &byte_sequences {
+                        if let Err(e) = terminal.write(bytes) {
+                            err = Some(format!("{}", e));
+                            break;
                         }
-                        err
                     }
-                    Err(_) => {
+                    err
+                }) {
+                    Some(err) => err,
+                    None => {
                         log::error!("Failed to lock terminal for key sequence execution");
                         return false;
                     }

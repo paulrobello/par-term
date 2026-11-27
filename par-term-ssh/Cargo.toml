@@ -1,12 +1,12 @@
 [package]
 name = "par-term-ssh"
 version = "0.2.4"
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
 description = "SSH host management and discovery for par-term terminal emulator"
-license = "MIT"
-repository = "https://github.com/paulrobello/par-term"
+license.workspace = true
+repository.workspace = true
 keywords = ["terminal", "ssh", "mdns", "discovery"]
 categories = ["network-programming"]
 

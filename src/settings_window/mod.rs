@@ -69,51 +69,18 @@ impl SettingsWindow {
         let window_id = window.id();
         let size = window.inner_size();
 
-        // Create wgpu instance
-        // Platform-specific backend selection for better VM compatibility
-        #[cfg(target_os = "windows")]
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::DX12,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        #[cfg(target_os = "macos")]
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        #[cfg(target_os = "linux")]
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-
-        // Create surface
-        let surface = instance.create_surface(window.clone())?;
-
-        // Request adapter
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .context("Failed to find suitable GPU adapter")?;
-
-        // Request device
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                required_limits: par_term_render::texture_limits(
-                    adapter.limits().max_texture_dimension_2d,
-                ),
-                ..Default::default()
-            })
+        // Shared GPU context — the same backend policy as the terminal
+        // renderer (ARC-102). The settings window previously requested
+        // `Backends::all()` on macOS, which could select a different adapter
+        // than the terminal window on the same machine.
+        let par_term_render::GpuContext {
+            instance: _,
+            surface,
+            adapter,
+            device,
+            queue,
+        } = par_term_render::GpuContext::for_window(&window, wgpu::PowerPreference::LowPower)
             .await?;
-        par_term_render::install_nonfatal_error_handler(&device);
-
-        let device = Arc::new(device);
-        let queue = Arc::new(queue);
 
         // Configure surface
         let surface_caps = surface.get_capabilities(&adapter);

@@ -554,13 +554,14 @@ impl WindowState {
             let pane = pane_manager.get_pane(focused_id)?;
             // blocking_read: user-initiated close — must not silently skip confirmation.
             // should_confirm_close() only needs &self; read lock is correct.
-            let term = pane.terminal.blocking_read();
-            log::info!(
-                "[CLOSE_CONFIRM] check_current_pane_running_job (split pane): marker={:?} command={:?}",
-                term.shell_integration_marker(),
-                term.shell_integration_command()
-            );
-            return term.should_confirm_close(&self.config.load().shell.jobs_to_ignore);
+            return pane.blocking_with_terminal(|term| {
+                log::info!(
+                    "[CLOSE_CONFIRM] check_current_pane_running_job (split pane): marker={:?} command={:?}",
+                    term.shell_integration_marker(),
+                    term.shell_integration_command()
+                );
+                term.should_confirm_close(&self.config.load().shell.jobs_to_ignore)
+            });
         }
 
         // Single pane - use the tab's terminal.
