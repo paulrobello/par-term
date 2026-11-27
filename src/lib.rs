@@ -20,6 +20,13 @@
 //!
 //!   3. Extract `par-term-session` crate (~5K lines): session/*, session_logger/
 //!
+//! Interim rules until that extraction lands (audit 2026-11-27, ARC-101):
+//!   - New `WindowState` fields are effectively frozen — the 48-field hard
+//!     ceiling is the explicit extraction trigger, not a target to refill.
+//!   - Grow the existing extracted sub-structs instead of adding fields.
+//!   - New SettingsUI form state goes in
+//!     `par-term-settings-ui/src/<tab>/state.rs`, not the `SettingsUI` hub.
+//!
 //!
 //! # Mutex Usage Policy
 //!
