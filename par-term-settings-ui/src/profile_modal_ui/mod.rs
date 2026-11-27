@@ -58,7 +58,13 @@ pub(super) enum ModalMode {
     Create,
 }
 
-/// Profile modal UI state
+/// State object driving the profile create/edit modal.
+///
+/// Owned by the settings window for the modal's lifetime; `visible` toggles
+/// it, the current `ModalMode` selects the list/edit/create views, and the
+/// working copy of profiles holds edits until a
+/// [`ProfileModalAction::Save`](crate::ProfileModalAction::Save)
+/// hands them back to the caller.
 pub struct ProfileModalUI {
     /// Whether the modal is visible
     pub visible: bool,

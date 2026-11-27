@@ -3,6 +3,12 @@ use crate::section::collapsing_section;
 use par_term_config::BackgroundImageMode;
 use std::collections::HashSet;
 
+/// Draw the "Per-Pane Background" section.
+///
+/// Per-pane overrides of the global background: mode, image path, and
+/// opacity, plus the Identify Panes flash that names pane indices. Sets
+/// `*changes_this_frame` when an edit lands; `collapsed` carries the
+/// section's collapse state across frames.
 pub fn show_pane_backgrounds(
     ui: &mut egui::Ui,
     settings: &mut SettingsUI,

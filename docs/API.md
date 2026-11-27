@@ -1,16 +1,17 @@
 # API Documentation Index
 
-> **Note:** This index is maintained manually and is not validated by CI. It may drift out of sync with the codebase after refactors or new type additions. For the authoritative, up-to-date API reference, run `make doc` and open `target/doc/par_term/index.html`.
+> **Note:** This index is maintained manually. A name-existence test (`tests/api_index.rs`) asserts every type and function name in its tables still exists as a public item in the crate sources, and CI's nightly test job runs it; prose and signatures may still drift between releases. For the authoritative, up-to-date API reference, run `make doc` and open `target/doc/par_term/index.html`. <!-- doc-path: example -->
 
 This document provides an overview of the public types and functions exported by each par-term workspace crate. For full generated API documentation, run `make doc` and open `target/doc/par_term/index.html`.
 
 ## Coverage and Validation
 
-This index is maintained by hand and is **not** enforced by CI — it is a navigation aid, not a source of truth.
+This index is maintained by hand as a navigation aid over the crates' public surface.
 
+- **Name-existence gate:** `tests/api_index.rs` extracts the type and function names from every crate section's tables and asserts each still exists as a `pub` item (or `pub use` re-export) in that crate's sources. CI's nightly test job runs it, so a renamed or removed public item that this index still lists fails CI.
+- **Link gate:** `make doc-check` validates documentation *links* — it runs `lychee` over every Markdown file and fails on broken relative paths and broken `#anchor` fragments. It is local-only; CI does not run it.
 - **Authoritative reference:** `make doc` (or `make doc-open`) generates the complete rustdoc site under `target/doc/`. When this index disagrees with the generated docs, the generated docs win.
-- **Existing gate:** `make doc-check` validates documentation *links* — it runs `lychee` over every Markdown file and fails on broken relative paths and broken `#anchor` fragments. The check is local-only; CI does not run it.
-- **Not yet gated:** nothing diffs this index against `cargo doc`'s public-item list, so a renamed or newly added public type will not be flagged. Reviewers should spot-check coverage when public types change.
+- **Not name-gated:** descriptions, signatures, and section coverage are not diffed against `cargo doc`'s public-item list; reviewers should still spot-check coverage when public types change. The index is reconciled once more in the same pass as the breaking publish that lands the changelog's `[Unreleased]` removals.
 - **Stable coverage:** the foundational crates (`par-term-config`, `par-term-fonts`, `par-term-input`, `par-term-keybindings`, `par-term-terminal`, `par-term-tmux`, `par-term-mux`, `par-term-update`, `par-term-acp`, `par-term-ssh`, `par-term-mcp`, `par-term-scripting`) are documented at the public-type level and are not pending reorganization.
 - **Rustdoc is the API reference.** This index is a navigation aid over the most-used entry points; for full signatures, generics, and trait impls, generate the rustdoc site with `make doc` and open `target/doc/par_term/index.html`. The `par-term-render` and `par-term-settings-ui` modules carry doc comments on their public items, so treat the generated pages as complete and this index as partial by design.
 
@@ -421,7 +422,7 @@ batch, for offscreen or embedded uses.
 | `update_cells(&[Cell])` / `clear_all_cells()` | Replace the cached cells behind the glyph/instance path. |
 | `update_graphics(...)` | Upload inline-graphic textures. |
 | `update_cursor(...)`, `clear_cursor()`, `update_cursor_color(...)`, `update_cursor_text_color(...)`, `set_focused(bool)`, `update_unfocused_cursor_style(...)`, `update_cursor_guide(...)`, `update_cursor_shadow(...)`, `update_cursor_boost(...)`, `set_cursor_hidden_for_shader(bool)` | Cursor state and appearance updates. |
-| `set_background_image(...)`, `set_background(...)`, `update_background_image_opacity[_only](...)`, `has_background_image()`, `evict_pane_bg_uniform_cache()` | Pane background images and their caches. |
+| `set_background_image(...)`, `set_background(...)`, `update_background_image_opacity[_only](...)`, `has_background_image()` | Pane background images and their caches. |
 | `get_background_as_channel_texture()`, solid-color helpers (`get_solid_color_as_clear()`, `create_solid_color_texture()`, ...) | Expose the background as an `iChannel` texture or clear color for shaders. |
 | `update_font_antialias(bool)` / `update_font_hinting(bool)` / `update_font_thin_strokes(...)` / `update_minimum_contrast(f32)` | Font-quality settings. |
 | `clear_glyph_cache()` | Empty the atlas; visible glyphs re-rasterize on the following frames. |

@@ -173,7 +173,7 @@ Hold `Cmd` (macOS) or `Ctrl` (Windows/Linux) and click a detected file path to o
 
 **Detected Paths:**
 - Absolute paths: `/Users/name/projects/main.rs`, `/etc/config.yaml`
-- Relative paths: `./src/main.rs`, `../lib/utils.py`
+- Relative paths: `./src/main.rs`, `../lib/utils.py` <!-- doc-path: example -->
 - Home-relative paths: `~/projects/app.js`
 - Paths with line numbers: `./src/main.rs:42` or `./src/main.rs:42:10`
 
