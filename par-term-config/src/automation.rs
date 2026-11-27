@@ -612,6 +612,14 @@ impl Default for TriggerRateLimiter {
 }
 
 impl TriggerRateLimiter {
+    /// Create a new rate limiter with a custom minimum interval.
+    pub fn new(min_interval_ms: u64) -> Self {
+        Self {
+            last_fire: std::collections::HashMap::new(),
+            min_interval_ms,
+        }
+    }
+
     /// Check if a trigger is allowed to fire. Returns true if allowed,
     /// false if rate-limited. Updates the last fire time on success.
     pub fn check_and_update(&mut self, trigger_id: u64) -> bool {

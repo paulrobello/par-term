@@ -32,7 +32,7 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ### Removed
 
-- **Public items with no caller are removed from `par-term-config`.** `ActionSplitDirection::label`, `TriggerRateLimiter::new` (the limiter stays constructible through `Default`), and the `display_name` methods on `InstallPromptState` and `SmartSelectionPrecision`. The next publish of the crate is a breaking (0.x minor) bump.
+- **Public items with no caller are removed from `par-term-config`.** `ActionSplitDirection::label` and the `display_name` methods on `InstallPromptState` and `SmartSelectionPrecision`. The next publish of the crate is a breaking (0.x minor) bump.
 
 ### Fixed
 
