@@ -188,10 +188,12 @@ These optional environment variables can be set by external scripts or shell int
 
 ## Test Harness Variables (Test-Only)
 
-These variables are read only by the bundled-shader snapshot and timing harness in `par-term-render/src/custom_shader_renderer/snapshot_tests.rs` (`#[ignore]`d tests). They have no effect on the released binaries. See [Measuring Performance](MEASURING_PERFORMANCE.md) for the bench invocation and the meanings of its output.
+These variables are read only by test code and have no effect on the released binaries. Most of them drive the bundled-shader snapshot and timing harness in `par-term-render/src/custom_shader_renderer/snapshot_tests.rs` (`#[ignore]`d tests; see [Measuring Performance](MEASURING_PERFORMANCE.md) for the bench invocation and the meanings of its output). Two more drive dedicated diagnostic tests: an attach-torture regression in `src/app/tmux_handler/notifications/mux_attach_torture_tests.rs` and a child-process re-exec test in `src/debug.rs`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `PAR_TERM_ATTACH_TORTURE_CYCLES` | `10` | Cycle count for the `#[ignore]`d mux attach-torture regression (`cargo test -p par-term --lib mux_attach_torture -- --ignored --nocapture`). Each cycle launches its own par-mux daemon and asserts the client mirror's screen stays byte-exact across relaunches. |
+| `PAR_TERM_CHILD_OPEN_LOG` | unset | Set (to any value) by the `unopenable_log_path_is_reported_on_stderr` test in `src/debug.rs` when it re-execs the test binary; the child takes the branch that opens a deliberately unopenable debug-log path so the stderr report can be asserted. Not a user-facing knob. |
 | `PAR_TERM_SHADER_SNAPSHOT_DIR` | unset | Output directory for snapshot PNGs, `diff.txt`, and `bench.txt`. |
 | `PAR_TERM_SHADER_SNAPSHOT_BASELINE` | unset | When set, compare every rendered PNG against a same-named baseline image and write a diff table to `diff.txt`. |
 | `PAR_TERM_SHADER_SNAPSHOT_BENCH` | unset | Set to a frame count to time that many frames at 2560x1600 (after 10 warm-up frames) instead of writing snapshots; results report GPU-timestamp or wall-clock median and p90 per shader to `bench.txt`. |
