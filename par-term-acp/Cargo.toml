@@ -25,6 +25,9 @@ shell-words.workspace = true
 # Logging
 log.workspace = true
 
+# O_NOFOLLOW / O_EXCL open flags for the atomic ACP write path (SEC-025)
+libc = "0.2.186"
+
 # Platform directories (SEC-011, SEC-014: sensitive path blocklist)
 dirs.workspace = true
 

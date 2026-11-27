@@ -378,6 +378,142 @@ pub fn read_file_with_range(
     }
 }
 
+// =========================================================================
+// Symlink-safe atomic write (SEC-025)
+// =========================================================================
+
+/// Distinguishes concurrent staged writes within one process.
+static WRITE_TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Build the staging path for a write to `path`.
+///
+/// Always a sibling of `path`: a cross-filesystem rename is a copy, which is
+/// not atomic, so the staging file must live in the target's own directory.
+fn write_temp_path_for(path: &std::path::Path) -> std::path::PathBuf {
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "par-term-acp-write".to_string());
+    let unique = WRITE_TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    path.with_file_name(format!("{file_name}.tmp.{}.{unique}", std::process::id()))
+}
+
+/// Refuse when the final path component of `path` is a symbolic link (SEC-025).
+///
+/// The probe opens `O_WRONLY|O_NOFOLLOW`, deliberately without `O_CREAT` or
+/// `O_TRUNC`: it must not modify the target, because the content is installed
+/// afterwards by an atomic rename and a truncating open here would reintroduce
+/// exactly the truncate-in-place corruption this fix removes. `O_NOFOLLOW`
+/// fails the open with `ELOOP` where a plain open would follow the link, so a
+/// symlink swapped into the path after the blocklist check can no longer
+/// redirect the write. `ENOENT` means the write creates a fresh file, which is
+/// fine; any other error is what the previous unconditional write would have
+/// failed with (a directory, a read-only file, ...).
+#[cfg(unix)]
+fn check_final_component_not_symlink(path: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => Err(format!(
+            "Access denied: '{}' has a symbolic link as its final path component. \
+             ACP writes never follow a symlink at the write target; replace the \
+             link with a regular file first.",
+            path.display()
+        )),
+        Err(e) => Err(format!("Failed to write file: {e}")),
+    }
+}
+
+/// Stage `bytes` in a sibling temporary file, fsync, then install them with a
+/// single `rename`.
+///
+/// The staging file is created `O_CREAT|O_EXCL|O_NOFOLLOW` at mode `0o600`
+/// before any byte is written, so a link planted at the freshly chosen staging
+/// path cannot redirect the payload and the payload is never briefly more
+/// permissive than owner-only. When the target already exists, its mode is
+/// restored onto the staging file just before the rename, matching
+/// `par-term-config::atomic_save`'s mode-preserving policy: these are
+/// user-owned files whose group-readable or executable bits must survive an
+/// ACP edit. A target that does not exist yet stays `0o600`, which is the safe
+/// direction for a file only its owner asked to create. On any failure the
+/// staging file is removed, leaving the previous content of the target
+/// byte-for-byte intact.
+///
+/// `rename` replaces the final directory entry without following it, so even a
+/// symlink that appears between the [`check_final_component_not_symlink`]
+/// probe and this call is replaced — never written through.
+#[cfg(unix)]
+fn stage_and_rename(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    // `symlink_metadata` deliberately: mode comes from the entry itself, not
+    // from whatever a raced symlink points at.
+    let target_mode = std::fs::symlink_metadata(path)
+        .ok()
+        .map(|m| m.permissions().mode() & 0o7777);
+    let temp_path = write_temp_path_for(path);
+
+    let result = (|| -> Result<(), String> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_EXCL)
+            .open(&temp_path)
+            .map_err(|e| format!("Failed to write file: {e}"))?;
+        file.write_all(bytes)
+            .map_err(|e| format!("Failed to write file: {e}"))?;
+        if let Some(mode) = target_mode {
+            file.set_permissions(std::fs::Permissions::from_mode(mode))
+                .map_err(|e| format!("Failed to write file: {e}"))?;
+        }
+        file.sync_all()
+            .map_err(|e| format!("Failed to write file: {e}"))?;
+        std::fs::rename(&temp_path, path).map_err(|e| format!("Failed to write file: {e}"))
+    })();
+
+    match result {
+        Ok(()) => {
+            // Best-effort fsync of the parent directory so the rename itself is
+            // durable; the payload is already installed either way.
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+                && let Ok(dir) = std::fs::File::open(parent)
+            {
+                let _ = dir.sync_all();
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp_path);
+            Err(e)
+        }
+    }
+}
+
+/// Unix install path: refuse a symlinked final component, then stage and
+/// rename atomically.
+#[cfg(unix)]
+fn write_bytes_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    check_final_component_not_symlink(path)?;
+    stage_and_rename(path, bytes)
+}
+
+/// Windows and other platforms: `custom_flags` is a Unix-only extension and
+/// creating a symlink there needs elevated privileges, so the SEC-025 race
+/// does not apply; keep the plain write, unchanged.
+#[cfg(not(unix))]
+fn write_bytes_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| format!("Failed to write file: {e}"))
+}
+
 /// Write content to a file, creating parent directories as needed.
 ///
 /// Requires an absolute path for safety.
@@ -395,9 +531,16 @@ pub fn read_file_with_range(
 /// created, on the path resolved through its nearest existing ancestor, and
 /// again afterwards once the parent really exists. The second pass is the
 /// authoritative one — only then can `canonicalize` follow the whole chain and
-/// see a symlink that was created along the way. A residual TOCTOU window
-/// remains between that check and the write itself, which is inherent to a
-/// path-based check and no wider than it was before nested creation worked.
+/// see a symlink that was created along the way.
+///
+/// SEC-025 closes the former residual window between that check and the write:
+/// on Unix the final path component is opened `O_NOFOLLOW` — a symlink swapped
+/// in after the check fails the write instead of being followed — and the
+/// payload is staged in a sibling temporary file and installed with `rename`,
+/// which replaces the final directory entry without ever following it, so the
+/// payload can no longer land in an unchecked file. A crash mid-write leaves
+/// either the complete previous file or the complete new one. On Windows, the
+/// plain write is kept (see [`write_bytes_atomic`]).
 pub fn write_file_safe(
     path: &str,
     content: &str,
@@ -418,7 +561,7 @@ pub fn write_file_safe(
             .map_err(|e| format!("Failed to create directories: {e}"))?;
     }
     check_write_path_allowed(path, config_dir)?;
-    std::fs::write(p, content).map_err(|e| format!("Failed to write file: {e}"))
+    write_bytes_atomic(p, content.as_bytes())
 }
 
 /// List directory entries, optionally filtering by a glob-like pattern.
@@ -852,5 +995,131 @@ mod tests {
             err.contains("Access denied") || err.contains("Cannot resolve"),
             "unexpected message: {err}"
         );
+    }
+
+    // ---- SEC-025: symlink-safe atomic write --------------------------------
+
+    /// A symlink at the final path component is refused outright instead of
+    /// being followed, and neither the link's target nor the link itself is
+    /// touched.
+    #[cfg(unix)]
+    #[test]
+    fn write_file_safe_refuses_a_symlinked_final_component() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let real = temp.path().join("real.txt");
+        std::fs::write(&real, "original").expect("seed target");
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        let link = temp.path().join("link.txt");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+
+        let err = write_file_safe(&link.to_string_lossy(), "pwned", None)
+            .expect_err("a symlinked final component must be refused");
+        assert!(err.contains("symlink"), "unexpected message: {err}");
+        assert_eq!(
+            std::fs::read_to_string(&real).expect("read target"),
+            "original",
+            "the link's target must be untouched"
+        );
+        assert!(
+            link.symlink_metadata()
+                .expect("link metadata")
+                .file_type()
+                .is_symlink(),
+            "the link itself must not be replaced"
+        );
+    }
+
+    /// The atomic install must not silently change an existing file's
+    /// permissions — the rename would otherwise replace the user's mode with
+    /// the staging file's.
+    #[cfg(unix)]
+    #[test]
+    fn write_file_safe_preserves_an_existing_files_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("script.sh");
+        std::fs::write(&target, "#!/bin/sh\n").expect("seed");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        write_file_safe(&target.to_string_lossy(), "#!/bin/sh\necho hi\n", None)
+            .expect("overwrite must succeed");
+
+        let mode = std::fs::metadata(&target)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o755, "the user's own mode must survive");
+    }
+
+    /// A target with no previous file is created owner-only, the safe default.
+    #[cfg(unix)]
+    #[test]
+    fn write_file_safe_creates_a_new_file_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("fresh.txt");
+
+        write_file_safe(&target.to_string_lossy(), "hello", None).expect("write");
+
+        let mode = std::fs::metadata(&target)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    /// When the atomic install fails after the payload is staged (here: the
+    /// target is a directory, so the rename cannot go through), the staging
+    /// file is cleaned up and the error is surfaced — no partial state is left
+    /// behind. Called directly because [`write_file_safe`]'s symlink probe
+    /// would refuse a directory target before staging ever starts.
+    #[cfg(unix)]
+    #[test]
+    fn stage_and_rename_failure_leaves_no_staging_file() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let blocked = temp.path().join("blocked");
+        std::fs::create_dir(&blocked).expect("blocking directory");
+
+        let err = stage_and_rename(&blocked, b"payload")
+            .expect_err("renaming over a directory must fail");
+        assert!(err.contains("Failed to write file"), "unexpected: {err}");
+
+        let leftovers: Vec<String> = std::fs::read_dir(temp.path())
+            .expect("read_dir")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".tmp."))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "staging files left behind: {leftovers:?}"
+        );
+        assert!(blocked.is_dir(), "the blocking target must be untouched");
+    }
+
+    /// A successful write installs exactly one file — no staging file is left
+    /// in the target directory.
+    #[test]
+    fn write_file_safe_leaves_no_staging_file_after_success() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("note.txt");
+
+        write_file_safe(&target.to_string_lossy(), "first", None).expect("first write");
+        write_file_safe(&target.to_string_lossy(), "second", None).expect("second write");
+
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read back"),
+            "second"
+        );
+        let names: Vec<String> = std::fs::read_dir(temp.path())
+            .expect("read_dir")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["note.txt".to_string()]);
     }
 }

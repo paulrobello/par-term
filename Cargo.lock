@@ -3798,6 +3798,7 @@ name = "par-term-acp"
 version = "0.7.1"
 dependencies = [
  "dirs",
+ "libc",
  "log",
  "serde",
  "serde_json",
