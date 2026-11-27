@@ -32,6 +32,7 @@
 pub mod cell_renderer;
 pub mod custom_shader_renderer;
 pub mod error;
+pub mod gpu_context;
 pub mod gpu_utils;
 pub mod graphics_renderer;
 pub mod renderer;
@@ -44,6 +45,7 @@ pub use cell_renderer::surface::{
     clamp_surface_extent, install_nonfatal_error_handler, texture_limits,
 };
 pub use cell_renderer::{Cell, CellRenderer, PaneViewport};
+pub use gpu_context::GpuContext;
 pub use custom_shader_renderer::CustomShaderRenderer;
 pub use error::RenderError;
 pub use graphics_renderer::{GraphicRenderInfo, GraphicsRenderer};
