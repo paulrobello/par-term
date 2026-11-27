@@ -15,6 +15,7 @@
 //! `ConfigWatcher::new` watches a path's parent for that exact filename and
 //! would never see a child of the directory.)
 
+use crate::LogErr;
 use crate::config::watcher::ConfigWatcher;
 use par_term_config::agent_commands::{
     AgentCommandFile, ConfirmationLedger, LoadedCommand, load_all_commands,
@@ -81,7 +82,7 @@ pub(crate) struct AgentCommandStore {
 impl AgentCommandStore {
     pub(crate) fn new() -> Self {
         let dir = par_term_config::agent_commands::commands_dir();
-        let _ = std::fs::create_dir_all(&dir);
+        std::fs::create_dir_all(&dir).warn_on_err("agent commands dir create");
         let mut store = Self {
             snapshot: BTreeMap::new(),
             watcher: None,

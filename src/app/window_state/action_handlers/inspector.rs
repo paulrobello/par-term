@@ -3,6 +3,7 @@
 //! Contains [`WindowState::handle_inspector_action_after_render`], dispatching
 //! all [`InspectorAction`] variants produced during egui rendering.
 
+use crate::LogErr;
 use crate::ai_inspector::chat::ChatMessage;
 use crate::ai_inspector::panel::InspectorAction;
 use crate::app::window_state::WindowState;
@@ -35,7 +36,7 @@ impl WindowState {
                     .add_filter("JSON", &["json"])
                     .save_file()
                 {
-                    let _ = std::fs::write(path, json);
+                    std::fs::write(path, json).warn_on_err("inspector JSON export");
                 }
             }
             InspectorAction::WriteToTerminal(cmd) => {

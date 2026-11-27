@@ -7,6 +7,7 @@
 //! - `cancel_upload_direct`  — write abort sequence directly to the PTY
 //! - `create_tgz_archive`    — build an iTerm2-compatible tar.gz payload
 
+use crate::LogErr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -206,7 +207,7 @@ impl WindowState {
             // Acceptable risk: blocking_lock() from sync winit event loop.
             // See docs/CONCURRENCY.md for mutex strategy.
             let term = tab.terminal.blocking_read();
-            let _ = term.write(b"abort\n");
+            term.write(b"abort\n").warn_on_err("PTY abort write");
         });
     }
 }

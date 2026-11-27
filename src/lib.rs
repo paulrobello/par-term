@@ -83,6 +83,8 @@ pub(crate) mod help_content;
 pub mod help_ui;
 pub mod http;
 pub mod integrations_ui;
+pub mod log_err;
+pub use log_err::LogErr;
 pub mod macos_blur; // macOS window blur using private CGS API
 #[cfg(target_os = "macos")]
 pub mod macos_ffi; // shared dlsym helpers for the private-API modules (QA-011)

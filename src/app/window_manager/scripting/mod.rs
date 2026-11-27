@@ -15,6 +15,7 @@ mod deferred_actions;
 mod scripting_lifecycle;
 mod write_text;
 
+use crate::LogErr;
 use std::time::Instant;
 
 use par_term_scripting::ScriptStatus;
@@ -271,7 +272,10 @@ impl WindowManager {
                             .and_then(|s| s.clone())
                     {
                         for event in forwarder.drain_events() {
-                            let _ = tab.scripting.script_manager.send_event(script_id, &event);
+                            tab.scripting
+                                .script_manager
+                                .send_event(script_id, &event)
+                                .warn_on_err("script stdin event delivery");
                         }
                     }
 

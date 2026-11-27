@@ -1,6 +1,7 @@
 //! Tab manager for coordinating multiple terminal tabs within a window
 
 use super::{Tab, TabId};
+use crate::LogErr;
 use crate::config::Config;
 use crate::profile::Profile;
 use anyhow::Result;
@@ -235,19 +236,21 @@ impl TabManager {
             // path (`WindowState::perform_shutdown`): logger stop flushes
             // buffered I/O and the Arc drops may wait on reader threads —
             // both belong off the UI thread, in parallel per session.
-            let _ = std::thread::Builder::new()
+            std::thread::Builder::new()
                 .name("mux-logger-cleanup".into())
                 .spawn(move || {
                     for logger_arc in session_loggers {
                         if let Some(ref mut logger) = *logger_arc.lock() {
-                            let _ = logger.stop();
+                            logger.stop().warn_on_err("session logger stop");
                         }
                     }
-                });
+                })
+                .warn_on_err("mux session logger cleanup thread spawn");
             for (i, arc) in terminal_arcs.into_iter().enumerate() {
-                let _ = std::thread::Builder::new()
+                std::thread::Builder::new()
                     .name(format!("mux-pty-cleanup-{i}"))
-                    .spawn(move || drop(arc));
+                    .spawn(move || drop(arc))
+                    .warn_on_err("mux pty cleanup thread spawn");
             }
         }
 

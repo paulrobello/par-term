@@ -1,3 +1,4 @@
+use crate::LogErr;
 use crate::app::window_state::WindowState;
 use crate::url_detection;
 use std::sync::Arc;
@@ -230,7 +231,7 @@ impl WindowState {
                                     }
                                 }
 
-                                let _ = term.paste(&text);
+                                term.paste(&text).warn_on_err("PTY paste");
                             });
                         }
                     }

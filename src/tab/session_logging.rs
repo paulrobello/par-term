@@ -3,6 +3,7 @@
 //! Provides methods for toggling session logging on/off and querying its state,
 //! plus the shared auto-logging arming used by tab construction.
 
+use crate::LogErr;
 use crate::config::{Config, SessionLogFormat};
 use crate::session_logger::{SessionLogger, SharedSessionLogger};
 use crate::tab::Tab;
@@ -41,7 +42,8 @@ pub(crate) fn arm_auto_session_logger(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&logs_dir, std::fs::Permissions::from_mode(0o700));
+        std::fs::set_permissions(&logs_dir, std::fs::Permissions::from_mode(0o700))
+            .warn_on_err("session logs dir permissions");
     }
 
     let title_with_ts = Some(format!(
@@ -129,7 +131,8 @@ impl Tab {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&logs_dir, std::fs::Permissions::from_mode(0o700));
+                std::fs::set_permissions(&logs_dir, std::fs::Permissions::from_mode(0o700))
+                    .warn_on_err("session logs dir permissions");
             }
 
             // Get terminal dimensions

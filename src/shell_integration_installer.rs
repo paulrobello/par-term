@@ -19,6 +19,7 @@
 //! surfaced to the caller for display. New code added to this module should
 //! follow the same pattern.
 
+use crate::LogErr;
 use crate::config::{Config, ShellType};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -141,7 +142,8 @@ pub fn install(shell: Option<ShellType>) -> Result<InstallResult, String> {
     if shell == ShellType::PowerShell {
         if let Some(doc) = dirs::document_dir() {
             let five_one = doc.join("WindowsPowerShell").join("profile.ps1");
-            let _ = add_to_rc_file(&five_one, ShellType::PowerShell);
+            add_to_rc_file(&five_one, ShellType::PowerShell)
+                .warn_on_err("PowerShell rc-file integration");
         }
     }
 
@@ -200,7 +202,7 @@ pub fn uninstall() -> Result<UninstallResult, String> {
     // Remove bin directory with file transfer utilities
     let bin_dir = integration_dir.join("bin");
     if bin_dir.exists() {
-        let _ = fs::remove_dir_all(&bin_dir);
+        fs::remove_dir_all(&bin_dir).warn_on_err("integration bin dir removal");
     }
 
     Ok(result)

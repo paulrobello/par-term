@@ -3,6 +3,7 @@
 //! poll loop reports. Split from `mux.rs`, which owns the app wiring
 //! (attach/detach lifecycle, input routing, client capability pushes).
 
+use crate::LogErr;
 use crate::app::tmux_handler::graphics_seed::graphics_seed_osc_bytes;
 use crate::app::tmux_handler::tmux_state::{MuxJob, MuxJobResult, PaneSeedPayload, TmuxTransport};
 use par_term_emu_core_rust::mux::MuxClient;
@@ -207,7 +208,7 @@ fn spawn_send_worker(
         while let Ok(item) = inbox.recv() {
             match item {
                 WorkItem::Send(command) => {
-                    let _ = send(&command);
+                    send(&command).warn_on_err("mux daemon command send");
                 }
                 WorkItem::Job(job) => {
                     if results
@@ -289,7 +290,7 @@ fn upload_file(
         MAX_UPLOAD_CHUNK_BYTES, MAX_UPLOAD_NAME_BYTES, MAX_UPLOAD_TOTAL_BYTES,
     };
     let abort = |id: u64| {
-        let _ = send_checked(&format!("upload-abort {id}"));
+        send_checked(&format!("upload-abort {id}")).warn_on_err("mux upload abort send");
     };
     let name_bytes = file_name.len();
     if name_bytes > MAX_UPLOAD_NAME_BYTES {
