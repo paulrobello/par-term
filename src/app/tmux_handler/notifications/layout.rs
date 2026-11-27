@@ -177,7 +177,7 @@ impl WindowState {
             // No tab mapping found - create a new tab for this tmux window
             self.create_tab_for_layout(window_id, &parsed_layout, &pane_ids, bounds_info);
         }
-        self.apply_daemon_zoom(window_id, &parsed_layout, zoomed);
+        super::layout_zoom::apply_daemon_zoom(self, window_id, &parsed_layout, zoomed);
     }
 
     /// Apply a parsed tmux layout to an already-mapped tab.
