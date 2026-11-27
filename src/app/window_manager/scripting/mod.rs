@@ -336,8 +336,11 @@ impl WindowManager {
         // A script index with no live slot in any tab keeps whatever error the
         // settings window is already showing: nothing will produce that text
         // again, and clearing it would erase the reason the script is not running.
-        let mut error_state: Vec<String> =
-            sweep.error_lines.iter().map(|lines| lines.join("\n")).collect();
+        let mut error_state: Vec<String> = sweep
+            .error_lines
+            .iter()
+            .map(|lines| lines.join("\n"))
+            .collect();
         if let Some(sw) = &self.settings_window {
             for (i, err) in error_state.iter_mut().enumerate() {
                 if !sweep.has_live_slot[i]

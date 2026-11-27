@@ -114,15 +114,15 @@ pub(super) fn show_plugin_git_actions(ui: &mut egui::Ui, settings: &mut Settings
                 plugin_git::update_fetch(&dir)
                     .map_err(|e| e.to_string())
                     .map(|preview| {
-                    if preview.up_to_date {
-                        PluginGitOutcome::Done(format!(
-                            "{id} is already up to date ({}).",
-                            preview.current
-                        ))
-                    } else {
-                        PluginGitOutcome::UpdateReady { id, preview }
-                    }
-                })
+                        if preview.up_to_date {
+                            PluginGitOutcome::Done(format!(
+                                "{id} is already up to date ({}).",
+                                preview.current
+                            ))
+                        } else {
+                            PluginGitOutcome::UpdateReady { id, preview }
+                        }
+                    })
             });
         }
         // Destructive: arm on the first click, act on the second.

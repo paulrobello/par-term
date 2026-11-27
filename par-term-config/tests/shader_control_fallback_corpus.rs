@@ -63,18 +63,46 @@ fn typed_fallback_as_glsl(value: &ShaderUniformValue, uniform_type: &str) -> Str
 /// Every control kind, as the `(directive, uniform declaration, GLSL uniform
 /// type)` triple the transpiler sees for an attached uniform.
 const CORPUS: &[(&str, &str, &str)] = &[
-    ("// control slider min=0.25 max=1 step=0.01", "uniform float uV;", "float"),
-    ("// control angle unit=radians", "uniform float uV;", "float"),
+    (
+        "// control slider min=0.25 max=1 step=0.01",
+        "uniform float uV;",
+        "float",
+    ),
+    (
+        "// control angle unit=radians",
+        "uniform float uV;",
+        "float",
+    ),
     ("// control checkbox", "uniform bool uV;", "bool"),
     ("// control color", "uniform vec3 uV;", "vec3"),
     ("// control color alpha=true", "uniform vec4 uV;", "vec4"),
-    ("// control int min=2 max=9 step=2", "uniform int uV;", "int"),
-    ("// control select options=\"Low,High\"", "uniform int uV;", "int"),
-    ("// control channel options=\"1,3\"", "uniform int uV;", "int"),
+    (
+        "// control int min=2 max=9 step=2",
+        "uniform int uV;",
+        "int",
+    ),
+    (
+        "// control select options=\"Low,High\"",
+        "uniform int uV;",
+        "int",
+    ),
+    (
+        "// control channel options=\"1,3\"",
+        "uniform int uV;",
+        "int",
+    ),
     ("// control channel", "uniform int uV;", "int"),
-    ("// control vec2 min=0.25 max=1 step=0.01", "uniform vec2 uV;", "vec2"),
+    (
+        "// control vec2 min=0.25 max=1 step=0.01",
+        "uniform vec2 uV;",
+        "vec2",
+    ),
     ("// control point", "uniform vec2 uV;", "vec2"),
-    ("// control range min=0.25 max=8 step=0.5", "uniform vec2 uV;", "vec2"),
+    (
+        "// control range min=0.25 max=8 step=0.5",
+        "uniform vec2 uV;",
+        "vec2",
+    ),
 ];
 
 #[test]
@@ -112,7 +140,11 @@ fn hoisted_fallback_matches_typed_fallback_for_every_control_kind() {
 fn hoisted_fallback_exposes_the_old_per_kind_literals() {
     // The exact literals the deleted render-side table produced.
     let cases = [
-        ("// control slider min=0.25 max=1 step=0.01", "float", "0.25"),
+        (
+            "// control slider min=0.25 max=1 step=0.01",
+            "float",
+            "0.25",
+        ),
         ("// control angle", "float", "0.0"),
         ("// control checkbox", "bool", "false"),
         ("// control color", "vec3", "vec3(1.0)"),
@@ -122,9 +154,17 @@ fn hoisted_fallback_exposes_the_old_per_kind_literals() {
         ("// control select options=\"Low,High\"", "int", "0"),
         ("// control channel options=\"1,3\"", "int", "1"),
         ("// control channel", "int", "0"),
-        ("// control vec2 min=0.25 max=1 step=0.01", "vec2", "vec2(0.25)"),
+        (
+            "// control vec2 min=0.25 max=1 step=0.01",
+            "vec2",
+            "vec2(0.25)",
+        ),
         ("// control point", "vec2", "vec2(0.5)"),
-        ("// control range min=0.25 max=8 step=0.5", "vec2", "vec2(0.25, 8.0)"),
+        (
+            "// control range min=0.25 max=8 step=0.5",
+            "vec2",
+            "vec2(0.25, 8.0)",
+        ),
     ];
     for (directive, uniform_type, expected) in cases {
         assert_eq!(
@@ -144,7 +184,10 @@ fn malformed_unterminated_quote_is_reported_and_fallback_still_computes() {
     let source = format!("{directive}\nuniform int uV;\n");
 
     // Shared tokenizer: the malformed token is reported, not swallowed.
-    let rest = directive.trim().strip_prefix("// control ").expect("prefix");
+    let rest = directive
+        .trim()
+        .strip_prefix("// control ")
+        .expect("prefix");
     let (tokens, malformed) = par_term_config::tokenize_control_directive(rest);
     assert_eq!(malformed.len(), 1, "unterminated quote must be reported");
     assert!(tokens.contains(&"options=\"Low,High".to_string()));
@@ -162,8 +205,9 @@ fn malformed_unterminated_quote_is_reported_and_fallback_still_computes() {
     // Case B: the malformed token is unrelated to the literal (a label), so
     // the literal still computes while the malformed token stays reported.
     let labelled = "// control slider min=0.25 max=1 step=0.01 label=\"Speed";
-    let (_, label_malformed) =
-        par_term_config::tokenize_control_directive(labelled.trim().strip_prefix("// control ").expect("prefix"));
+    let (_, label_malformed) = par_term_config::tokenize_control_directive(
+        labelled.trim().strip_prefix("// control ").expect("prefix"),
+    );
     assert_eq!(label_malformed.len(), 1);
     assert_eq!(
         attached_control_fallback_literal(labelled, "float"),

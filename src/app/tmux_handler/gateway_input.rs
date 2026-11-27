@@ -238,7 +238,6 @@ impl WindowState {
         Some(format!("send-keys -t @{} {}\n", tmux_window_id, escaped))
     }
 
-
     /// Send paste text through tmux gateway mode.
     ///
     /// Uses send-keys -l for literal text to handle special characters properly.

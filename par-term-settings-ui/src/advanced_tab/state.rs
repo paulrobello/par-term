@@ -14,6 +14,10 @@ pub struct AdvancedTabState {
     pub anti_idle_custom_code: bool,
     /// In-flight import-from-URL fetch (QA-104): the worker thread's channel
     /// carrying `(mode, Result<body, error>)`. `Some` while a fetch runs.
-    pub(crate) import_fetch_receiver:
-        Option<std::sync::mpsc::Receiver<(crate::advanced_tab::import_export::ImportMode, Result<String, String>)>>,
+    pub(crate) import_fetch_receiver: Option<
+        std::sync::mpsc::Receiver<(
+            crate::advanced_tab::import_export::ImportMode,
+            Result<String, String>,
+        )>,
+    >,
 }

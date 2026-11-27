@@ -283,11 +283,7 @@ fn import_preferences_from_url(settings: &mut SettingsUI, mode: ImportMode) {
     if url.is_empty() {
         return;
     }
-    if settings
-        .advanced_tab
-        .import_fetch_receiver
-        .is_some()
-    {
+    if settings.advanced_tab.import_fetch_receiver.is_some() {
         return;
     }
 

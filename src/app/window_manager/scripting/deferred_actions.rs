@@ -16,7 +16,11 @@ use std::process::Stdio;
 use winit::window::WindowId;
 
 /// A `Notify` command: deliver an OS notification.
-pub(super) fn handle_notify(ws: &mut crate::app::window_state::WindowState, title: String, body: String) {
+pub(super) fn handle_notify(
+    ws: &mut crate::app::window_state::WindowState,
+    title: String,
+    body: String,
+) {
     // SEC-022: audit records must be visible by default and
     // free of secret-bearing payloads, so the record carries
     // the outcome and sizes only.
@@ -128,8 +132,7 @@ pub(super) fn handle_write_text(
     // it. The id is scoped to the target for the same reason:
     // two tabs running one script are two separate decisions.
     let target = AutomationTarget { window_id, tab_id };
-    let action_id =
-        write_text::tab_scoped_write_text_action_id(&script_name, &clean, target);
+    let action_id = write_text::tab_scoped_write_text_action_id(&script_name, &clean, target);
     let session_approved = ws
         .trigger_state
         .always_allow_trigger_ids
@@ -160,11 +163,7 @@ pub(super) fn handle_write_text(
             if let Ok(term) = tab.terminal.try_read()
                 && let Err(e) = term.write_str(&clean)
             {
-                log::error!(
-                    "Script[{}] WriteText write failed: {}",
-                    config_index,
-                    e
-                );
+                log::error!("Script[{}] WriteText write failed: {}", config_index, e);
             }
         }
         // SEC-022: executed-write audit record — outcome and
@@ -224,8 +223,7 @@ pub(super) fn handle_run_command(
     };
 
     // Command denylist check
-    if let Some(pattern) = par_term_config::check_command_denylist(&program, &args)
-    {
+    if let Some(pattern) = par_term_config::check_command_denylist(&program, &args) {
         // SEC-022: name the program and the matched pattern,
         // never the argument values (a denied command can
         // still carry secrets in its arguments).
@@ -320,5 +318,3 @@ pub(super) fn handle_change_config(
 
     WindowManager::apply_script_config_change(ws, &key, &value, config_index);
 }
-
-

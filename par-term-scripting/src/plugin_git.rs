@@ -149,9 +149,8 @@ fn stage_into_place(root: &Path, staging: &Path) -> Result<DiscoveredPlugin, Scr
     // Full validation runs on the final path only — validate_plugin_dir
     // requires the directory name to equal the manifest id, which is not
     // true of the staging name.
-    let installed = validate_plugin_dir(&final_dir).map_err(|reason| {
-        ScriptError::other(format!("cloned plugin failed validation: {reason}"))
-    });
+    let installed = validate_plugin_dir(&final_dir)
+        .map_err(|reason| ScriptError::other(format!("cloned plugin failed validation: {reason}")));
     let installed = installed.and_then(|plugin| {
         let head = head_commit(&final_dir)?;
         write_commit_record(&final_dir, INSTALLED_COMMIT_FILE, &head)?;
@@ -603,7 +602,8 @@ mod tests {
             "error should name the refusal: {err}"
         );
         assert!(
-            err.to_string().contains(existing.display().to_string().as_str()),
+            err.to_string()
+                .contains(existing.display().to_string().as_str()),
             "error should name the target directory: {err}"
         );
         // The hand-placed directory is untouched.
@@ -630,7 +630,10 @@ mod tests {
         let fx = fixture("com.test.panel", PANEL_MANIFEST);
         let nowhere = fx._tmp.path().join("does-not-exist");
         let err = add(&fx.root, &file_url(&nowhere)).expect_err("clone must fail");
-        assert!(err.to_string().contains("git clone failed"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("git clone failed"),
+            "unexpected error: {err}"
+        );
         assert!(!installed_plugin(&fx).exists());
     }
 
@@ -759,8 +762,14 @@ mod tests {
         git_commit(&dir, "local change");
 
         let err = update_fetch(&dir).expect_err("must refuse a moved HEAD");
-        assert!(err.to_string().contains("changed outside"), "unexpected error: {err}");
-        assert!(err.to_string().contains("remove and re-add"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("changed outside"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            err.to_string().contains("remove and re-add"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
@@ -896,7 +905,10 @@ mod tests {
         cmd.arg("30");
         let err = output_with_timeout(&mut cmd, Duration::from_millis(500))
             .expect_err("sleep 30 must exceed a 500ms deadline");
-        assert!(err.to_string().contains("timed out"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("timed out"),
+            "unexpected error: {err}"
+        );
     }
 
     #[cfg(unix)]

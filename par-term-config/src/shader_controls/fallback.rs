@@ -34,10 +34,7 @@ pub(crate) fn format_glsl_float_literal(value: f32) -> String {
 /// for slider-like kinds, quoted-CSV validation for select, in-range channel
 /// numbers for channel). `None` means the directive is too malformed to
 /// trust, and the caller should use its per-GLSL-type default instead.
-pub fn attached_control_fallback_literal(
-    comment_line: &str,
-    uniform_type: &str,
-) -> Option<String> {
+pub fn attached_control_fallback_literal(comment_line: &str, uniform_type: &str) -> Option<String> {
     let rest = comment_line.trim().strip_prefix("// control ")?;
     let (tokens, _malformed_tokens) = super::tokenize_control_directive(rest);
     let control_type = tokens.first()?.as_str();
