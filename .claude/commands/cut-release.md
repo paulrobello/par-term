@@ -70,6 +70,7 @@ commit changes, then sync with remote before pushing:
 
 - Run `make deploy` — publishing is tag-gated: it creates+pushes the `v<version>` tag, which is the release approval and triggers Release and Deploy. A plain `gh workflow run "Release and Deploy"` builds/tests only and publishes nothing.
 - Monitor cicd every 5 minutes for issues and fix any found and re-trigger deploy
+- After deploy is completed run `git pull; make install clean`
 
 ## Final Release Summary
 
