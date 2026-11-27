@@ -160,7 +160,8 @@ pub mod prelude {
         pub use crate::shader_config::{resolve_cursor_shader_config, resolve_shader_config};
         pub use crate::shader_controls::{
             AngleUnit, ShaderControl, ShaderControlKind, ShaderControlParseResult,
-            ShaderControlWarning, SliderScale, fallback_value_for_control, parse_shader_controls,
+            ShaderControlWarning, SliderScale, attached_control_fallback_literal,
+            fallback_value_for_control, parse_shader_controls, tokenize_control_directive,
         };
         pub use crate::shader_metadata::{
             CursorShaderMetadataCache, ShaderMetadataCache, parse_cursor_shader_metadata,
@@ -303,7 +304,8 @@ pub use shader_config::{resolve_cursor_shader_config, resolve_shader_config};
 // Shader controls
 pub use shader_controls::{
     AngleUnit, ShaderControl, ShaderControlKind, ShaderControlParseResult, ShaderControlWarning,
-    SliderScale, fallback_value_for_control, parse_shader_controls,
+    SliderScale, attached_control_fallback_literal, fallback_value_for_control,
+    parse_shader_controls, tokenize_control_directive,
 };
 // Shader metadata
 pub use shader_metadata::{CursorShaderMetadataCache, ShaderMetadataCache};

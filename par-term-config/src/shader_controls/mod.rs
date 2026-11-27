@@ -123,6 +123,7 @@ const MAX_SHADER_COLOR_CONTROLS: usize = 16;
 const MAX_SHADER_INT_CONTROLS: usize = 16;
 const MAX_SHADER_VEC2_CONTROLS: usize = 16;
 
+mod fallback;
 mod float_kinds;
 mod int_kinds;
 mod parse_helpers;
@@ -132,9 +133,12 @@ mod vec2_kinds;
 #[cfg(test)]
 mod tests;
 
+pub use fallback::attached_control_fallback_literal;
+pub use parse_helpers::tokenize_control_directive;
+
 use parse_helpers::{
     ControlDirective, check_and_push_capacity_warning, parse_key_values, parse_quoted_label,
-    parse_uniform_declaration, push_warning, tokenize_control_directive,
+    parse_uniform_declaration, push_warning,
 };
 
 /// The five capacity budgets, one per uniform storage class.
