@@ -78,7 +78,8 @@ pub(super) fn active_tab_all_panes_running(ws: &WindowState) -> bool {
             pm.all_panes().iter().any(|p| p.is_running())
         } else {
             // Fallback: no pane manager, check tab.terminal directly
-            tab.try_with_terminal(|term| term.is_running()).unwrap_or(true)
+            tab.try_with_terminal(|term| term.is_running())
+                .unwrap_or(true)
         }
     } else {
         true

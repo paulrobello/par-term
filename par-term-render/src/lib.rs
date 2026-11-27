@@ -45,9 +45,9 @@ pub use cell_renderer::surface::{
     clamp_surface_extent, install_nonfatal_error_handler, texture_limits,
 };
 pub use cell_renderer::{Cell, CellRenderer, PaneViewport};
-pub use gpu_context::GpuContext;
 pub use custom_shader_renderer::CustomShaderRenderer;
 pub use error::RenderError;
+pub use gpu_context::GpuContext;
 pub use graphics_renderer::{GraphicRenderInfo, GraphicsRenderer};
 pub use renderer::{
     DividerRenderInfo, PaneCaptureParams, PaneDividerSettings, PaneRenderInfo, PaneTitleInfo,
