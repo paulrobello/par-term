@@ -43,7 +43,7 @@ pub(crate) fn arm_auto_session_logger(
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&logs_dir, std::fs::Permissions::from_mode(0o700))
-            .warn_on_err("session logs dir permissions");
+            .warn_on_err("recording log dir permissions");
     }
 
     let title_with_ts = Some(format!(
@@ -132,7 +132,7 @@ impl Tab {
             {
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(&logs_dir, std::fs::Permissions::from_mode(0o700))
-                    .warn_on_err("session logs dir permissions");
+                    .warn_on_err("recording log dir permissions");
             }
 
             // Get terminal dimensions
