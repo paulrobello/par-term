@@ -19,8 +19,7 @@ impl WindowState {
         // On miss: clipboard history UI shows stale entries. Acceptable for a UI toggle;
         // the user can dismiss and re-open to get fresh entries.
         if let Some(tab) = self.tab_manager.active_tab() {
-            let terminal = tab.read_terminal_handle();
-            if let Ok(term) = terminal.try_read() {
+            tab.try_with_read_terminal(|term| {
                 // Get history for all slots and merge
                 let mut all_entries = Vec::new();
                 all_entries.extend(term.get_clipboard_history(ClipboardSlot::Primary));
@@ -33,7 +32,7 @@ impl WindowState {
                 self.overlay_ui
                     .clipboard_history_ui
                     .update_entries(all_entries);
-            }
+            });
         }
 
         self.overlay_ui.clipboard_history_ui.toggle();

@@ -120,10 +120,10 @@ impl WindowState {
                         let tab_terminal = std::sync::Arc::clone(&tab.terminal);
                         if let Some(pm) = tab.pane_manager_mut() {
                             for pane in pm.all_panes_mut() {
-                                if !std::sync::Arc::ptr_eq(&pane.terminal, &tab_terminal)
-                                    && let Ok(mut term) = pane.terminal.try_write()
-                                {
-                                    term.set_theme(theme.clone());
+                                if !std::sync::Arc::ptr_eq(&pane.terminal, &tab_terminal) {
+                                    pane.try_with_terminal_mut(|term| {
+                                        term.set_theme(theme.clone());
+                                    });
                                 }
                                 pane.cache.invalidate_pane_cells();
                             }

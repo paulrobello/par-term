@@ -253,14 +253,15 @@ impl WindowState {
                 }
                 // A crash capture must not be dropped on lock contention: the
                 // pane is about to be destroyed by the Close action below.
-                let terminal = pane.terminal.blocking_read();
-                let Some(exit_code) = terminal.exit_code_if_dead() else {
+                let Some((exit_code, tail)) = pane.blocking_with_terminal(|terminal| {
+                    let exit_code = terminal.exit_code_if_dead()?;
+                    let tail = terminal.export_text();
+                    Some((exit_code, tail))
+                }) else {
                     // Dead by the reader flag but not yet reaped; a later
                     // pass picks it up.
                     continue;
                 };
-                let tail = terminal.export_text();
-                drop(terminal);
                 let label = format!("'{}' pane {}", tab.title, pane.id);
                 if self
                     .crash_triage
