@@ -115,7 +115,7 @@ fn drain(
         #[cfg(feature = "mux")]
         let writer = session.input_handle();
         #[cfg(not(feature = "mux"))]
-        let writer = session.is_running().then(|| session.get_writer()).flatten();
+        let pty_for_write = std::sync::Arc::clone(&pty);
         drop(session);
         drop(pty);
         let live = || {
@@ -127,20 +127,20 @@ fn drain(
         };
         let write = |bytes: &[u8]| {
             live()?;
-            let writer = writer.as_ref().ok_or(PtyError::NotStartedError)?;
             #[cfg(feature = "mux")]
             {
-                writer.write(bytes)
+                writer
+                    .as_ref()
+                    .ok_or(PtyError::NotStartedError)?
+                    .write(bytes)
             }
             #[cfg(not(feature = "mux"))]
             {
-                use std::io::Write;
-                // Mirror PtySession::write on builds without the core input handle.
+                // Route through PtySession::write so a paste serializes FIFO with
+                // queued keyboard bytes (0.91.0's InputWriterQueue); recording
+                // runs in the core's enqueue path.
                 par_term_emu_core_rust::debug::log_pty_write(bytes);
-                term.write().record_input(bytes);
-                let mut writer = writer.lock();
-                writer.write_all(bytes).map_err(PtyError::IoError)?;
-                writer.flush().map_err(PtyError::IoError)
+                pty_for_write.lock().write(bytes)
             }
         };
         let result = match input {
