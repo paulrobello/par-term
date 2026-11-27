@@ -1,12 +1,12 @@
 [package]
 name = "par-term-input"
 version = "0.2.1"
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
 description = "Input sequence generation for par-term terminal emulator"
-license = "MIT"
-repository = "https://github.com/paulrobello/par-term"
+license.workspace = true
+repository.workspace = true
 keywords = ["terminal", "input", "keyboard", "escape-sequences"]
 categories = ["command-line-utilities"]
 

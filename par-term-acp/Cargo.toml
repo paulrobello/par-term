@@ -1,12 +1,12 @@
 [package]
 name = "par-term-acp"
 version = "0.7.1"
-edition = "2024"
-rust-version = "1.100"
+edition.workspace = true
+rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
 description = "Agent Communication Protocol (ACP) implementation for par-term"
-license = "MIT"
-repository = "https://github.com/paulrobello/par-term"
+license.workspace = true
+repository.workspace = true
 keywords = ["terminal", "acp", "agent", "jsonrpc"]
 categories = ["development-tools"]
 
