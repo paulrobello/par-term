@@ -1,5 +1,7 @@
 # ENH-008 — Honor `XDG_CONFIG_HOME` (and decide about the other XDG variables)
 
+*Historical plan document (ENH-008, July 2026): paths below reference the tree as it was when written; not current.*
+
 > **Impact**: medium · **Effort**: medium · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) **DOC-005** (High) — the *behavior-change*
 > branch of that finding
 >

@@ -1,5 +1,7 @@
 # ENH-005 — Tests for `par-term-input` and the pane render path
 
+*Historical plan document (ENH-005, July 2026): paths below reference the tree as it was when written; not current.*
+
 > **Impact**: high · **Effort**: large · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) Code Quality test-coverage assessment;
 > enabled QA-011 and ARC-004
 

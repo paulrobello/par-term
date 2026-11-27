@@ -1,5 +1,7 @@
 # ENH-003 — Panic boundary that preserves session state
 
+*Historical plan document (ENH-003, July 2026): paths below reference the tree as it was when written; not current.*
+
 > **Impact**: high · **Effort**: medium · **Source**: the 2026-07 audit (`git show b2bf8778:AUDIT.md`) — cross-cutting over QA-004…QA-008, QA-014,
 > QA-015; depends on QA-023
 

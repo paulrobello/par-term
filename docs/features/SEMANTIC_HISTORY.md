@@ -80,7 +80,7 @@ Paths are detected when they start with:
 | Format | Example | Description |
 |--------|---------|-------------|
 | Path only | `./src/main.rs` | Opens file at line 1 |
-| Path only (bare relative) | `docs/guide.html` | Opens file at line 1; must exist under the pane's working directory |
+| Path only (bare relative) | `docs/guide.html` | Opens file at line 1; must exist under the pane's working directory <!-- doc-path: example --> |
 | Path only (absolute) | `/usr/local/bin/cargo` | Opens absolute path (two+ components required) |
 | Path:line | `./src/main.rs:42` | Opens file at line 42 |
 | Path:line:col | `./src/main.rs:42:10` | Opens file at line 42, column 10 |
@@ -250,7 +250,7 @@ Cmd/Ctrl+Click on `./src/main.rs:42:10` opens `src/main.rs` at line 42, column 1
 ```
   File "./app/handlers.py", line 15, in process
 ```
-Cmd/Ctrl+Click on `./app/handlers.py` opens `handlers.py`. The path is detected, but Python's `, line N` suffix is not one of the supported line-number formats (`:N`, `[N]`, `(N)`), so the file opens at line 1.
+Cmd/Ctrl+Click on `./app/handlers.py` opens `handlers.py`. The path is detected, but Python's `, line N` suffix is not one of the supported line-number formats (`:N`, `[N]`, `(N)`), so the file opens at line 1. <!-- doc-path: example -->
 
 **Build output with relative paths:**
 ```

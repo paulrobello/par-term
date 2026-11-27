@@ -45,7 +45,7 @@ New to par-term? The [Getting Started Guide](docs/guides/GETTING_STARTED.md) wal
 
 ### 0.57.0
 
-Semantic history gets smarter and the daemon gets cheaper: URL detection now recognizes bare relative paths like `docs/guide.html` — clickable only when the file exists under the pane's current working directory — and core library 0.89.0 brings the par-mux daemon's idle-CPU cut, the attach replay fence that finishes off the daemon-restart output-corruption class, and agy (Antigravity CLI) as a detectable agent integration. Restage the bundled daemon with `scripts/build-par-mux.sh` after installing.
+Semantic history gets smarter and the daemon gets cheaper: URL detection now recognizes bare relative paths like `docs/guide.html` — clickable only when the file exists under the pane's current working directory — and core library 0.89.0 brings the par-mux daemon's idle-CPU cut, the attach replay fence that finishes off the daemon-restart output-corruption class, and agy (Antigravity CLI) as a detectable agent integration. Restage the bundled daemon with `scripts/build-par-mux.sh` after installing. <!-- doc-path: example -->
 
 - **Bare relative paths clickable** — `docs/foo.html`-style matches resolve against the pane's cwd before they highlight.
 - **Daemon idle CPU cut** — in-process mux servers stop burning cycles while idle (core a3d57308).

@@ -1,5 +1,7 @@
 # ENH-004 — Dispatch tables for the Critical-complexity event handlers
 
+*Historical plan document (ENH-004, July 2026): paths below reference the tree as it was when written; not current.*
+
 > **Impact**: medium · **Effort**: large · **Source**: par-mem complexity + churn analytics, plus the 2026-07 audit (`git show b2bf8778:AUDIT.md`)
 
 ## Goal
