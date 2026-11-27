@@ -16,6 +16,7 @@ use std::sync::Arc;
 use super::super::window_state::WindowState;
 #[cfg(feature = "mux")]
 use super::pane_ops::mux_close_check_begin;
+#[cfg(feature = "mux")]
 use crate::app::tmux_handler::tmux_state::MuxCloseCheckTarget;
 
 impl WindowState {

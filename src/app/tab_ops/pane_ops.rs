@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::super::window_state::WindowState;
+#[cfg(feature = "mux")]
 use crate::app::tmux_handler::tmux_state::{MuxCloseCheckPending, MuxCloseCheckTarget};
 
 impl WindowState {

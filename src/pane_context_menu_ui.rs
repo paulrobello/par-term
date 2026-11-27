@@ -69,6 +69,7 @@ impl PaneContextMenuUI {
     }
 
     /// The pane the menu is open for, when it is open.
+    #[cfg(feature = "mux")]
     pub(crate) fn open_pane(&self) -> Option<crate::pane::PaneId> {
         self.pane
     }

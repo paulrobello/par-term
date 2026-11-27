@@ -118,6 +118,7 @@ pub(crate) enum MuxJob {
 
 /// A [`MuxJob::CheckedQuery`] completion: the reply body plus its ok
 /// (`%end`) vs error (`%error`) close, applied on the event loop.
+#[cfg(feature = "mux")]
 pub(crate) type CheckedMuxCompletion = Box<
     dyn FnOnce(&mut crate::app::window_state::WindowState, &std::io::Result<(Vec<String>, bool)>)
         + Send,
