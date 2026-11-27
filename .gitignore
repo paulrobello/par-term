@@ -61,3 +61,13 @@ ideas.md
 # `make package` output
 dist/
 __pycache__/
+
+# Audit reports and agent session state (SEC-026): hold findings prose and
+# pasted session tokens — never commit (AUDIT.md reached pushed history once)
+/AUDIT.md
+/AUDIT-REMEDIATION.md
+/AUDIT-REMEDIATION-PLAN.md
+.impeccable/
+.pi/
+.superpowers/
+shaders/.claude/
