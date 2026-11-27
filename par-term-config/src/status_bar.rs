@@ -73,6 +73,54 @@ pub enum WidgetId {
 }
 
 impl WidgetId {
+    /// Human-readable label for UI display.
+    pub fn label(&self) -> &str {
+        match self {
+            WidgetId::Clock => "Clock",
+            WidgetId::UsernameHostname => "User@Host",
+            WidgetId::CurrentDirectory => "Directory",
+            WidgetId::GitBranch => "Git Branch",
+            WidgetId::CpuUsage => "CPU Usage",
+            WidgetId::MemoryUsage => "Memory Usage",
+            WidgetId::NetworkStatus => "Network Status",
+            WidgetId::LoadAverage => "Load Average",
+            WidgetId::DiskFree => "Disk Free",
+            WidgetId::BellIndicator => "Bell Indicator",
+            WidgetId::CurrentCommand => "Current Command",
+            WidgetId::UpdateAvailable => "Update Available",
+            WidgetId::AgentUsage => "Agent Usage",
+            WidgetId::AgentRoster => "Agent Roster",
+            WidgetId::BroadcastInput => "Broadcast Input",
+            WidgetId::Profile => "Profile",
+            WidgetId::Custom(name) => name.as_str(),
+            WidgetId::Plugin(id) => id.as_str(),
+        }
+    }
+
+    /// Icon/prefix character for the widget.
+    pub fn icon(&self) -> &str {
+        match self {
+            WidgetId::Clock => "\u{1f551}",            // clock emoji
+            WidgetId::UsernameHostname => "\u{1f464}", // bust in silhouette
+            WidgetId::CurrentDirectory => "\u{1f4c2}", // open file folder
+            WidgetId::GitBranch => "\u{1f500}",        // twisted rightwards arrows (branch)
+            WidgetId::CpuUsage => "\u{1f4bb}",         // laptop
+            WidgetId::MemoryUsage => "\u{1f4be}",      // floppy disk
+            WidgetId::NetworkStatus => "\u{1f310}",    // globe with meridians
+            WidgetId::LoadAverage => "\u{1f4ca}",      // bar chart
+            WidgetId::DiskFree => "\u{1f4bf}",         // optical disk
+            WidgetId::BellIndicator => "\u{1f514}",    // bell
+            WidgetId::CurrentCommand => "\u{25b6}",    // play button
+            WidgetId::UpdateAvailable => "\u{2b06}",   // upwards arrow
+            WidgetId::AgentUsage => "\u{25c6}",        // diamond (matches the summary glyph)
+            WidgetId::AgentRoster => "\u{1f465}",      // busts in silhouette (a roster of agents)
+            WidgetId::BroadcastInput => "\u{1f4e1}",   // satellite antenna (the tab badge)
+            WidgetId::Profile => "\u{1f464}",          // bust in silhouette
+            WidgetId::Custom(_) => "\u{2699}",         // gear
+            WidgetId::Plugin(_) => "\u{1f9e9}",        // puzzle piece
+        }
+    }
+
     /// Whether this widget requires the system monitor to be running.
     pub fn needs_system_monitor(&self) -> bool {
         matches!(

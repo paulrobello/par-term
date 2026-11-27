@@ -87,6 +87,17 @@ impl UpdateCheckFrequency {
             UpdateCheckFrequency::Monthly => Some(30 * 24 * 60 * 60), // 2592000
         }
     }
+
+    /// Display name for UI
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            UpdateCheckFrequency::Never => "Never",
+            UpdateCheckFrequency::Hourly => "Hourly",
+            UpdateCheckFrequency::Daily => "Daily",
+            UpdateCheckFrequency::Weekly => "Weekly",
+            UpdateCheckFrequency::Monthly => "Monthly",
+        }
+    }
 }
 
 // ============================================================================

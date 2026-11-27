@@ -44,6 +44,15 @@ impl PowerPreference {
     // wgpu::PowerPreference conversion lives in par-term-render:
     // see `par_term_render::wgpu_conversions::PowerPreferenceWgpu`.
 
+    /// Display name for UI
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            PowerPreference::None => "None (System Default)",
+            PowerPreference::LowPower => "Low Power (Integrated GPU)",
+            PowerPreference::HighPerformance => "High Performance (Discrete GPU)",
+        }
+    }
+
     /// All available power preferences for UI iteration
     pub fn all() -> &'static [PowerPreference] {
         &[
@@ -72,6 +81,14 @@ pub enum ImageScalingMode {
 }
 
 impl ImageScalingMode {
+    /// Display name for UI
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            ImageScalingMode::Nearest => "Nearest (Sharp)",
+            ImageScalingMode::Linear => "Linear (Smooth)",
+        }
+    }
+
     /// All available modes for UI iteration
     pub fn all() -> &'static [ImageScalingMode] {
         &[ImageScalingMode::Nearest, ImageScalingMode::Linear]
@@ -178,6 +195,14 @@ impl PaneTitlePosition {
     /// All available positions for UI dropdowns
     pub const ALL: &'static [PaneTitlePosition] =
         &[PaneTitlePosition::Top, PaneTitlePosition::Bottom];
+
+    /// Display name for UI
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            PaneTitlePosition::Top => "Top",
+            PaneTitlePosition::Bottom => "Bottom",
+        }
+    }
 }
 
 /// Auto-balance after a keyboard or menu split (UX.md PN7)
@@ -200,6 +225,15 @@ impl SplitBalance {
         SplitBalance::Siblings,
         SplitBalance::All,
     ];
+
+    /// Display name for UI
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            SplitBalance::None => "Off (halve the split pane)",
+            SplitBalance::Siblings => "Even out the row or column",
+            SplitBalance::All => "Equalize the whole tab",
+        }
+    }
 }
 
 /// How unfocused panes are dimmed when `dim_inactive_panes` is on (UX.md PN9)
@@ -217,6 +251,14 @@ impl InactivePaneDimMode {
     /// All modes for UI dropdowns
     pub const ALL: &'static [InactivePaneDimMode] =
         &[InactivePaneDimMode::Darken, InactivePaneDimMode::Fade];
+
+    /// Display name for UI
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            InactivePaneDimMode::Darken => "Darken",
+            InactivePaneDimMode::Fade => "Fade (transparent)",
+        }
+    }
 }
 
 /// Style of dividers between panes
@@ -242,6 +284,16 @@ impl DividerStyle {
         DividerStyle::Dashed,
         DividerStyle::Shadow,
     ];
+
+    /// Display name for UI
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            DividerStyle::Solid => "Solid",
+            DividerStyle::Double => "Double",
+            DividerStyle::Dashed => "Dashed",
+            DividerStyle::Shadow => "Shadow",
+        }
+    }
 }
 
 /// A divider rectangle between panes
