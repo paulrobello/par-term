@@ -32,12 +32,14 @@ pub(super) fn show_plugin_git_bar(ui: &mut egui::Ui, settings: &mut SettingsUI) 
             settings.start_plugin_git_op(
                 "Cloning plugin — it will land DISABLED…",
                 move || {
-                    plugin_git::add(&root, &url).map(|plugin| {
-                        PluginGitOutcome::Done(format!(
+                    plugin_git::add(&root, &url)
+                        .map_err(|e| e.to_string())
+                        .map(|plugin| {
+                            PluginGitOutcome::Done(format!(
                             "Installed {} {} ({}). DISABLED until enabled below — read its code first.",
                             plugin.manifest.name, plugin.manifest.version, plugin.manifest.id
                         ))
-                    })
+                        })
                 },
             );
         }
@@ -74,6 +76,7 @@ pub(super) fn show_plugin_git_bar(ui: &mut egui::Ui, settings: &mut SettingsUI) 
                     .join(&id);
                 settings.start_plugin_git_op("Applying plugin update…", move || {
                     plugin_git::update_apply(&dir)
+                        .map_err(|e| e.to_string())
                         .map(|head| PluginGitOutcome::Done(format!("{id} updated to {head}.")))
                 });
             }
@@ -108,16 +111,18 @@ pub(super) fn show_plugin_git_actions(ui: &mut egui::Ui, settings: &mut Settings
                 .join(id);
             let id = id.to_string();
             settings.start_plugin_git_op("Fetching plugin updates…", move || {
-                plugin_git::update_fetch(&dir).map(|preview| {
-                    if preview.up_to_date {
-                        PluginGitOutcome::Done(format!(
-                            "{id} is already up to date ({}).",
-                            preview.current
-                        ))
-                    } else {
-                        PluginGitOutcome::UpdateReady { id, preview }
-                    }
-                })
+                plugin_git::update_fetch(&dir)
+                    .map_err(|e| e.to_string())
+                    .map(|preview| {
+                        if preview.up_to_date {
+                            PluginGitOutcome::Done(format!(
+                                "{id} is already up to date ({}).",
+                                preview.current
+                            ))
+                        } else {
+                            PluginGitOutcome::UpdateReady { id, preview }
+                        }
+                    })
             });
         }
         // Destructive: arm on the first click, act on the second.
@@ -130,6 +135,7 @@ pub(super) fn show_plugin_git_actions(ui: &mut egui::Ui, settings: &mut Settings
                 let id = id.to_string();
                 settings.start_plugin_git_op("Removing plugin…", move || {
                     plugin_git::remove(&root, &id)
+                        .map_err(|e| e.to_string())
                         .map(|()| PluginGitOutcome::Done(format!("Removed {id}.")))
                 });
             } else {

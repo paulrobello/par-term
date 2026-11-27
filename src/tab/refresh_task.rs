@@ -88,6 +88,39 @@ fn inactive_poll_interval(base_ms: u64, idle_streak: u32) -> u64 {
     (base_ms << idle_streak.min(10)).min(base_ms.max(1000))
 }
 
+/// Start one shared polling loop and store its abort handle (QA-109).
+///
+/// The start half of the refresh-task lifecycle `Tab` and `Pane` share; the
+/// loop itself is [`spawn_refresh_task`]. Pair with [`stop_refresh_handle`].
+pub(crate) fn start_refresh_handle(
+    refresh_task: &mut Option<JoinHandle<()>>,
+    runtime: &Runtime,
+    terminal: Arc<RwLock<TerminalManager>>,
+    is_active: Arc<AtomicBool>,
+    window: Arc<winit::window::Window>,
+    active_fps: u32,
+    inactive_fps: u32,
+) {
+    *refresh_task = Some(spawn_refresh_task(
+        runtime,
+        terminal,
+        is_active,
+        window,
+        active_fps,
+        inactive_fps,
+    ));
+}
+
+/// Stop a refresh polling task: take the stored abort handle and abort it.
+///
+/// The stop half of the refresh-task lifecycle `Tab` and `Pane` share, so an
+/// abort-semantics fix lands on both paths at once.
+pub(crate) fn stop_refresh_handle(refresh_task: &mut Option<JoinHandle<()>>) {
+    if let Some(handle) = refresh_task.take() {
+        handle.abort();
+    }
+}
+
 impl Tab {
     /// Start the refresh polling task for this tab
     pub fn start_refresh_task(
@@ -105,21 +138,20 @@ impl Tab {
                 }
             }
         }
-        self.refresh_task = Some(spawn_refresh_task(
+        start_refresh_handle(
+            &mut self.refresh_task,
             &runtime,
             Arc::clone(&self.terminal),
             Arc::clone(&self.is_active),
             window,
             active_fps,
             inactive_fps,
-        ));
+        );
     }
 
     /// Stop the refresh polling task
     pub fn stop_refresh_task(&mut self) {
-        if let Some(handle) = self.refresh_task.take() {
-            handle.abort();
-        }
+        stop_refresh_handle(&mut self.refresh_task);
     }
 }
 

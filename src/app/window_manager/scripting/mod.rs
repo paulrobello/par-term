@@ -11,19 +11,18 @@
 //! - `write_text` — queueing a `WriteText` payload behind the confirmation dialog
 
 mod config_change;
+mod deferred_actions;
 mod scripting_lifecycle;
 mod write_text;
 
-use std::process::Stdio;
 use std::time::Instant;
 
 use par_term_scripting::ScriptStatus;
 use winit::window::WindowId;
 
-use config_change::{PendingScriptAction, tokenise_command};
+use config_change::PendingScriptAction;
 
 use super::WindowManager;
-use crate::app::window_state::AutomationTarget;
 use crate::tab::TabId;
 
 /// A script command that could not be executed while `self.windows` was borrowed,
@@ -45,6 +44,45 @@ enum CommandDisposition {
     ClearPanel,
     /// Needs `WindowState` access or a permission check; runs in Pass 2.
     Defer(PendingScriptAction),
+}
+
+/// Per-script-config-index aggregates for one sweep of
+/// [`WindowManager::sync_script_running_state`], plus the actions deferred to
+/// Pass 2.
+///
+/// All state is aggregated per script *config index*, because that is how
+/// the settings window indexes it. The same script running in several tabs
+/// therefore reports as running if any tab has it running, and its output
+/// lines are merged rather than dropped.
+#[derive(Default)]
+struct ScriptSlotSweep {
+    /// Whether any tab reports the script running, by config index.
+    running_state: Vec<bool>,
+    /// Error lines read from every tab's script instance, by config index.
+    error_lines: Vec<Vec<String>>,
+    /// Output lines produced this sweep, by config index.
+    new_output: Vec<Vec<String>>,
+    /// Panel contents, by config index; the authoritative tab wins.
+    panel_state: Vec<Option<(String, String)>>,
+    /// Whether any tab still holds a live slot for the config index.
+    has_live_slot: Vec<bool>,
+    /// Commands Pass 1 could not execute under its `self.windows` borrow.
+    pending_actions: Vec<TaggedAction>,
+}
+
+impl ScriptSlotSweep {
+    /// Windows hold their own config, so size the aggregates to the
+    /// largest script list seen rather than assuming they all match.
+    fn resize_to_script_count(&mut self, script_count: usize) {
+        if self.running_state.len() >= script_count {
+            return;
+        }
+        self.running_state.resize(script_count, false);
+        self.error_lines.resize_with(script_count, Vec::new);
+        self.new_output.resize_with(script_count, Vec::new);
+        self.panel_state.resize_with(script_count, || None);
+        self.has_live_slot.resize(script_count, false);
+    }
 }
 
 /// Route a command read from the tab script at `config_index`. Plugin-only
@@ -157,12 +195,7 @@ impl WindowManager {
         // the settings window indexes it. The same script running in several tabs
         // therefore reports as running if any tab has it running, and its output
         // lines are merged rather than dropped.
-        let mut running_state: Vec<bool> = Vec::new();
-        let mut error_lines: Vec<Vec<String>> = Vec::new();
-        let mut new_output: Vec<Vec<String>> = Vec::new();
-        let mut panel_state: Vec<Option<(String, String)>> = Vec::new();
-        let mut has_live_slot: Vec<bool> = Vec::new();
-        let mut pending_actions: Vec<TaggedAction> = Vec::new();
+        let mut sweep = ScriptSlotSweep::default();
 
         for (window_id, ws) in self.windows.iter_mut() {
             let config = ws.config.load_full();
@@ -174,13 +207,7 @@ impl WindowManager {
 
             // Windows hold their own config, so size the aggregates to the
             // largest script list seen rather than assuming they all match.
-            if running_state.len() < script_count {
-                running_state.resize(script_count, false);
-                error_lines.resize_with(script_count, Vec::new);
-                new_output.resize_with(script_count, Vec::new);
-                panel_state.resize_with(script_count, || None);
-                has_live_slot.resize(script_count, false);
-            }
+            sweep.resize_to_script_count(script_count);
 
             let window_id = *window_id;
             let is_focused_window = focused == Some(window_id);
@@ -229,11 +256,11 @@ impl WindowManager {
                     let Some(script_id) = tab.scripting.script_ids[i] else {
                         continue;
                     };
-                    has_live_slot[i] = true;
+                    sweep.has_live_slot[i] = true;
 
                     let status = tab.scripting.script_manager.poll_status(script_id);
                     let is_running = matches!(status, ScriptStatus::Running);
-                    running_state[i] |= is_running;
+                    sweep.running_state[i] |= is_running;
 
                     // Drain events from forwarder and send to script.
                     if is_running
@@ -257,7 +284,7 @@ impl WindowManager {
                     let commands = tab.scripting.script_manager.read_commands(script_id);
                     for cmd in commands {
                         match dispose_script_command(cmd, i) {
-                            CommandDisposition::Output(line) => new_output[i].push(line),
+                            CommandDisposition::Output(line) => sweep.new_output[i].push(line),
                             CommandDisposition::SetPanel { title, content } => {
                                 tab.scripting.script_manager.set_panel(
                                     script_id,
@@ -271,19 +298,19 @@ impl WindowManager {
                                 panel_val = None;
                             }
                             CommandDisposition::Defer(action) => {
-                                pending_actions.push((window_id, tab_id, action));
+                                sweep.pending_actions.push((window_id, tab_id, action));
                             }
                         }
                     }
 
-                    if tab_is_authoritative || panel_state[i].is_none() {
-                        panel_state[i] = panel_val;
+                    if tab_is_authoritative || sweep.panel_state[i].is_none() {
+                        sweep.panel_state[i] = panel_val;
                     }
 
                     // Read errors from script.
                     let errors = tab.scripting.script_manager.read_errors(script_id);
                     if !errors.is_empty() {
-                        error_lines[i].extend(errors);
+                        sweep.error_lines[i].extend(errors);
                     }
 
                     // Supervise restart after a death, once this slot's final
@@ -309,11 +336,14 @@ impl WindowManager {
         // A script index with no live slot in any tab keeps whatever error the
         // settings window is already showing: nothing will produce that text
         // again, and clearing it would erase the reason the script is not running.
-        let mut error_state: Vec<String> =
-            error_lines.iter().map(|lines| lines.join("\n")).collect();
+        let mut error_state: Vec<String> = sweep
+            .error_lines
+            .iter()
+            .map(|lines| lines.join("\n"))
+            .collect();
         if let Some(sw) = &self.settings_window {
             for (i, err) in error_state.iter_mut().enumerate() {
-                if !has_live_slot[i]
+                if !sweep.has_live_slot[i]
                     && err.is_empty()
                     && let Some(existing) = sw.settings_ui.script_errors.get(i)
                 {
@@ -328,323 +358,68 @@ impl WindowManager {
         // so we can take a fresh mutable borrow here. Each action is resolved
         // against the window and tab that produced it, never against whichever
         // tab happens to be active now.
-        for (window_id, tab_id, action) in pending_actions {
+        for (window_id, tab_id, action) in sweep.pending_actions {
             let Some(ws) = self.windows.get_mut(&window_id) else {
                 continue;
             };
 
             match action {
-                // ── Notify ──────────────────────────────────────────────────
                 PendingScriptAction::Notify { title, body } => {
-                    // SEC-022: audit records must be visible by default and
-                    // free of secret-bearing payloads, so the record carries
-                    // the outcome and sizes only.
-                    log::warn!(
-                        "AUDIT Script Notify outcome=executed title_len={} body_len={}",
-                        title.len(),
-                        body.len()
-                    );
-                    ws.deliver_notification(&title, &body);
+                    deferred_actions::handle_notify(ws, title, body);
                 }
 
-                // ── SetBadge ────────────────────────────────────────────────
                 PendingScriptAction::SetBadge { text } => {
-                    if let Some(tab) = ws.tab_manager.get_tab_mut(tab_id) {
-                        tab.profile.badge_override = Some(text.clone());
-                    }
-                    ws.request_redraw();
-                    crate::debug_info!("SCRIPT", "SetBadge text={:?}", text);
+                    deferred_actions::handle_set_badge(ws, tab_id, text);
                 }
 
-                // ── SetVariable ─────────────────────────────────────────────
                 PendingScriptAction::SetVariable { name, value } => {
-                    {
-                        let mut vars = ws.badge_state.variables_mut();
-                        vars.custom.insert(name.clone(), value.clone());
-                    }
-                    ws.badge_state.mark_dirty();
-                    ws.request_redraw();
-                    crate::debug_info!("SCRIPT", "SetVariable {}={:?}", name, value);
+                    deferred_actions::handle_set_variable(ws, name, value);
                 }
 
-                // ── WriteText ───────────────────────────────────────────────
-                // SEC-013: sanitising the payload does not make it safe —
-                // what runs a command is printable text plus a newline, and
-                // both survive `strip_vt_sequences` by design. So the write
-                // goes to the confirmation dialog unless the script opted
-                // out via `prompt_before_write_text: false` or the user
-                // chose "Always Allow" for this exact text in this tab.
-                //
-                // NOTE: the direct write uses `try_read()` for the terminal
-                // lock.  If the lock is held (e.g. by the PTY reader), the
-                // write is silently skipped this frame.  The script receives
-                // no failure signal — it may retry on the next event cycle.
                 PendingScriptAction::WriteText { text, config_index } => {
-                    // Copy the settings out to release the config borrow.
-                    let (allow, rate_limit, prompt_before_write, script_name) = {
-                        let config = ws.config.load();
-                        match config.automation.scripts.get(config_index) {
-                            Some(script) => (
-                                script.allow_write_text,
-                                script.write_text_rate_limit,
-                                script.prompt_before_write_text,
-                                script.name.clone(),
-                            ),
-                            None => (false, 0, true, String::new()),
-                        }
-                    };
-
-                    if !allow {
-                        // SEC-022: denial records are part of the audit trail
-                        // (visible by default, payload-free) — never the payload.
-                        log::warn!(
-                            "AUDIT Script[{}] WriteText outcome=denied reason=allow_write_text=false",
-                            config_index
-                        );
-                        continue;
-                    }
-
-                    // Strip VT/ANSI sequences before PTY injection
-                    let clean = par_term_scripting::protocol::strip_vt_sequences(&text);
-                    if clean.is_empty() {
-                        continue;
-                    }
-
-                    // Rate limit before either sink, so a flood cannot spend
-                    // the user's attention any faster than it could spend
-                    // the PTY.
-                    if let Some(tab) = ws.tab_manager.get_tab_mut(tab_id) {
-                        let script_id = tab.scripting.script_ids.get(config_index).and_then(|o| *o);
-                        if let Some(sid) = script_id
-                            && !tab
-                                .scripting
-                                .script_manager
-                                .check_write_text_rate(sid, rate_limit)
-                        {
-                            log::warn!("Script[{}] WriteText RATE-LIMITED", config_index);
-                            continue;
-                        }
-                    }
-
-                    // The confirmation carries the tab it belongs to, so the
-                    // dialog can name that tab and the approved write can reach
-                    // it. The id is scoped to the target for the same reason:
-                    // two tabs running one script are two separate decisions.
-                    let target = AutomationTarget { window_id, tab_id };
-                    let action_id =
-                        write_text::tab_scoped_write_text_action_id(&script_name, &clean, target);
-                    let session_approved = ws
-                        .trigger_state
-                        .always_allow_trigger_ids
-                        .contains(&action_id);
-
-                    if par_term_scripting::confirm::write_text_needs_confirmation(
-                        prompt_before_write,
-                        session_approved,
-                    ) {
-                        Self::queue_script_write_text(
-                            ws,
-                            config_index,
-                            &script_name,
-                            action_id,
-                            target,
-                            clean,
-                        );
-                        continue;
-                    }
-
-                    if let Some(tab) = ws.tab_manager.get_tab(tab_id) {
-                        // A mux tab's `tab.terminal` is a hidden login shell —
-                        // route the daemon pane first.
-                        if !ws.route_mux_tab_write(tab, clean.as_bytes()) {
-                            // try_lock: acceptable — script WriteText in sync event
-                            // loop. On miss the write is skipped this frame; the
-                            // script can retry.
-                            if let Ok(term) = tab.terminal.try_read()
-                                && let Err(e) = term.write_str(&clean)
-                            {
-                                log::error!(
-                                    "Script[{}] WriteText write failed: {}",
-                                    config_index,
-                                    e
-                                );
-                            }
-                        }
-                        // SEC-022: executed-write audit record — outcome and
-                        // size only, never the payload.
-                        log::warn!(
-                            "AUDIT Script[{}] WriteText outcome=executed bytes={}",
-                            config_index,
-                            clean.len()
-                        );
-                    }
+                    deferred_actions::handle_write_text(ws, window_id, tab_id, text, config_index);
                 }
 
-                // ── RunCommand ──────────────────────────────────────────────
-                // NOTE: Spawned processes run fire-and-forget with
-                // stdout/stderr discarded (`Stdio::null()`).  Scripts that
-                // need command output should read it from the PTY stream
-                // or use a side-channel (e.g. writing to a temp file).
                 PendingScriptAction::RunCommand {
                     command,
                     config_index,
                 } => {
-                    let allow = ws
-                        .config
-                        .load()
-                        .automation
-                        .scripts
-                        .get(config_index)
-                        .map(|s| s.allow_run_command)
-                        .unwrap_or(false);
-                    let rate_limit = ws
-                        .config
-                        .load()
-                        .automation
-                        .scripts
-                        .get(config_index)
-                        .map(|s| s.run_command_rate_limit)
-                        .unwrap_or(0);
-
-                    if !allow {
-                        log::warn!(
-                            "AUDIT Script[{}] RunCommand outcome=denied reason=allow_run_command=false",
-                            config_index
-                        );
-                        continue;
-                    }
-
-                    // Tokenise without invoking a shell
-                    let Some((program, args)) = tokenise_command(&command) else {
-                        log::warn!(
-                            "AUDIT Script[{}] RunCommand outcome=denied reason=empty command",
-                            config_index
-                        );
-                        continue;
-                    };
-
-                    // Command denylist check
-                    if let Some(pattern) = par_term_config::check_command_denylist(&program, &args)
-                    {
-                        // SEC-022: name the program and the matched pattern,
-                        // never the argument values (a denied command can
-                        // still carry secrets in its arguments).
-                        log::error!(
-                            "AUDIT Script[{}] RunCommand outcome=denied reason=denylist \
-                                     program={:?} arg_count={} pattern={:?}",
-                            config_index,
-                            program,
-                            args.len(),
-                            pattern
-                        );
-                        continue;
-                    }
-
-                    // Rate limit check
-                    if let Some(tab) = ws.tab_manager.get_tab_mut(tab_id) {
-                        let script_id = tab.scripting.script_ids.get(config_index).and_then(|o| *o);
-                        if let Some(sid) = script_id
-                            && !tab
-                                .scripting
-                                .script_manager
-                                .check_run_command_rate(sid, rate_limit)
-                        {
-                            log::warn!(
-                                "AUDIT Script[{}] RunCommand outcome=rate-limited program={:?} arg_count={}",
-                                config_index,
-                                program,
-                                args.len()
-                            );
-                            continue;
-                        }
-                    }
-
-                    // SEC-022: executed-command audit record — outcome,
-                    // program and argument count. Argument values are
-                    // redacted: commands routinely carry credentials.
-                    log::warn!(
-                        "AUDIT Script[{}] RunCommand outcome=executed program={:?} arg_count={}",
-                        config_index,
-                        program,
-                        args.len()
-                    );
-
-                    match std::process::Command::new(&program)
-                        .args(&args)
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                    {
-                        Ok(child) => {
-                            log::debug!(
-                                "Script[{}] RunCommand spawned PID={}",
-                                config_index,
-                                child.id()
-                            );
-                        }
-                        Err(e) => {
-                            log::error!(
-                                "Script[{}] RunCommand failed to spawn '{}': {}",
-                                config_index,
-                                command,
-                                e
-                            );
-                        }
-                    }
+                    deferred_actions::handle_run_command(ws, tab_id, command, config_index);
                 }
 
-                // ── ChangeConfig ────────────────────────────────────────────
                 PendingScriptAction::ChangeConfig {
                     key,
                     value,
                     config_index,
                 } => {
-                    let allow = ws
-                        .config
-                        .load()
-                        .automation
-                        .scripts
-                        .get(config_index)
-                        .map(|s| s.allow_change_config)
-                        .unwrap_or(false);
-
-                    if !allow {
-                        log::warn!(
-                            "Script[{}] ChangeConfig DENIED: \
-                                     allow_change_config=false",
-                            config_index
-                        );
-                        continue;
-                    }
-
-                    Self::apply_script_config_change(ws, &key, &value, config_index);
+                    deferred_actions::handle_change_config(ws, key, value, config_index);
                 }
             }
         }
 
         // Pass 3 — Update settings window state
         if let Some(sw) = &mut self.settings_window {
-            let running_changed = sw.settings_ui.script_running != running_state;
+            let running_changed = sw.settings_ui.script_running != sweep.running_state;
             let errors_changed = sw.settings_ui.script_errors != error_state;
-            let has_new_output = new_output.iter().any(|lines| !lines.is_empty());
-            let panels_changed = sw.settings_ui.script_panels != panel_state;
+            let has_new_output = sweep.new_output.iter().any(|lines| !lines.is_empty());
+            let panels_changed = sw.settings_ui.script_panels != sweep.panel_state;
 
             if running_changed || errors_changed {
                 crate::debug_info!(
                     "SCRIPT",
                     "sync: state change - running={:?} errors_changed={}",
-                    running_state,
+                    sweep.running_state,
                     errors_changed
                 );
             }
 
-            let count = running_state.len();
+            let count = sweep.running_state.len();
             sw.settings_ui.script_output.resize_with(count, Vec::new);
             sw.settings_ui.script_output_expanded.resize(count, false);
             sw.settings_ui.script_panels.resize_with(count, || None);
 
             // Append new output lines, capping at max
-            for (i, lines) in new_output.into_iter().enumerate() {
+            for (i, lines) in sweep.new_output.into_iter().enumerate() {
                 if !lines.is_empty() {
                     let buf = &mut sw.settings_ui.script_output[i];
                     buf.extend(lines);
@@ -656,9 +431,9 @@ impl WindowManager {
             }
 
             if running_changed || errors_changed || has_new_output || panels_changed {
-                sw.settings_ui.script_running = running_state;
+                sw.settings_ui.script_running = sweep.running_state;
                 sw.settings_ui.script_errors = error_state;
-                sw.settings_ui.script_panels = panel_state;
+                sw.settings_ui.script_panels = sweep.panel_state;
                 sw.request_redraw();
             }
         }

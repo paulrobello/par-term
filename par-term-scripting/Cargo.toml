@@ -14,6 +14,9 @@ categories = ["command-line-utilities"]
 # Configuration types (ScriptConfig)
 par-term-config = { path = "../par-term-config", version = "0.20.0" }
 
+# Typed error enum
+thiserror.workspace = true
+
 # Terminal event observer trait
 par-term-emu-core-rust.workspace = true
 

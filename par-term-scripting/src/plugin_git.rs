@@ -35,6 +35,7 @@ use std::time::Duration;
 
 use crate::process_timeout::{BoundedOutput, output_with_timeout};
 
+use crate::error::ScriptError;
 use crate::manifest::{DiscoveredPlugin, PluginManifest, validate_plugin_dir};
 
 /// Deadline for `git clone`. Generous for a slow clone of a real plugin
@@ -74,13 +75,13 @@ pub struct UpdatePreview {
 /// documented hand-copy), refuses an existing target directory by naming it,
 /// and removes everything it staged on any failure. The plugin lands
 /// disabled: enabling is a separate config step nothing here performs.
-pub fn add(root: &Path, url: &str) -> Result<DiscoveredPlugin, String> {
+pub fn add(root: &Path, url: &str) -> Result<DiscoveredPlugin, ScriptError> {
     if !is_git_url(url) {
-        return Err(format!(
+        return Err(ScriptError::other(format!(
             "`{url}` is not a git URL; plugin add installs from git URLs only. \
              Local plugin directories are installed by copying them into {} by hand.",
             root.display()
-        ));
+        )));
     }
     std::fs::create_dir_all(root)
         .map_err(|e| format!("cannot create plugins root {}: {e}", root.display()))?;
@@ -96,14 +97,17 @@ pub fn add(root: &Path, url: &str) -> Result<DiscoveredPlugin, String> {
         let out = output_with_timeout(&mut clone, CLONE_TIMEOUT)?;
         if !out.status.success() {
             let stderr = out.stderr.trim();
-            return Err(format!(
-                "git clone failed: {}{}",
-                out.status,
-                if stderr.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {stderr}")
-                }
+            return Err(ScriptError::git(
+                "git clone",
+                format!(
+                    "{}{}",
+                    out.status,
+                    if stderr.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {stderr}")
+                    }
+                ),
             ));
         }
         stage_into_place(root, &staging)
@@ -118,7 +122,7 @@ pub fn add(root: &Path, url: &str) -> Result<DiscoveredPlugin, String> {
 /// id>` home and validate it there. Every error path leaves the plugins root
 /// without a new entry (the caller removes the staging directory; this
 /// function removes the moved directory when validation fails).
-fn stage_into_place(root: &Path, staging: &Path) -> Result<DiscoveredPlugin, String> {
+fn stage_into_place(root: &Path, staging: &Path) -> Result<DiscoveredPlugin, ScriptError> {
     // The manifest id decides the final directory name, and the URL it was
     // cloned from says nothing about it — read it from the clone.
     let manifest_raw = std::fs::read_to_string(staging.join("manifest.json"))
@@ -126,19 +130,19 @@ fn stage_into_place(root: &Path, staging: &Path) -> Result<DiscoveredPlugin, Str
     let manifest: PluginManifest = serde_json::from_str(&manifest_raw)
         .map_err(|e| format!("cloned manifest.json is invalid: {e}"))?;
     if !safe_segment(&manifest.id) {
-        return Err(format!(
+        return Err(ScriptError::other(format!(
             "manifest id `{}` is not a usable plugin directory name",
             manifest.id
-        ));
+        )));
     }
     let final_dir = root.join(&manifest.id);
     if final_dir.exists() {
-        return Err(format!(
+        return Err(ScriptError::other(format!(
             "plugin directory already exists: {}. Remove it first \
              (`plugin remove {}` if it was git-installed) and add again.",
             final_dir.display(),
             manifest.id
-        ));
+        )));
     }
     std::fs::rename(staging, &final_dir)
         .map_err(|e| format!("failed to move the cloned plugin into place: {e}"))?;
@@ -146,12 +150,12 @@ fn stage_into_place(root: &Path, staging: &Path) -> Result<DiscoveredPlugin, Str
     // requires the directory name to equal the manifest id, which is not
     // true of the staging name.
     let installed = validate_plugin_dir(&final_dir)
-        .map_err(|reason| format!("cloned plugin failed validation: {reason}"))
-        .and_then(|plugin| {
-            let head = head_commit(&final_dir)?;
-            write_commit_record(&final_dir, INSTALLED_COMMIT_FILE, &head)?;
-            Ok(plugin)
-        });
+        .map_err(|reason| ScriptError::other(format!("cloned plugin failed validation: {reason}")));
+    let installed = installed.and_then(|plugin| {
+        let head = head_commit(&final_dir)?;
+        write_commit_record(&final_dir, INSTALLED_COMMIT_FILE, &head)?;
+        Ok(plugin)
+    });
     if installed.is_err() {
         // Never leave behind a plugin that would only ever surface as a
         // discovery warning, or one without its installed-commit record.
@@ -161,7 +165,7 @@ fn stage_into_place(root: &Path, staging: &Path) -> Result<DiscoveredPlugin, Str
 }
 
 /// Full sha of HEAD in `dir`.
-fn head_commit(dir: &Path) -> Result<String, String> {
+fn head_commit(dir: &Path) -> Result<String, ScriptError> {
     run_git_ok(
         Some(dir),
         &["rev-parse", "--verify", "HEAD^{commit}"],
@@ -171,7 +175,7 @@ fn head_commit(dir: &Path) -> Result<String, String> {
 }
 
 /// Short form of `commit` for display.
-fn short_commit(dir: &Path, commit: &str) -> Result<String, String> {
+fn short_commit(dir: &Path, commit: &str) -> Result<String, ScriptError> {
     run_git_ok(
         Some(dir),
         &["rev-parse", "--short", commit],
@@ -213,17 +217,17 @@ fn read_commit_record(dir: &Path, name: &str) -> Result<Option<String>, String> 
 /// changed outside `plugin add`/`update`, so a diff against HEAD would not
 /// show the user what changed since they last reviewed it. Plugins installed
 /// before the record existed get one now (trust on first update).
-fn verify_installed_commit(dir: &Path) -> Result<String, String> {
+fn verify_installed_commit(dir: &Path) -> Result<String, ScriptError> {
     let head = head_commit(dir)?;
     match read_commit_record(dir, INSTALLED_COMMIT_FILE)? {
         Some(recorded) if recorded == head => {}
         Some(recorded) => {
-            return Err(format!(
+            return Err(ScriptError::other(format!(
                 "{}: HEAD is {head} but par-term installed {recorded}. The plugin's code \
                  changed outside plugin add/update, so the update was refused and nothing \
                  was changed. Review the plugin directory, then remove and re-add it.",
                 dir.display()
-            ));
+            )));
         }
         None => {
             log::warn!(
@@ -240,7 +244,7 @@ fn verify_installed_commit(dir: &Path) -> Result<String, String> {
 /// Fetch upstream for a git-installed plugin and describe what applying
 /// would bring, without applying anything — the user sees this diff before
 /// the fast-forward runs.
-pub fn update_fetch(dir: &Path) -> Result<UpdatePreview, String> {
+pub fn update_fetch(dir: &Path) -> Result<UpdatePreview, ScriptError> {
     require_installed(dir)?;
     let head = verify_installed_commit(dir)?;
     // A stale review from an earlier fetch must never be applied.
@@ -291,15 +295,15 @@ pub fn update_fetch(dir: &Path) -> Result<UpdatePreview, String> {
 /// impossible — never resets. Nothing is changed on refusal; if upstream
 /// rewrote history, removing and re-adding the plugin is the user's explicit
 /// way to take the rewritten version (decision D3).
-pub fn update_apply(dir: &Path) -> Result<String, String> {
+pub fn update_apply(dir: &Path) -> Result<String, ScriptError> {
     require_installed(dir)?;
     verify_installed_commit(dir)?;
     let Some(reviewed) = read_commit_record(dir, REVIEWED_COMMIT_FILE)? else {
-        return Err(format!(
+        return Err(ScriptError::other(format!(
             "update refused — no reviewed update is recorded for {}, so nothing was \
              changed. Check for updates first and review the diff.",
             dir.display()
-        ));
+        )));
     };
     let out = run_git(
         Some(dir),
@@ -308,7 +312,7 @@ pub fn update_apply(dir: &Path) -> Result<String, String> {
     )?;
     if !out.status.success() {
         let stderr = out.stderr.trim();
-        return Err(format!(
+        return Err(ScriptError::other(format!(
             "update refused — `git merge --ff-only` failed and nothing was changed. \
              If upstream rewrote history, remove and re-add the plugin to take its version. \
              git said: {}{}",
@@ -318,7 +322,7 @@ pub fn update_apply(dir: &Path) -> Result<String, String> {
             } else {
                 format!(": {stderr}")
             }
-        ));
+        )));
     }
     let head = head_commit(dir)?;
     write_commit_record(dir, INSTALLED_COMMIT_FILE, &head)?;
@@ -329,19 +333,22 @@ pub fn update_apply(dir: &Path) -> Result<String, String> {
 /// Remove a git-installed plugin directory. Refuses anything `add` could not
 /// have created: no `.git` directory (hand-copied), or `.git` without an
 /// `origin` remote (a bare `git init`).
-pub fn remove(root: &Path, id: &str) -> Result<(), String> {
+pub fn remove(root: &Path, id: &str) -> Result<(), ScriptError> {
     if !safe_segment(id) {
-        return Err(format!("`{id}` is not a plugin directory name"));
+        return Err(ScriptError::other(format!(
+            "`{id}` is not a plugin directory name"
+        )));
     }
     let dir = root.join(id);
     if !dir.is_dir() {
-        return Err(format!(
+        return Err(ScriptError::other(format!(
             "no plugin directory named `{id}` under {}",
             root.display()
-        ));
+        )));
     }
     require_installed(&dir)?;
-    std::fs::remove_dir_all(&dir).map_err(|e| format!("failed to remove {}: {e}", dir.display()))
+    std::fs::remove_dir_all(&dir)
+        .map_err(|e| ScriptError::other(format!("failed to remove {}: {e}", dir.display())))
 }
 
 /// True when `dir` looks installed by `add`: a `.git` directory with an
@@ -441,18 +448,21 @@ fn run_git_ok(
     args: &[&str],
     timeout: Duration,
     what: &str,
-) -> Result<String, String> {
+) -> Result<String, ScriptError> {
     let out = run_git(cwd, args, timeout)?;
     if !out.status.success() {
         let stderr = out.stderr.trim();
-        return Err(format!(
-            "{what} failed: {}{}",
-            out.status,
-            if stderr.is_empty() {
-                String::new()
-            } else {
-                format!(": {stderr}")
-            }
+        return Err(ScriptError::git(
+            what,
+            format!(
+                "{}{}",
+                out.status,
+                if stderr.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {stderr}")
+                }
+            ),
         ));
     }
     Ok(out.stdout.trim().to_string())
@@ -588,11 +598,12 @@ mod tests {
         fs::write(existing.join("keep.txt"), "hand-copied").expect("seed target");
         let err = add(&fx.root, &file_url(&fx.src)).expect_err("must refuse");
         assert!(
-            err.contains("already exists"),
+            err.to_string().contains("already exists"),
             "error should name the refusal: {err}"
         );
         assert!(
-            err.contains(existing.display().to_string().as_str()),
+            err.to_string()
+                .contains(existing.display().to_string().as_str()),
             "error should name the target directory: {err}"
         );
         // The hand-placed directory is untouched.
@@ -608,7 +619,7 @@ mod tests {
         for bad in ["/absolute/path", "relative/dir", "~/plugin", "."] {
             let err = add(&fx.root, bad).expect_err("local paths must be refused");
             assert!(
-                err.contains("not a git URL"),
+                err.to_string().contains("not a git URL"),
                 "error for `{bad}` should state the refusal: {err}"
             );
         }
@@ -619,7 +630,10 @@ mod tests {
         let fx = fixture("com.test.panel", PANEL_MANIFEST);
         let nowhere = fx._tmp.path().join("does-not-exist");
         let err = add(&fx.root, &file_url(&nowhere)).expect_err("clone must fail");
-        assert!(err.contains("git clone failed"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("git clone failed"),
+            "unexpected error: {err}"
+        );
         assert!(!installed_plugin(&fx).exists());
     }
 
@@ -628,11 +642,11 @@ mod tests {
         let fx = fixture("com.test.bad", BOGUS_KIND_MANIFEST);
         let err = add(&fx.root, &file_url(&fx.src)).expect_err("must refuse");
         assert!(
-            err.contains("failed validation"),
+            err.to_string().contains("failed validation"),
             "error should carry the validation reason: {err}"
         );
         assert!(
-            err.contains("unknown kinds"),
+            err.to_string().contains("unknown kinds"),
             "error should carry the validation reason: {err}"
         );
         // Neither the plugin nor the staging clone is left behind.
@@ -723,7 +737,7 @@ mod tests {
         let before = git_ok(&dir, &["rev-parse", "HEAD"]);
         let err = update_apply(&dir).expect_err("must refuse an unreviewed apply");
         assert!(
-            err.contains("no reviewed update"),
+            err.to_string().contains("no reviewed update"),
             "unexpected error: {err}"
         );
         assert_eq!(git_ok(&dir, &["rev-parse", "HEAD"]), before);
@@ -733,7 +747,7 @@ mod tests {
         update_apply(&dir).expect("apply should fast-forward");
         let err = update_apply(&dir).expect_err("a review applies once");
         assert!(
-            err.contains("no reviewed update"),
+            err.to_string().contains("no reviewed update"),
             "unexpected error: {err}"
         );
     }
@@ -748,8 +762,14 @@ mod tests {
         git_commit(&dir, "local change");
 
         let err = update_fetch(&dir).expect_err("must refuse a moved HEAD");
-        assert!(err.contains("changed outside"), "unexpected error: {err}");
-        assert!(err.contains("remove and re-add"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("changed outside"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            err.to_string().contains("remove and re-add"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
@@ -801,11 +821,11 @@ mod tests {
         assert!(!preview.up_to_date);
         let err = update_apply(&dir).expect_err("must refuse a non-fast-forward");
         assert!(
-            err.contains("nothing was changed"),
+            err.to_string().contains("nothing was changed"),
             "unexpected error: {err}"
         );
         assert!(
-            err.contains("remove and re-add"),
+            err.to_string().contains("remove and re-add"),
             "error should name the remedy: {err}"
         );
         // The installed plugin is untouched.
@@ -840,7 +860,7 @@ mod tests {
 
         let err = remove(&fx.root, "com.test.panel").expect_err("must refuse");
         assert!(
-            err.contains("not installed by plugin add"),
+            err.to_string().contains("not installed by plugin add"),
             "unexpected error: {err}"
         );
         assert!(dir.is_dir(), "the hand-copied plugin must survive");
@@ -855,7 +875,7 @@ mod tests {
 
         let err = remove(&fx.root, "com.test.panel").expect_err("must refuse");
         assert!(
-            err.contains("no `origin` remote"),
+            err.to_string().contains("no `origin` remote"),
             "unexpected error: {err}"
         );
         assert!(dir.is_dir(), "the local repo must survive");
@@ -866,7 +886,7 @@ mod tests {
         let fx = fixture("com.test.panel", PANEL_MANIFEST);
         let err = remove(&fx.root, "com.test.nope").expect_err("must refuse");
         assert!(
-            err.contains("no plugin directory"),
+            err.to_string().contains("no plugin directory"),
             "unexpected error: {err}"
         );
     }
@@ -885,7 +905,10 @@ mod tests {
         cmd.arg("30");
         let err = output_with_timeout(&mut cmd, Duration::from_millis(500))
             .expect_err("sleep 30 must exceed a 500ms deadline");
-        assert!(err.contains("timed out"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("timed out"),
+            "unexpected error: {err}"
+        );
     }
 
     #[cfg(unix)]

@@ -5,18 +5,6 @@
 //! - Custom shader control (`// control ...`) uniform extraction and replacement
 //! - Safe fallback generation for malformed or over-limit controls
 
-fn format_glsl_float_literal(value: f32) -> String {
-    if value == 0.0 {
-        return "0.0".to_string();
-    }
-
-    let mut literal = value.to_string();
-    if !literal.contains('.') && !literal.contains('e') && !literal.contains('E') {
-        literal.push_str(".0");
-    }
-    literal
-}
-
 /// Pre-process GLSL for Shadertoy conventions **inside** `mainImage`, avoiding
 /// cross-function `var<private>` writes that Metal is dropping.
 ///
@@ -289,157 +277,42 @@ pub(crate) fn parse_control_uniform_declaration(line: &str) -> Option<(&str, &st
     Some((ty, name))
 }
 
-pub(crate) fn parse_control_key_values<'a>(
-    tokens: impl Iterator<Item = &'a str>,
-) -> std::collections::HashMap<&'a str, &'a str> {
-    tokens
-        .filter_map(|token| token.split_once('='))
-        .filter(|(key, value)| !key.is_empty() && !value.is_empty())
-        .collect()
-}
-
-pub(crate) fn tokenize_attached_control_directive(rest: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-
-    for character in rest.chars() {
-        match character {
-            '"' => {
-                in_quotes = !in_quotes;
-                current.push(character);
-            }
-            character if character.is_whitespace() && !in_quotes => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-            }
-            character => current.push(character),
-        }
-    }
-
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-
-    tokens
-}
-
-pub(crate) fn valid_attached_control_fallback(comment_line: &str, ty: &str) -> Option<String> {
-    let rest = comment_line.trim().strip_prefix("// control ")?;
-    let tokens = tokenize_attached_control_directive(rest);
-    let control_type = tokens.first()?.as_str();
-    let key_values = parse_control_key_values(tokens[1..].iter().map(String::as_str));
-
-    match control_type {
-        "slider" if ty == "float" => {
-            let min = key_values.get("min")?.parse::<f32>().ok()?;
-            let max = key_values.get("max")?.parse::<f32>().ok()?;
-            let step = key_values.get("step")?.parse::<f32>().ok()?;
-            if min.is_finite() && max.is_finite() && step.is_finite() && max >= min && step > 0.0 {
-                Some(format_glsl_float_literal(min))
-            } else {
-                None
-            }
-        }
-        "angle" if ty == "float" => Some("0.0".to_string()),
-        "checkbox" if ty == "bool" => Some("false".to_string()),
-        "color" if ty == "vec3" => Some("vec3(1.0)".to_string()),
-        "color" if ty == "vec4" => Some("vec4(1.0)".to_string()),
-        "int" if ty == "int" => {
-            let min = key_values.get("min")?.parse::<i32>().ok()?;
-            let max = key_values.get("max")?.parse::<i32>().ok()?;
-            let step = key_values
-                .get("step")
-                .and_then(|value| value.parse::<i32>().ok())
-                .unwrap_or(1);
-            if max >= min && step > 0 {
-                Some(min.to_string())
-            } else {
-                None
-            }
-        }
-        "select" if ty == "int" => {
-            valid_quoted_csv(key_values.get("options")?).then(|| "0".to_string())
-        }
-        "channel" if ty == "int" => match key_values.get("options") {
-            Some(options) => first_valid_channel_option(options).map(|channel| channel.to_string()),
-            None => Some("0".to_string()),
-        },
-        "vec2" if ty == "vec2" => {
-            let min = key_values.get("min")?.parse::<f32>().ok()?;
-            let max = key_values.get("max")?.parse::<f32>().ok()?;
-            let step = key_values.get("step")?.parse::<f32>().ok()?;
-            if min.is_finite() && max.is_finite() && step.is_finite() && max >= min && step > 0.0 {
-                Some(format!("vec2({})", format_glsl_float_literal(min)))
-            } else {
-                None
-            }
-        }
-        "point" if ty == "vec2" => Some("vec2(0.5)".to_string()),
-        "range" if ty == "vec2" => {
-            let min = key_values.get("min")?.parse::<f32>().ok()?;
-            let max = key_values.get("max")?.parse::<f32>().ok()?;
-            let step = key_values.get("step")?.parse::<f32>().ok()?;
-            if min.is_finite() && max.is_finite() && step.is_finite() && max >= min && step > 0.0 {
-                Some(format!(
-                    "vec2({}, {})",
-                    format_glsl_float_literal(min),
-                    format_glsl_float_literal(max)
-                ))
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
-
-pub(crate) fn valid_quoted_csv(value: &str) -> bool {
-    let Some(quoted) = value
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-    else {
-        return false;
-    };
-
-    let mut saw_option = false;
-    for option in quoted.split(',').map(str::trim) {
-        if option.is_empty() {
-            return false;
-        }
-        saw_option = true;
-    }
-    saw_option
-}
-
-pub(crate) fn first_valid_channel_option(value: &str) -> Option<i32> {
-    let quoted = value
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))?;
-    let mut first = None;
-    for option in quoted.split(',').map(str::trim) {
-        let channel = option.parse::<i32>().ok()?;
-        if !(0..=4).contains(&channel) {
-            return None;
-        }
-        first.get_or_insert(channel);
-    }
-    first
-}
-
 pub(crate) fn safe_fallback_define(comment_line: &str, ty: &str, name: &str) -> String {
-    let fallback = valid_attached_control_fallback(comment_line, ty).unwrap_or_else(|| match ty {
-        "float" => "0.0".to_string(),
-        "bool" => "false".to_string(),
-        "int" => "0".to_string(),
-        "vec2" => "vec2(0.0)".to_string(),
-        "vec3" => "vec3(1.0)".to_string(),
-        "vec4" => "vec4(1.0)".to_string(),
-        _ => unreachable!("fallback requested only for supported custom control uniforms"),
-    });
+    for token in malformed_control_tokens(comment_line) {
+        log::warn!(
+            "custom shader control directive has an unterminated quote in token `{token}`; \
+             treating the directive as malformed"
+        );
+    }
+
+    let fallback = par_term_config::attached_control_fallback_literal(comment_line, ty)
+        .unwrap_or_else(|| fallback_default_for_type(ty).to_string());
 
     format!("#define {name} {fallback}\n")
+}
+
+/// Per-GLSL-type default used when the directive is too malformed to yield a
+/// trusted fallback literal.
+fn fallback_default_for_type(ty: &str) -> &'static str {
+    match ty {
+        "float" => "0.0",
+        "bool" => "false",
+        "int" => "0",
+        "vec2" => "vec2(0.0)",
+        "vec3" => "vec3(1.0)",
+        "vec4" => "vec4(1.0)",
+        _ => unreachable!("fallback requested only for supported custom control uniforms"),
+    }
+}
+
+/// Tokens of a `// control` directive whose closing quote is missing, via the
+/// shared tokenizer in `par-term-config`.
+fn malformed_control_tokens(comment_line: &str) -> Vec<String> {
+    let Some(rest) = comment_line.trim().strip_prefix("// control ") else {
+        return Vec::new();
+    };
+    let (_tokens, malformed_tokens) = par_term_config::tokenize_control_directive(rest);
+    malformed_tokens
 }
 
 pub(crate) fn attached_control_type(comment_line: &str) -> Option<&str> {
@@ -652,11 +525,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     #[test]
     fn attached_control_fallbacks_parse_quoted_options_with_spaces() {
         assert_eq!(
-            valid_attached_control_fallback("// control select options=\"Low, Medium\"", "int"),
+            par_term_config::attached_control_fallback_literal(
+                "// control select options=\"Low, Medium\"",
+                "int"
+            ),
             Some("0".to_string())
         );
         assert_eq!(
-            valid_attached_control_fallback("// control channel options=\"1, 3\"", "int"),
+            par_term_config::attached_control_fallback_literal(
+                "// control channel options=\"1, 3\"",
+                "int"
+            ),
             Some("1".to_string())
         );
     }

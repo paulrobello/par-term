@@ -109,7 +109,17 @@ pub(super) fn parse_uniform_declaration(line: &str) -> Option<(&str, &str)> {
     Some((ty, name))
 }
 
-pub(super) fn tokenize_control_directive(rest: &str) -> (Vec<String>, Vec<String>) {
+/// Split the text after `// control ` on a directive line into tokens.
+///
+/// Quote-aware: whitespace inside double quotes does not split tokens. This
+/// is the single tokenizer for the `// control` grammar; every consumer of
+/// the grammar (the settings-side parser and the render-side transpiler)
+/// goes through it.
+///
+/// Returns the tokens plus the subset that ended with an unterminated quote.
+/// A malformed token is still present in `tokens` so parsing can continue,
+/// and reported separately so callers can warn about it.
+pub fn tokenize_control_directive(rest: &str) -> (Vec<String>, Vec<String>) {
     let mut tokens = Vec::new();
     let mut malformed_tokens = Vec::new();
     let mut current = String::new();
