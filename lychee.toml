@@ -1,5 +1,6 @@
 # Configuration for lychee, the documentation link checker.
-# Run locally with `make doc-check`; CI runs the same check in the `docs` job.
+# Run locally with `make doc-check`; it is local-only (CI's lint-only push job
+# does not run it — see .github/workflows/ci.yml).
 
 # Skip every network request. This check exists to catch links that point
 # inside the repository — a moved doc, a wrong number of `../` segments, a
