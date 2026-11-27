@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use super::error::ScriptError;
 use super::process::{ScriptProcess, ScriptStatus};
 use super::protocol::{ScriptCommand, ScriptEvent};
 use par_term_config::ScriptConfig;
@@ -119,9 +120,9 @@ impl ScriptManager {
     /// and environment.
     ///
     /// # Errors
-    /// Returns an error string if no Python interpreter is installed (for `.py`
+    /// Returns an error if no Python interpreter is installed (for `.py`
     /// scripts) or if the subprocess cannot be spawned.
-    pub fn start_script(&mut self, config: &ScriptConfig) -> Result<ScriptId, String> {
+    pub fn start_script(&mut self, config: &ScriptConfig) -> Result<ScriptId, ScriptError> {
         self.spawn_command(&config.script_path, &config.args, &config.env_vars)
     }
 
@@ -133,21 +134,21 @@ impl ScriptManager {
     /// registered under a fresh [`ScriptId`].
     ///
     /// # Errors
-    /// Returns an error string if no Python interpreter is installed (for
+    /// Returns an error if no Python interpreter is installed (for
     /// `.py` paths) or if the subprocess cannot be spawned.
     pub fn spawn_command(
         &mut self,
         script_path: &str,
         args: &[String],
         env_vars: &HashMap<String, String>,
-    ) -> Result<ScriptId, String> {
+    ) -> Result<ScriptId, ScriptError> {
         let (command, args) = if script_path.ends_with(".py") {
             let interpreter = python_interpreter().ok_or_else(|| {
-                format!(
+                ScriptError::Process(format!(
                     "no Python interpreter found on PATH (tried {}) to run '{}'",
                     PYTHON_CANDIDATES.join(", "),
                     script_path
-                )
+                ))
             })?;
             let mut full_args = vec![script_path.to_string()];
             full_args.extend(args.iter().cloned());
@@ -189,11 +190,11 @@ impl ScriptManager {
     ///
     /// # Errors
     /// Returns an error if the script ID is unknown or the write fails.
-    pub fn send_event(&mut self, id: ScriptId, event: &ScriptEvent) -> Result<(), String> {
+    pub fn send_event(&mut self, id: ScriptId, event: &ScriptEvent) -> Result<(), ScriptError> {
         let process = self
             .processes
             .get_mut(&id)
-            .ok_or_else(|| format!("No script with id {}", id))?;
+            .ok_or_else(|| ScriptError::Process(format!("No script with id {}", id)))?;
         process.send_event(event)
     }
 

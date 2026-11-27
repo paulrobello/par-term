@@ -507,7 +507,9 @@ impl PluginHost {
         let mut argv = entry_args.to_vec();
         argv.push(SETTINGS_ARG.to_string());
         argv.push(settings_json.to_string());
-        manager.spawn_command(&entry_path.to_string_lossy(), &argv, &HashMap::new())
+        manager
+            .spawn_command(&entry_path.to_string_lossy(), &argv, &HashMap::new())
+            .map_err(|e| e.to_string())
     }
 
     /// Create the plugin's event forwarder on its first successful spawn

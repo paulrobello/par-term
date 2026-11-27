@@ -437,7 +437,7 @@ fn git(cwd: Option<&Path>, args: &[&str]) -> Command {
 }
 
 fn run_git(cwd: Option<&Path>, args: &[&str], timeout: Duration) -> Result<BoundedOutput, String> {
-    output_with_timeout(&mut git(cwd, args), timeout)
+    output_with_timeout(&mut git(cwd, args), timeout).map_err(|e| e.to_string())
 }
 
 /// Run git, require exit 0, and return trimmed stdout. The error names the

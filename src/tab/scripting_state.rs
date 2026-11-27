@@ -114,7 +114,7 @@ impl TabScriptingState {
             }
             Err(e) => {
                 terminal.remove_observer(observer_id);
-                Err(e)
+                Err(e.to_string())
             }
         }
     }

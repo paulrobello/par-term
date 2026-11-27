@@ -22,6 +22,7 @@ use std::sync::mpsc::{TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
+use super::error::ScriptError;
 use super::protocol::{ScriptCommand, ScriptEvent};
 
 /// Liveness of a script process, polled each frame.
@@ -191,12 +192,12 @@ impl ScriptProcess {
     /// * `env_vars` - Additional environment variables to set for the subprocess.
     ///
     /// # Errors
-    /// Returns an error string if the subprocess cannot be spawned.
+    /// Returns an error if the subprocess cannot be spawned.
     pub fn spawn(
         command: &str,
         args: &[&str],
         env_vars: &HashMap<String, String>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ScriptError> {
         let mut cmd = Command::new(command);
         cmd.args(args)
             .stdin(Stdio::piped())
@@ -206,16 +207,16 @@ impl ScriptProcess {
 
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("Failed to spawn '{}': {}", command, e))?;
+            .map_err(|e| ScriptError::Process(format!("Failed to spawn '{}': {}", command, e)))?;
 
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| "Failed to capture stdout".to_string())?;
+            .ok_or_else(|| ScriptError::Process("Failed to capture stdout".to_string()))?;
         let stderr = child
             .stderr
             .take()
-            .ok_or_else(|| "Failed to capture stderr".to_string())?;
+            .ok_or_else(|| ScriptError::Process("Failed to capture stderr".to_string()))?;
 
         let command_buffer: Arc<Mutex<CommandQueue>> =
             Arc::new(Mutex::new(CommandQueue::default()));
@@ -300,7 +301,9 @@ impl ScriptProcess {
                     }
                 }
             })
-            .map_err(|e| format!("Failed to spawn stdout reader thread: {}", e))?;
+            .map_err(|e| {
+                ScriptError::Process(format!("Failed to spawn stdout reader thread: {}", e))
+            })?;
 
         // Stderr reader thread: collect error lines, capped.
         let err_buf = Arc::clone(&error_buffer);
@@ -360,7 +363,9 @@ impl ScriptProcess {
                     }
                 }
             })
-            .map_err(|e| format!("Failed to spawn stderr reader thread: {}", e))?;
+            .map_err(|e| {
+                ScriptError::Process(format!("Failed to spawn stderr reader thread: {}", e))
+            })?;
 
         // Dedicated stdin writer thread: the only place that writes to the
         // child's pipe. A child that stops reading blocks this thread, not
@@ -386,7 +391,9 @@ impl ScriptProcess {
                     }
                 }
             })
-            .map_err(|e| format!("Failed to spawn stdin writer thread: {}", e))?;
+            .map_err(|e| {
+                ScriptError::Process(format!("Failed to spawn stdin writer thread: {}", e))
+            })?;
 
         Ok(Self {
             child: Some(child),
@@ -457,12 +464,14 @@ impl ScriptProcess {
     /// # Errors
     /// Returns an error if the writer is gone, the queue is full and the event
     /// was dropped, or serialization fails.
-    pub fn send_event(&mut self, event: &ScriptEvent) -> Result<(), String> {
+    pub fn send_event(&mut self, event: &ScriptEvent) -> Result<(), ScriptError> {
         let json = serde_json::to_string(event)
-            .map_err(|e| format!("Failed to serialize event: {}", e))?;
+            .map_err(|e| ScriptError::Process(format!("Failed to serialize event: {}", e)))?;
 
         let Some(tx) = self.event_tx.as_ref() else {
-            return Err("stdin writer is not available".to_string());
+            return Err(ScriptError::Process(
+                "stdin writer is not available".to_string(),
+            ));
         };
 
         match tx.try_send(json) {
@@ -477,16 +486,16 @@ impl ScriptProcess {
                         self.dropped_events
                     );
                 }
-                Err(format!(
+                Err(ScriptError::Process(format!(
                     "event queue full; event dropped ({} total)",
                     self.dropped_events
-                ))
+                )))
             }
             Err(TrySendError::Disconnected(_)) => {
                 // The writer thread exited; drop the sender so the thread's
                 // resources can be reclaimed and report the loss from now on.
                 self.event_tx = None;
-                Err("script stdin closed".to_string())
+                Err(ScriptError::Process("script stdin closed".to_string()))
             }
         }
     }
@@ -607,7 +616,10 @@ mod tests {
             match p.send_event(&event) {
                 Ok(()) => {}
                 Err(msg) => {
-                    assert!(msg.contains("queue full"), "unexpected error: {msg}");
+                    assert!(
+                        msg.to_string().contains("queue full"),
+                        "unexpected error: {msg}"
+                    );
                     full_errors += 1;
                 }
             }

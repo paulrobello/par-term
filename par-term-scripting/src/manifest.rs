@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use super::error::ScriptError;
 use par_term_config::{RestartPolicy, StatusBarSection};
 use serde::{Deserialize, Serialize};
 
@@ -296,7 +297,10 @@ pub fn discover_plugins(root: &Path) -> (Vec<DiscoveredPlugin>, Vec<DiscoveryWar
             .unwrap_or_default();
         match validate_plugin_dir(&dir) {
             Ok(plugin) => plugins.push(plugin),
-            Err(reason) => warnings.push(DiscoveryWarning { dir: name, reason }),
+            Err(reason) => warnings.push(DiscoveryWarning {
+                dir: name,
+                reason: reason.to_string(),
+            }),
         }
     }
 
@@ -304,7 +308,7 @@ pub fn discover_plugins(root: &Path) -> (Vec<DiscoveredPlugin>, Vec<DiscoveryWar
 }
 
 /// Parse and fully validate one candidate plugin directory.
-pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<DiscoveredPlugin, String> {
+pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<DiscoveredPlugin, ScriptError> {
     let manifest_path = dir.join("manifest.json");
     let raw = std::fs::read_to_string(&manifest_path)
         .map_err(|e| format!("missing or unreadable manifest.json: {e}"))?;
@@ -312,10 +316,10 @@ pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<DiscoveredPlugin, String
         serde_json::from_str(&raw).map_err(|e| format!("invalid manifest JSON: {e}"))?;
 
     if manifest.schema_version != 1 {
-        return Err(format!(
+        return Err(ScriptError::Manifest(format!(
             "unsupported schemaVersion {} (expected 1)",
             manifest.schema_version
-        ));
+        )));
     }
 
     let dir_name = dir
@@ -323,14 +327,14 @@ pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<DiscoveredPlugin, String
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     if manifest.id.is_empty() || manifest.id != dir_name {
-        return Err(format!(
+        return Err(ScriptError::Manifest(format!(
             "manifest id `{}` does not match directory name `{dir_name}`",
             manifest.id
-        ));
+        )));
     }
 
     if manifest.kinds.is_empty() {
-        return Err("no kinds declared".to_string());
+        return Err(ScriptError::Manifest("no kinds declared".to_string()));
     }
     let known_kinds = [
         KIND_STATUS_BAR_WIDGET,
@@ -345,11 +349,11 @@ pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<DiscoveredPlugin, String
         .filter(|k| !known_kinds.contains(k))
         .collect();
     if !unknown.is_empty() {
-        return Err(format!(
+        return Err(ScriptError::Manifest(format!(
             "unknown kinds: {} (known: {})",
             unknown.join(", "),
             known_kinds.join(", ")
-        ));
+        )));
     }
     let has_widget = manifest.kinds.iter().any(|k| k == KIND_STATUS_BAR_WIDGET);
     let has_action = manifest.kinds.iter().any(|k| k == KIND_ACTION_CONTRIBUTOR);
@@ -363,13 +367,15 @@ pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<DiscoveredPlugin, String
     let mut seen_subscriptions: HashSet<&str> = HashSet::new();
     for kind in &manifest.subscriptions {
         if !super::observer::EVENT_KINDS.contains(&kind.as_str()) {
-            return Err(format!(
+            return Err(ScriptError::Manifest(format!(
                 "unknown subscription kind `{kind}` (valid kinds are the script event \
                  vocabulary, e.g. bell_rang, cwd_changed, command_complete)"
-            ));
+            )));
         }
         if !seen_subscriptions.insert(kind.as_str()) {
-            return Err(format!("duplicate subscription kind `{kind}`"));
+            return Err(ScriptError::Manifest(format!(
+                "duplicate subscription kind `{kind}`"
+            )));
         }
     }
 
@@ -381,18 +387,22 @@ pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<DiscoveredPlugin, String
             format!("{KIND_STATUS_BAR_WIDGET} kind requires a statusBarWidget block")
         })?;
         if widget.schema.is_empty() {
-            return Err("statusBarWidget.schema must declare at least one setting".to_string());
+            return Err(ScriptError::Manifest(
+                "statusBarWidget.schema must declare at least one setting".to_string(),
+            ));
         }
         if widget.schema.iter().any(|e| e.key.is_empty()) {
-            return Err("statusBarWidget.schema entries must have non-empty keys".to_string());
+            return Err(ScriptError::Manifest(
+                "statusBarWidget.schema entries must have non-empty keys".to_string(),
+            ));
         }
     }
 
     if has_action {
         if manifest.actions.is_empty() {
-            return Err(format!(
+            return Err(ScriptError::Manifest(format!(
                 "{KIND_ACTION_CONTRIBUTOR} kind requires at least one action in `actions`"
-            ));
+            )));
         }
         let mut seen: HashSet<&str> = HashSet::new();
         for action in &manifest.actions {
@@ -404,19 +414,22 @@ pub(crate) fn validate_plugin_dir(dir: &Path) -> Result<DiscoveredPlugin, String
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
             {
-                return Err(format!(
+                return Err(ScriptError::Manifest(format!(
                     "action id `{}` must match [a-zA-Z0-9_-]+",
                     action.id
-                ));
+                )));
             }
             if !seen.insert(action.id.as_str()) {
-                return Err(format!("duplicate action id `{}`", action.id));
+                return Err(ScriptError::Manifest(format!(
+                    "duplicate action id `{}`",
+                    action.id
+                )));
             }
             if action.label.is_empty() {
-                return Err(format!(
+                return Err(ScriptError::Manifest(format!(
                     "action `{}` must have a non-empty label",
                     action.id
-                ));
+                )));
             }
         }
     }
@@ -535,7 +548,7 @@ fn confinement_check(dir_canon: &Path, command: &str) -> Result<PathBuf, String>
 pub fn validate_settings(
     schema: &[SettingSchemaEntry],
     values: &HashMap<String, serde_json::Value>,
-) -> Result<HashMap<String, serde_json::Value>, String> {
+) -> Result<HashMap<String, serde_json::Value>, ScriptError> {
     let mut out: HashMap<String, serde_json::Value> = schema
         .iter()
         .map(|e| (e.key.clone(), e.default_value.clone()))
@@ -546,10 +559,10 @@ pub fn validate_settings(
             continue;
         };
         if !value_matches_type(value, entry.setting_type) {
-            return Err(format!(
+            return Err(ScriptError::Manifest(format!(
                 "setting `{key}` expects {}, got {value}",
                 entry.setting_type.as_str()
-            ));
+            )));
         }
         if matches!(
             entry.setting_type,
@@ -559,17 +572,17 @@ pub fn validate_settings(
                 && let Some(min) = entry.min
                 && n < min
             {
-                return Err(format!(
+                return Err(ScriptError::Manifest(format!(
                     "setting `{key}` value {n} is below the minimum {min}"
-                ));
+                )));
             }
             if let Some(n) = value.as_f64()
                 && let Some(max) = entry.max
                 && n > max
             {
-                return Err(format!(
+                return Err(ScriptError::Manifest(format!(
                     "setting `{key}` value {n} is above the maximum {max}"
-                ));
+                )));
             }
         }
         out.insert(key.clone(), value.clone());
@@ -1416,7 +1429,10 @@ mod tests {
         let schema = test_schema();
         let values = settings(&[("interval", serde_json::json!("fast"))]);
         let err = validate_settings(&schema, &values).unwrap_err();
-        assert!(err.contains("`interval` expects integer"), "got: {err}");
+        assert!(
+            err.to_string().contains("`interval` expects integer"),
+            "got: {err}"
+        );
     }
 
     #[test]
@@ -1433,12 +1449,14 @@ mod tests {
         assert!(
             validate_settings(&schema, &too_low)
                 .unwrap_err()
+                .to_string()
                 .contains("below the minimum 30")
         );
         let too_high = settings(&[("interval", serde_json::json!(9999))]);
         assert!(
             validate_settings(&schema, &too_high)
                 .unwrap_err()
+                .to_string()
                 .contains("above the maximum 3600")
         );
     }

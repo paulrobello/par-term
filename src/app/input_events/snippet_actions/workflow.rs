@@ -318,6 +318,7 @@ impl Workflow {
                         return Err("time limit reached".to_string());
                     }
                     crate::process_timeout::output_with_timeout(&mut cmd, timeout)
+                        .map_err(|e| e.to_string())
                 })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));

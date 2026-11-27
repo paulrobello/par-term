@@ -8,6 +8,8 @@ use std::os::windows::io::AsRawHandle as PipeHandle;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use super::error::ScriptError;
+
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_PIPE_BYTES: usize = 4 * 1024 * 1024;
 
@@ -21,7 +23,10 @@ pub struct BoundedOutput {
 
 /// Capture both streams and exit status under one deadline. Each stream is
 /// limited to 4 MiB. A nonzero exit is returned in the output, not as an error.
-pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<BoundedOutput, String> {
+pub fn output_with_timeout(
+    cmd: &mut Command,
+    timeout: Duration,
+) -> Result<BoundedOutput, ScriptError> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -33,12 +38,12 @@ pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Bound
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("failed to spawn: {e}"))?;
+        .map_err(|e| ScriptError::Process(format!("failed to spawn: {e}")))?;
     let result = collect_output(&mut child, started, timeout);
     if result.is_err() {
         terminate_and_reap(child);
     }
-    result
+    result.map_err(ScriptError::Process)
 }
 
 fn collect_output(
@@ -181,10 +186,10 @@ fn terminate_and_reap(mut child: Child) {
 
 /// Run `cmd` and return its trimmed stdout, or `Err` on spawn failure, non-zero
 /// exit, or timeout.
-pub fn stdout_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<String, String> {
+pub fn stdout_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<String, ScriptError> {
     let out = output_with_timeout(cmd, timeout)?;
     if !out.status.success() {
-        return Err(format!("exited with {}", out.status));
+        return Err(ScriptError::Process(format!("exited with {}", out.status)));
     }
     Ok(out.stdout.trim().to_string())
 }
@@ -218,7 +223,10 @@ mod tests {
         let start = Instant::now();
         let err = stdout_with_timeout(&mut cmd, Duration::from_millis(150))
             .expect_err("sleep 30 must not complete");
-        assert!(err.contains("timed out"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("timed out"),
+            "unexpected error: {err}"
+        );
         assert!(start.elapsed() < Duration::from_secs(5));
     }
 
@@ -227,6 +235,9 @@ mod tests {
         let mut cmd = Command::new("par-term-no-such-binary-xyz");
         let err = stdout_with_timeout(&mut cmd, Duration::from_secs(1))
             .expect_err("missing binary must fail");
-        assert!(err.contains("failed to spawn"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("failed to spawn"),
+            "unexpected error: {err}"
+        );
     }
 }
