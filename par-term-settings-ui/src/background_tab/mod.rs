@@ -1,3 +1,13 @@
+//! The Appearance tab's Background & Effects page.
+//!
+//! Owns the background-mode sections the search index harvests: global
+//! background mode (solid color, image, shader), background-image fitting and
+//! opacity, per-pane background overrides, and the custom background and
+//! cursor shader editors' channel/cubemap/`//@control` UI. Entry points take
+//! the shared [`crate::SettingsUI`] state plus the collapse-state set, and
+//! set `changes_this_frame` when an edit lands so the caller saves dirty
+//! state once per frame.
+
 use crate::SettingsUI;
 use crate::search::SearchTag;
 use crate::section::keyword_section_with_state;
@@ -25,6 +35,12 @@ use shader_channel_settings::{
     show_background_channel0_controls, show_cubemap_controls, show_global_channel_textures,
 };
 
+/// Draw the searchable "Background & Effects" section.
+///
+/// Covers the global background mode (solid color, image, or custom shader),
+/// the background-image fitting/opacity controls, and the shader channel,
+/// cubemap, and `//@control` uniform UI. Sets `*changes_this_frame` when an
+/// edit lands; `collapsed` carries the section's collapse state across frames.
 pub fn show_background(
     ui: &mut egui::Ui,
     settings: &mut SettingsUI,

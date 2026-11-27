@@ -7,6 +7,12 @@ use std::collections::HashSet;
 
 use super::cursor_shader_metadata::show_cursor_shader_metadata_and_settings;
 
+/// Draw the "Cursor Shader" section.
+///
+/// Selection dropdown and settings for the cursor post-processing shader,
+/// including its embedded metadata and `//@control` uniforms. Sets
+/// `*changes_this_frame` when an edit lands; `collapsed` carries the
+/// section's collapse state across frames.
 pub fn show_cursor_shader(
     ui: &mut egui::Ui,
     settings: &mut SettingsUI,
