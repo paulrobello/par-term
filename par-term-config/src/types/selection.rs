@@ -37,17 +37,6 @@ impl SmartSelectionPrecision {
             SmartSelectionPrecision::VeryHigh => 1_000_000.0,
         }
     }
-
-    /// Display name for UI
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            SmartSelectionPrecision::VeryLow => "Very Low",
-            SmartSelectionPrecision::Low => "Low",
-            SmartSelectionPrecision::Normal => "Normal",
-            SmartSelectionPrecision::High => "High",
-            SmartSelectionPrecision::VeryHigh => "Very High",
-        }
-    }
 }
 
 /// A smart selection rule for pattern-based text selection.

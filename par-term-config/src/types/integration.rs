@@ -35,17 +35,6 @@ pub enum InstallPromptState {
     Installed,
 }
 
-impl InstallPromptState {
-    /// Display name for UI
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            Self::Ask => "Ask",
-            Self::Never => "Never",
-            Self::Installed => "Installed",
-        }
-    }
-}
-
 /// Tracks installed and prompted versions for integrations
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -96,17 +85,6 @@ impl UpdateCheckFrequency {
             UpdateCheckFrequency::Daily => Some(24 * 60 * 60), // 86400
             UpdateCheckFrequency::Weekly => Some(7 * 24 * 60 * 60), // 604800
             UpdateCheckFrequency::Monthly => Some(30 * 24 * 60 * 60), // 2592000
-        }
-    }
-
-    /// Display name for UI
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            UpdateCheckFrequency::Never => "Never",
-            UpdateCheckFrequency::Hourly => "Hourly",
-            UpdateCheckFrequency::Daily => "Daily",
-            UpdateCheckFrequency::Weekly => "Weekly",
-            UpdateCheckFrequency::Monthly => "Monthly",
         }
     }
 }

@@ -30,6 +30,10 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 - **The `PERF` debug log line has new fields.** `Graphics=` is gone. `Build=` is the time spent building pane instance buffers, and `LockMiss=` counts the gathers that fell back to stale cells because a terminal lock was contended.
 - **Public items with no caller are removed from four library crates.** `par-term-config` loses `Config::checked_shader_path`, `Config::shader_channel_paths`, `Config::shader_cubemap_path`, `Config::should_prompt_shader_install`, `shader_metadata::parse_shader_metadata_from_file` and `shader_metadata::parse_cursor_shader_metadata_from_file`. `par-term-fonts` loses `FontManager::find_range_font_index` and `FontManager::get_font_data`. `par-term-keybindings` loses `KeybindingRegistry::lookup`. `par-term-terminal` loses `TerminalManager::has_updates`. The next publish of each crate is a breaking (0.x minor) bump.
 
+### Removed
+
+- **Public items with no caller are removed from `par-term-config`.** The `display_name` methods on `PowerPreference`, `ImageScalingMode`, `PaneTitlePosition`, `SplitBalance`, `InactivePaneDimMode`, `DividerStyle`, `InstallPromptState`, `UpdateCheckFrequency` and `SmartSelectionPrecision`; `WidgetId::label` and `WidgetId::icon`; `ActionSplitDirection::label`; and `TriggerRateLimiter::new` (the limiter stays constructible through `Default`). The next publish of the crate is a breaking (0.x minor) bump.
+
 ### Fixed
 
 - **File-transfer polling no longer copies payload bytes.** The per-poll scan now reads payload-free summaries, so an in-flight download is no longer memcpy'd on every poll; with a 50 MB transfer in flight the removed work measured at about 10 ms per second of main-thread time, all of it the payload copy.

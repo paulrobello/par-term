@@ -254,14 +254,6 @@ impl ActionSplitDirection {
     pub fn all() -> &'static [ActionSplitDirection] {
         &[Self::Horizontal, Self::Vertical]
     }
-
-    /// Human-readable label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Horizontal => "Horizontal (below)",
-            Self::Vertical => "Vertical (right)",
-        }
-    }
 }
 
 /// What to do when a sequence step "fails".
