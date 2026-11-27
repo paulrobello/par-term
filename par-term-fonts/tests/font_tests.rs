@@ -39,7 +39,7 @@ fn test_font_data_clone() {
     let font_data = FontData::new(data).unwrap();
     let cloned = font_data.clone();
     // Both should have the same underlying data
-    assert_eq!(font_data.data.len(), cloned.data.len());
+    assert_eq!(font_data.bytes().len(), cloned.bytes().len());
 }
 
 #[test]

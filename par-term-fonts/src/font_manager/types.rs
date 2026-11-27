@@ -3,15 +3,26 @@
 use std::sync::Arc;
 use swash::FontRef;
 
+/// Shared font byte storage.
+///
+/// Font files loaded from the system database are backed by a read-only memory
+/// map of the file (fontdb's `Source::SharedFile` payload); the embedded
+/// fallback font is a plain heap buffer. Because the `Arc` is per *file*, every
+/// face of a font collection (`.ttc`) and every repeated load of the same
+/// family shares a single mapping instead of each holding a full copy of the
+/// bytes.
+pub type SharedFontBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
+
 /// Stores font data with lifetime management.
 ///
-/// This struct owns the font data bytes and provides a `FontRef` that can be used
-/// for glyph lookups and rasterization. The `FontRef` is guaranteed to be valid
-/// for the lifetime of this struct.
+/// This struct shares the font bytes behind an `Arc` (a file-backed memory map
+/// for system fonts) and provides a `FontRef` that can be used for glyph
+/// lookups and rasterization. The `FontRef` is guaranteed to be valid for the
+/// lifetime of this struct.
 #[derive(Clone)]
 pub struct FontData {
-    /// Raw font data bytes (TTF/OTF)
-    pub data: Arc<Vec<u8>>,
+    /// Raw font data bytes (TTF/OTF), shared per source file
+    pub data: SharedFontBytes,
     /// Swash font reference for glyph operations.
     ///
     /// Deliberately private. The `'static` lifetime is fabricated by the transmute
@@ -25,7 +36,7 @@ pub struct FontData {
 impl std::fmt::Debug for FontData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FontData")
-            .field("data_len", &self.data.len())
+            .field("data_len", &self.bytes().len())
             .finish()
     }
 }
@@ -54,24 +65,41 @@ impl FontData {
     /// # Returns
     /// `Some(FontData)` if the font data is valid, `None` otherwise.
     pub fn new_with_index(data: Vec<u8>, face_index: usize) -> Option<Self> {
-        let data_arc = Arc::new(data);
+        Self::from_shared(Arc::new(data), face_index)
+    }
 
-        // SAFETY: the bytes live in a heap buffer owned by `data_arc`, so the slice
-        // address stays valid however this `FontData` is moved or cloned, and the
-        // buffer is only freed when the last `FontData` sharing the `Arc` drops. The
-        // fabricated `'static` is never observable outside this module: `font_ref` is
-        // private and `FontData::font_ref` re-binds it to a borrow of `self`, so no
-        // caller can hold the reference past the owner's drop.
+    /// Wrap already-shared font bytes.
+    ///
+    /// `shared` is typically fontdb's `Source::SharedFile` payload: an `Arc`
+    /// around a read-only memory map of the font file that fontdb shares across
+    /// every face of the same file. Wrapping it keeps the mapping alive for as
+    /// long as this `FontData` (or any clone of it) lives, without copying the
+    /// bytes.
+    pub(crate) fn from_shared(shared: SharedFontBytes, face_index: usize) -> Option<Self> {
+        // SAFETY: the bytes live in a buffer owned by `shared` — a heap buffer or
+        // a memory-mapped file region — so the slice address stays valid however
+        // this `FontData` is moved or cloned, and the buffer is only freed (or
+        // unmapped) when the last `FontData` sharing the `Arc` drops. The
+        // fabricated `'static` is never observable outside this module: `font_ref`
+        // is private and `FontData::font_ref` re-binds it to a borrow of `self`,
+        // so no caller can hold the reference past the owner's drop.
         let font_ref = unsafe {
-            let bytes = data_arc.as_slice();
-            let static_bytes: &'static [u8] = std::mem::transmute(bytes);
-            FontRef::from_index(static_bytes, face_index)?
+            let bytes: &'static [u8] = std::mem::transmute(shared.as_ref().as_ref());
+            FontRef::from_index(bytes, face_index)?
         };
 
         Some(FontData {
-            data: data_arc,
+            data: shared,
             font_ref,
         })
+    }
+
+    /// Borrow the raw font bytes.
+    ///
+    /// The slice aliases the buffer owned by `self.data` and stays valid for the
+    /// lifetime of `self` (and of any clone sharing the same `Arc`).
+    pub fn bytes(&self) -> &[u8] {
+        self.data.as_ref().as_ref()
     }
 
     /// Borrow the swash font reference for glyph lookups and rasterization.
@@ -110,7 +138,7 @@ mod tests {
         let font = super::super::loader::load_embedded_font().expect("embedded font parses");
 
         assert_eq!(
-            font.data.as_ptr(),
+            font.bytes().as_ptr(),
             font.font_ref().data.as_ptr(),
             "font_ref must alias the Arc-owned buffer, not a temporary"
         );

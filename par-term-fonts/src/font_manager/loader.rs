@@ -62,14 +62,19 @@ pub fn load_font_from_db_with_style(
     // rather than an owned buffer, so the returned bytes are only valid while that
     // file is not modified or truncated by another process. A valid `id` from
     // `query()` is necessary but is *not* the invariant that makes this call sound.
-    // The mapping is copied into an owned `Vec` below and the shared handle is
-    // dropped at the end of this function, which keeps the exposure window to a
-    // single synchronous copy.
+    // Unlike a copy, the mapping now stays alive through the returned `Arc` for as
+    // long as the resulting `FontData` (or any clone of it) lives, so the exposure
+    // window is the font's whole residency — the same hazard fontdb itself accepts
+    // for `Source::SharedFile`, against root-owned system font files.
     let (data, face_index) = unsafe { db.make_shared_face_data(id)? };
 
-    // Convert the shared data to Vec<u8>
+    // Wrap the shared bytes without copying. fontdb shares one mapping per file
+    // across all faces of a collection, so faces loaded from the same `.ttc`
+    // (e.g. every CJK family in the fallback chain pointing at one Noto
+    // collection) share a single mapping instead of each holding a full copy.
+    // Copying into an owned `Vec` here used to make every loaded face keep the
+    // entire file resident for the life of the process (~227 MB at startup).
     // Pass face_index for TTC (TrueType Collection) files where multiple fonts
     // share the same data but have different face indices.
-    let bytes = data.as_ref().as_ref();
-    FontData::new_with_index(bytes.to_vec(), face_index as usize)
+    FontData::from_shared(data, face_index as usize)
 }

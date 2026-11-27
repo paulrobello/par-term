@@ -20,7 +20,7 @@ use swash::FontRef;
 use crate::text_shaper::{ShapedRun, ShapingOptions, TextShaper};
 
 pub use fallbacks::FALLBACK_FAMILIES;
-pub use types::{FontData, UnicodeRangeFont};
+pub use types::{FontData, SharedFontBytes, UnicodeRangeFont};
 
 /// Manages multiple fonts with fallback chain.
 ///
@@ -426,7 +426,7 @@ impl FontManager {
     }
 
     /// Get Arc reference to font data for a font index.
-    fn get_font_data_arc(&self, font_index: usize) -> Arc<Vec<u8>> {
+    fn get_font_data_arc(&self, font_index: usize) -> SharedFontBytes {
         match font_index {
             0 => Arc::clone(&self.primary.data),
             1 => self
@@ -473,7 +473,7 @@ impl FontManager {
         let font_index = self.get_styled_font_index(bold, italic);
         let font_data_arc = self.get_font_data_arc(font_index);
         self.text_shaper
-            .shape_text(text, font_data_arc.as_slice(), font_index, options)
+            .shape_text(text, font_data_arc.as_ref().as_ref(), font_index, options)
     }
 
     /// Shape text using a specific font index.
@@ -485,7 +485,7 @@ impl FontManager {
     ) -> Arc<ShapedRun> {
         let font_data_arc = self.get_font_data_arc(font_index);
         self.text_shaper
-            .shape_text(text, font_data_arc.as_slice(), font_index, options)
+            .shape_text(text, font_data_arc.as_ref().as_ref(), font_index, options)
     }
 
     /// Clear the text shaping cache.
@@ -536,7 +536,7 @@ impl FontManager {
         for range_font in &self.range_fonts {
             if char_code >= range_font.start && char_code <= range_font.end {
                 // Shape the grapheme with this font
-                let font_data = range_font.font.data.as_slice();
+                let font_data = range_font.font.bytes();
                 let options = ShapingOptions::default();
                 let shaped = self.text_shaper.shape_text(
                     grapheme,
@@ -563,9 +563,12 @@ impl FontManager {
         let font_index = self.get_styled_font_index(bold, italic);
         let font_data_arc = self.get_font_data_arc(font_index);
         let options = ShapingOptions::default();
-        let shaped =
-            self.text_shaper
-                .shape_text(grapheme, font_data_arc.as_slice(), font_index, options);
+        let shaped = self.text_shaper.shape_text(
+            grapheme,
+            font_data_arc.as_ref().as_ref(),
+            font_index,
+            options,
+        );
 
         if !shaped.glyphs.is_empty() && shaped.glyphs[0].glyph_id != 0 {
             log::debug!(
@@ -583,9 +586,9 @@ impl FontManager {
         for (idx, fallback) in self.fallbacks.iter().enumerate() {
             let font_idx = fallback_start_index + idx;
             let options = ShapingOptions::default();
-            let shaped =
-                self.text_shaper
-                    .shape_text(grapheme, fallback.data.as_slice(), font_idx, options);
+            let shaped = self
+                .text_shaper
+                .shape_text(grapheme, fallback.bytes(), font_idx, options);
 
             if !shaped.glyphs.is_empty() && shaped.glyphs[0].glyph_id != 0 {
                 log::debug!(
