@@ -81,6 +81,7 @@ Navigation index for all par-term documentation. Start with the [Getting Started
 | Document | Description |
 |----------|-------------|
 | [Contributing](../CONTRIBUTING.md) | Development setup, build commands, code style, sub-crate architecture, and PR guidelines |
+| [Release Checklist](guides/RELEASING.md) | Step-by-step checklist for cutting a release: version bump, tag, installer pins, and CI verification |
 | [Architecture](architecture/ARCHITECTURE.md) | High-level system architecture, core components, data flow, and rendering pipeline |
 | [Crate Structure](architecture/CRATE_STRUCTURE.md) | Workspace crate dependency layers, version bump order, and adding new sub-crates |
 | [Concurrency](architecture/CONCURRENCY.md) | Lock hierarchy, mutex taxonomy, and deadlock prevention patterns |
@@ -98,4 +99,5 @@ Navigation index for all par-term documentation. Start with the [Getting Started
 | [Enterprise Deployment](ENTERPRISE_DEPLOYMENT.md) | Managed deployment, configuration distribution, and fleet management |
 | [Quick Start: Fonts](guides/QUICK_START_FONTS.md) | Set up font families, CJK, emoji, and math symbols in 5 minutes |
 | [Documentation Style Guide](DOCUMENTATION_STYLE_GUIDE.md) | Standards and best practices for project documentation |
+| [UX Plan](../UX.md) | UX research and plan, including the T1-T8 vocabulary contract ("session" means a par-mux/tmux session only in UI text and docs), enforced by `make check-terminology` |
 | [Feature Matrix](../MATRIX.md) | iTerm2 vs par-term feature-by-feature comparison, with usefulness and effort ratings for gaps |
