@@ -129,6 +129,11 @@ impl TerminalManager {
         );
 
         let pty_session = PtySession::new(cols, rows, scrollback_size);
+        // Core audit SEC-005 flipped OSC 7 cwd tracking to opt-in; par-term's
+        // profile auto-switch and semantic-history cwd consumers predate that
+        // flip and opt back in at creation, the same embedder adaptation the
+        // core's own mux documents for its pane spawn.
+        pty_session.with_terminal_mut(|t| t.set_accept_osc7(true));
         let pty_session = Arc::new(Mutex::new(pty_session));
 
         Ok(Self {
