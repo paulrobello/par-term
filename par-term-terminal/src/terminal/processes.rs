@@ -23,17 +23,19 @@ impl ChildProcessSnapshot {
     ///
     /// Keeps only what [`TerminalManager::get_running_child_processes`]
     /// needed: process names and parent links, nothing else refreshed.
-    pub fn refresh(&mut self) {
+    /// Returns `false` when the table could not be opened; the previous map
+    /// is then left as it was, and no caller may read it as current.
+    pub fn refresh(&mut self) -> bool {
         if self.system.is_none() {
             let Ok(system) = System::new_with_specifics(
                 RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
             ) else {
-                return;
+                return false;
             };
             self.system = Some(system);
         }
         let Some(system) = self.system.as_mut() else {
-            return;
+            return false;
         };
         system.refresh_processes_specifics(
             ProcessesToUpdate::All,
@@ -49,6 +51,7 @@ impl ChildProcessSnapshot {
                     .push(name.to_owned());
             }
         }
+        true
     }
 
     /// The live child names of `parent` from the last refresh, or an empty
