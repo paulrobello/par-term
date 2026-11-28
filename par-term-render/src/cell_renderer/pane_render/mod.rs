@@ -491,7 +491,72 @@ impl CellRenderer {
 
 #[cfg(test)]
 mod tests {
+    use super::super::block_chars::MAX_BOX_DRAWING_SEGMENTS;
+    use super::super::instance_buffers::CURSOR_OVERLAY_SLOTS;
     use super::darken_rgb;
+
+    /// ARC-025: the per-cell cost of a pane's instance budget, pinned as a
+    /// regression gate. `slot_budget_covers_...` below proves the budget is
+    /// large enough; this proves it has not grown. A change that makes a cell
+    /// emit more instances must update these numbers deliberately.
+    #[test]
+    fn slot_budget_costs_at_most_one_bg_and_nine_text_instances_per_cell() {
+        // The stippled underline is the widest at this cell width: 21 px over
+        // a 4 px on/off period is 6 quads.
+        let stipple_quads = 6;
+        for (cols, rows) in [(200usize, 50usize), (400, 120)] {
+            let cells = cols * rows;
+            let (bg, text) = super::pane_instance_capacity(cols, rows, 0, 21.0, false);
+            assert_eq!(
+                bg,
+                cells + 1 + CURSOR_OVERLAY_SLOTS,
+                "bg budget for {cols}x{rows}"
+            );
+            assert_eq!(
+                text,
+                cells * (MAX_BOX_DRAWING_SEGMENTS + 1),
+                "text budget for {cols}x{rows}"
+            );
+
+            let (_, stippled) = super::pane_instance_capacity(cols, rows, 0, 21.0, true);
+            assert_eq!(
+                stippled,
+                cells * (MAX_BOX_DRAWING_SEGMENTS + stipple_quads),
+                "stippled text budget for {cols}x{rows}"
+            );
+        }
+    }
+
+    /// ARC-025: the budget is linear in the cell count, with only the fixed
+    /// viewport and cursor slots outside it. A per-frame constant that scales
+    /// with the grid twice, or a term that depends on cols and rows
+    /// separately, would show up here.
+    #[test]
+    fn slot_budget_is_linear_in_the_cell_count() {
+        let small = 200 * 50;
+        let large = 400 * 120;
+        let (small_bg, small_text) = super::pane_instance_capacity(200, 50, 0, 21.0, false);
+        let (large_bg, large_text) = super::pane_instance_capacity(400, 120, 0, 21.0, false);
+
+        // Text has no fixed part, so the per-cell cost is the whole budget.
+        assert_eq!(small_text % small, 0);
+        assert_eq!(large_text % large, 0);
+        assert_eq!(
+            large_text / large,
+            small_text / small,
+            "text cost per cell must not depend on the grid size"
+        );
+
+        // Background has a fixed part of one viewport quad plus the cursor
+        // slots; the rest is one instance per cell at either size.
+        let fixed = 1 + CURSOR_OVERLAY_SLOTS;
+        assert_eq!((small_bg - fixed) % small, 0);
+        assert_eq!(
+            (large_bg - fixed) / large,
+            (small_bg - fixed) / small,
+            "bg cost per cell must not depend on the grid size"
+        );
+    }
 
     #[test]
     fn slot_budget_covers_box_glyphs_stipple_and_duplicate_separators() {

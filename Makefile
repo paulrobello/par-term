@@ -609,6 +609,11 @@ test-text-shaping: test-fonts benchmark-shaping
 # not a pass/fail check: run it on a quiet host. Prints one JSON line per
 # grid size. Pane instance build time and gather lock misses are reported in
 # the PERF log line of a running app (Build= and LockMiss=).
+#
+# The pass/fail part of the frame-path gate is a unit test, not a timing:
+# pane_render::tests::slot_budget_* in par-term-render pins the instance
+# budget a pane reserves per cell at 200x50 and 400x120, so a change that
+# makes a cell cost more instances fails `make test`.
 bench-frame-path:
 	cargo test --profile dev-release -p par-term-terminal --test extraction_bench -- --ignored --nocapture
 
