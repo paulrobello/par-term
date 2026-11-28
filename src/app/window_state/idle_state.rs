@@ -1,10 +1,10 @@
 //! Idle-quiesce state for one window (owner decision O1, card 01a21f54).
 //!
-//! After [`IDLE_QUIESCE_TIMEOUT`] with no external activity, a window
-//! quiesces: every self-driven wake source stops (cursor blink, overlay
-//! timers, the animated background shader, the poll-task cadence including
-//! the periodic status-bar clock/usage invalidations) so no frame is
-//! submitted and the Metal driver's per-submit pool decays. Any delivered
+//! After [`IDLE_QUIESCE_TIMEOUT`] with no input and no terminal output, a
+//! window quiesces: every self-driven wake source stops (cursor blink,
+//! overlay timers, the animated background shader, the poll-task cadence
+//! including the periodic status-bar clock/usage invalidations) so no frame
+//! is submitted and the Metal driver's per-submit pool decays. Any delivered
 //! event — input, PTY output surfacing as a redraw, a display change —
 //! exits the state on the spot and rendering resumes.
 //!
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::tab::TabId;
 
-/// Idle span before a window quiesces: 60 s of no input (O1).
+/// Idle span before a window quiesces: 60 s with no input and no output (O1).
 pub(crate) const IDLE_QUIESCE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Idle-quiesce state for one window.
@@ -48,6 +48,13 @@ impl IdleState {
             quiesced: false,
             output_baseline: BTreeMap::new(),
         }
+    }
+
+    /// Record that terminal output advanced at `now`. Output is activity
+    /// for the idle timeout: a window that is streaming never quiesces, and
+    /// one quiesces a full timeout after its last output.
+    pub(crate) fn note_output(&mut self, now: Instant) {
+        self.last_activity = now;
     }
 
     /// Record external activity (a delivered window event, a display
@@ -189,6 +196,60 @@ mod tests {
         );
         assert_eq!(
             idle.update(t0 + Duration::from_secs(61) + IDLE_QUIESCE_TIMEOUT),
+            QuiesceChange::Entered
+        );
+    }
+
+    /// Output is activity: a window whose terminals keep producing never
+    /// quiesces, and quiesces a full timeout after the last output.
+    #[test]
+    fn output_edges_are_activity_so_a_streaming_window_never_quiesces() {
+        let t0 = Instant::now();
+        let mut idle = state(t0);
+        let second = Duration::from_secs(1);
+
+        for s in 1..=180u32 {
+            idle.note_output(t0 + second * s);
+            assert_eq!(idle.update(t0 + second * s), QuiesceChange::None);
+        }
+        assert!(
+            !idle.is_quiesced(),
+            "three minutes of output must not quiesce"
+        );
+
+        assert_eq!(
+            idle.update(t0 + second * 180 + IDLE_QUIESCE_TIMEOUT - second),
+            QuiesceChange::None,
+            "output stopped, but the timeout has not fully elapsed"
+        );
+        assert_eq!(
+            idle.update(t0 + second * 180 + IDLE_QUIESCE_TIMEOUT),
+            QuiesceChange::Entered
+        );
+    }
+
+    /// Output that ends a quiesce is activity like any other: the window
+    /// does not drop back into quiesce the moment that output stops.
+    #[test]
+    fn output_that_exits_quiesce_defers_re_quiesce_by_a_full_timeout() {
+        let t0 = Instant::now();
+        let mut idle = state(t0);
+        assert_eq!(
+            idle.update(t0 + IDLE_QUIESCE_TIMEOUT),
+            QuiesceChange::Entered
+        );
+
+        let output = t0 + Duration::from_secs(90);
+        assert!(idle.note_activity(output, "pty output"));
+        idle.note_output(output);
+        assert!(!idle.is_quiesced());
+        assert_eq!(
+            idle.update(output + IDLE_QUIESCE_TIMEOUT - Duration::from_secs(1)),
+            QuiesceChange::None,
+            "the output pushed the next entry a full timeout away"
+        );
+        assert_eq!(
+            idle.update(output + IDLE_QUIESCE_TIMEOUT),
             QuiesceChange::Entered
         );
     }

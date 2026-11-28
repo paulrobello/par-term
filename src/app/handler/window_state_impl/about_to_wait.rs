@@ -72,11 +72,20 @@ impl WindowState {
             self.focus_state.idle.set_output_baseline(gens);
         }
         let mut quiesced = self.focus_state.idle.is_quiesced();
+        // Whether terminal output advanced since the last look. It is
+        // activity for the idle timeout, and it asks for `Poll`.
+        let mut output_edge = false;
         if quiesced {
             let gens = collect_output_gens(self);
             if self.focus_state.idle.output_surpassed(&gens) {
                 self.focus_state.idle.note_activity(now, "pty output");
                 quiesced = false;
+                // The redraw the refresh task raised for this output arrived
+                // while the window was still quiesced and drew nothing, so
+                // the frame has to be asked for again. This iteration polls
+                // as well: a timed wait starves the delivery.
+                self.focus_state.needs_redraw = true;
+                output_edge = true;
             }
         }
 
@@ -89,12 +98,12 @@ impl WindowState {
         let delay_for_throughput = throughput_delay(self, &mut schedule);
         let should_delay_render = delay_for_throughput || delay_for_flicker;
 
-        // O1 quiesce: with no input for 60s every self-driven wake source
-        // stops — no blink, timer, shader, poll-task, or anti-idle wake, and
-        // no redraw request. The loop then blocks in `ControlFlow::Wait`
-        // (see `trigger_and_report`) until the next external event, which
-        // exits quiesce and renders. Nothing here re-arms a wake, so a
-        // quiesced window cannot wake itself.
+        // O1 quiesce: with no input and no output for 60s every self-driven
+        // wake source stops — no blink, timer, shader, poll-task, or
+        // anti-idle wake, and no redraw request. The loop then blocks in
+        // `ControlFlow::Wait` (see `trigger_and_report`) until the next
+        // external event, which exits quiesce and renders. Nothing here
+        // re-arms a wake, so a quiesced window cannot wake itself.
         let effects = if quiesced {
             poll_tasks::TaskEffects::default()
         } else {
@@ -106,13 +115,18 @@ impl WindowState {
             // file-transfer progress row), so streaming output would render
             // at timer cadence instead of frame cadence. Poll only while the
             // output edge keeps arriving; a quiet terminal drops back to the
-            // deadline caps.
+            // deadline caps. `Poll` is a busy loop, so it must not be held
+            // past the edge: it costs most of a core under a dense stream
+            // for no extra frame.
             let gens = collect_output_gens(self);
-            let output_flowing = self.focus_state.idle.output_surpassed(&gens);
+            output_edge |= self.focus_state.idle.output_surpassed(&gens);
             self.focus_state.idle.set_output_baseline(gens);
+            if output_edge {
+                self.focus_state.idle.note_output(now);
+            }
             tick_background_shader(self, budget, &mut schedule);
             let mut effects = poll_tasks::run_poll_tasks(self, &drain, budget, &mut schedule);
-            effects.needs_poll |= output_flowing;
+            effects.needs_poll |= output_edge;
             if let Some(next_anti_idle) = self.handle_anti_idle(now) {
                 schedule.wake_by(next_anti_idle);
             }
