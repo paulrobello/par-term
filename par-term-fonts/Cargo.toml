@@ -1,6 +1,6 @@
 [package]
 name = "par-term-fonts"
-version = "0.3.3"
+version = "0.4.0"
 edition.workspace = true
 rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]

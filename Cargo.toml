@@ -171,7 +171,7 @@ par-term-config = { path = "par-term-config", version = "0.20.0", features = ["w
 par-term-badge = { path = "par-term-badge", version = "0.1.0" }
 
 # Font management and text shaping
-par-term-fonts = { path = "par-term-fonts", version = "0.3.3" }
+par-term-fonts = { path = "par-term-fonts", version = "0.4.0" }
 
 # Terminal manager (PTY, shell integration, scrollback)
 par-term-terminal = { path = "par-term-terminal", version = "0.9.0" }

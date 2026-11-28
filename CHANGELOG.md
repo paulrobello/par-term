@@ -20,6 +20,9 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ### Changed
 
+- **`par-term-fonts` shapes text with harfrust instead of rustybuzz (breaking for library consumers).** `rustybuzz` is unmaintained (RUSTSEC-2026-0206), so `TextShaper` is ported to harfrust, the maintained port of the same HarfBuzz algorithm. Shaping output is unchanged: glyph ids, clusters and advances match the old shaper for Latin with and without ligatures, Arabic in both directions, Devanagari and Thai. The shaper now sets the script of every run itself, from the first character that has one, because harfrust applies no OpenType feature to a run without a script. `rustybuzz`, `core_maths`, `unicode-ccc` and `unicode-bidi-mirroring` leave the dependency graph; `unicode-script` joins it. The crate's version is now 0.4.0, a breaking (0.x minor) bump that it shares with the face-index fix under Fixed.
+- **The profile badge is its own crate, `par-term-badge`.** The badge state, format interpolation and egui rendering move out of the root crate unchanged. `par_term::badge` still re-exports everything, so nothing changes for callers.
+
 - **`par-term-scripting`'s plugin git API returns a typed error (breaking for library consumers).** `plugin_git::add`, `update_fetch`, `update_apply` and `remove` now return `Result<_, par_term_scripting::ScriptError>` — a thiserror enum (`Git`, `Manifest`, `Process`, `Other`) — instead of formatted `String`s, so callers can match on the failure kind. `Display` still renders the same user-facing sentences; the Settings UI and the `par-term plugin` CLI keep their wording. The next publish of the crate is a breaking (0.x minor) bump.
 
 - **Updated the terminal core and bundled par-mux to 0.90.0.** The mux client now caps queued notifications and reconnects on overflow instead of letting the queue grow indefinitely. Restored agents launched by par-mux retain their original launch options when resuming.
@@ -36,6 +39,7 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ### Fixed
 
+- **Text is shaped against the same font face that draws it (breaking for library consumers).** The shaper always read face 0 of a font's data and ignored which face had been selected, so for a font that ships in a collection (`.ttc`) the glyph positions could come from a different face than the glyphs. `FontData` now reports its face index, and `TextShaper::shape_text` takes the face index as a new parameter before `options`. A face that does not exist shapes nothing instead of falling back to face 0. The next publish of `par-term-fonts` is 0.4.0.
 - **File-transfer polling no longer copies payload bytes.** The per-poll scan now reads payload-free summaries, so an in-flight download is no longer memcpy'd on every poll; with a 50 MB transfer in flight the removed work measured at about 10 ms per second of main-thread time, all of it the payload copy.
 - **The frame path no longer blocks on terminal locks.** Each terminal is read once per frame through one non-blocking snapshot. The pane path used to take about 13 blocking lock pairs per pane per frame. A pane whose terminal is busy keeps its previous cursor, marks and graphics instead of drawing nothing.
 - **A pane whose cells did not change reuses its GPU instance buffers** instead of being rebuilt and uploaded again on every drawn frame.
