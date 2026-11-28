@@ -11,7 +11,7 @@ use super::mux::tests::{
 };
 use super::mux::*;
 use super::mux_attach::stamp_pane_session_id;
-use super::mux_test_seams::{DAEMON_DEADLINE, SettledSend};
+use super::mux_test_seams::{DAEMON_DEADLINE, SettledSend, drain_send_worker};
 use par_term_mux::AttachOutcome;
 use std::time::{Duration, Instant};
 
@@ -77,6 +77,10 @@ fn mux_panes_get_the_attach_env_and_a_unique_iterm_session_id() {
     assert_eq!(pane_var(&transport, 0, "PAR_TERM_ENV_PROBE"), "first value");
 
     stamp_pane_session_id(&transport, Some(session.id));
+    // The stamp now queues on the send worker (QA-015 remainder); the
+    // barrier job lands behind it in the FIFO, so the inline split below
+    // cannot overtake it and hand %1 the stale session value.
+    drain_send_worker(&transport);
     let reply = transport
         .send_settled("split-window -h -t %0")
         .expect("split");

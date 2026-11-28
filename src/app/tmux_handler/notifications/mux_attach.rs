@@ -198,15 +198,17 @@ pub(crate) fn mux_attach_refusal(target_socket: &std::path::Path) -> Option<&'st
 /// environment, so par-term restamps it before every pane it asks the
 /// daemon for; panes spawned by anyone else (an agent calling
 /// `PAR_MUX_BIN`, the daemon's restore after a restart) reuse the last
-/// stamp. Failure is logged by name only and never blocks the split.
+/// stamp. The stamp and the following split share the worker's FIFO so
+/// the new pane inherits the fresh stamp without the event loop waiting
+/// for an otherwise unused reply.
 pub(super) fn stamp_pane_session_id(transport: &dyn TmuxTransport, session: Option<u64>) {
     let Some(session) = session else {
         return;
     };
     let value = par_term_mux::quote_env_value(&format!("w0t0p0:{}", uuid::Uuid::new_v4()));
-    // The reply body is dropped unread: an %error from a daemon that
-    // predates set-environment is harmless here (the pane still spawns).
-    if let Err(e) = transport.send_command(&format!(
+    // An %error from a daemon that predates set-environment is harmless
+    // here: the split still goes ahead.
+    if let Err(e) = transport.send_command_no_wait(&format!(
         "set-environment -t ${session} ITERM_SESSION_ID {value}"
     )) {
         crate::debug_error!("MUX", "set-environment ITERM_SESSION_ID failed: {e}");

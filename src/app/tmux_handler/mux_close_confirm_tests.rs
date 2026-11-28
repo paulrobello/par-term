@@ -330,6 +330,52 @@ fn proxied_pane_running_sleep(
     Some((ws, proxy, daemon, proxy_path))
 }
 
+/// Hold the stamp itself, not a preceding job: the old inline send could
+/// acquire an idle connection and then wait on the daemon on the event loop.
+#[cfg(unix)]
+#[test]
+fn split_does_not_wait_for_pane_env_stamp() {
+    let daemon = mux_tests::socket_path("split-env-stall-d");
+    let proxy_path = mux_tests::socket_path("split-env-stall-p");
+    mux_tests::spawn_daemon(&daemon);
+    let proxy = StallProxy::spawn(&proxy_path, &daemon);
+    let (mut ws, _) = attach_two_panes("split-env-stall", &proxy_path, &daemon, Vec::new());
+    quiesce(&mut ws);
+    let old_focus = ws.tmux_state.mux_focused_pane;
+
+    proxy.arm("set-environment", STALL);
+    let started = Instant::now();
+    assert!(ws.split_pane_via_mux(true), "mux must consume the split");
+    let took = started.elapsed();
+    assert!(
+        took < STALL / 2,
+        "pane env stamp blocked the event loop ({took:?})"
+    );
+    wait_until("the pane env stamp reached the proxy", || proxy.fired());
+    assert_eq!(ws.tmux_state.mux_focused_pane, old_focus);
+
+    wait_until("the split reply and layout land through the drain", || {
+        ws.check_mux_notifications();
+        ws.tmux_state.mux_queries_in_flight == 0
+            && ws.tmux_state.mux_focused_pane == Some(2)
+            && ws.tmux_state.tmux_pane_owners.contains_key(&2)
+    });
+    let probe = mux_tests::connect(&daemon);
+    let old_id = mux_tests::pane_var(&probe, 1, "ITERM_SESSION_ID");
+    let new_id = mux_tests::pane_var(&probe, 2, "ITERM_SESSION_ID");
+    assert!(
+        new_id.starts_with("w0t0p0:"),
+        "missing pane env stamp: {new_id:?}"
+    );
+    assert_ne!(
+        new_id, old_id,
+        "the stamp must reach the daemon before the split"
+    );
+
+    let _ = std::fs::remove_file(&daemon);
+    let _ = std::fs::remove_file(&proxy_path);
+}
+
 /// Card 01a0f3af7c157451b1053dd6070ecd7b, criterion 1: one slow daemon
 /// command already in flight on the attached connection (an off-loop
 /// discovery or seed query) must not make a close skip the running-job
