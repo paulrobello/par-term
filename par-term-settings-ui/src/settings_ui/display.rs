@@ -245,7 +245,19 @@ impl SettingsUI {
                 );
                 self.last_live_opacity = self.config.window.window_opacity;
             }
-            Some(self.config.clone())
+            // Live-apply only when a control changed the config this frame,
+            // or when Save, Revert, or Reset to Defaults replaced the
+            // working config (the consumed pending signal). QA-023
+            // residual: an unchanged frame used to return the full config
+            // every time, and the host re-applied it to every terminal
+            // window. First open forwards nothing for the same reason as
+            // the panel path: the windows already hold the config Settings
+            // was constructed from.
+            if changes_this_frame || std::mem::take(&mut self.live_update_pending) {
+                Some(self.config.clone())
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -384,5 +396,53 @@ impl SettingsUI {
             shader_apply_result,
             cursor_shader_apply_result,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use par_term_config::Config;
+
+    use crate::SettingsUI;
+
+    fn live_config_from_floating_frame(settings: &mut SettingsUI) -> Option<Config> {
+        let ctx = egui::Context::default();
+        let mut live = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
+            let (_, config_for_live, _, _) = settings.show(ctx);
+            live = config_for_live;
+        });
+        output.textures_delta.clear();
+        live
+    }
+
+    /// QA-023 residual: the floating window returned the full config on
+    /// every visible frame, so the host re-applied it to every terminal
+    /// window while Settings sat idle. The forward happens only on an
+    /// explicit signal, same as the panel path: a control edit (the
+    /// per-frame change flag) or Save/Revert/Reset replacing the working
+    /// config (`live_update_pending`).
+    #[test]
+    fn floating_window_unchanged_frame_returns_no_live_config() {
+        let mut settings = SettingsUI::new_for_tests(Config::default());
+        settings.visible = true;
+        // A quiet first frame forwards nothing: the windows already hold the
+        // config Settings was constructed from.
+        assert!(live_config_from_floating_frame(&mut settings).is_none());
+
+        // A control edit (simulated by the pending signal) forwards once,
+        // and the hand-out consumes the signal.
+        settings.live_update_pending = true;
+        assert!(live_config_from_floating_frame(&mut settings).is_some());
+        assert!(live_config_from_floating_frame(&mut settings).is_none());
+
+        // Save, Revert, and Reset signal through the same flag.
+        settings.revert_to_baseline();
+        assert!(live_config_from_floating_frame(&mut settings).is_some());
+        assert!(live_config_from_floating_frame(&mut settings).is_none());
+
+        settings.commit_save();
+        assert!(live_config_from_floating_frame(&mut settings).is_some());
+        assert!(live_config_from_floating_frame(&mut settings).is_none());
     }
 }
