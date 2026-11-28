@@ -8,7 +8,7 @@
 //! at `par-mux-<name>.sock` paths the way `par-mux <name>` binds them.
 
 use super::mux::tests::{manners_state, register_daemon_shutdown};
-use super::mux_test_seams::{DAEMON_DEADLINE, pane_env_read, try_pump, wait_until};
+use super::mux_test_seams::{DAEMON_DEADLINE, pane_env_read, wait_until};
 use crate::app::window_state::WindowState;
 use crate::session_picker_mux::{MuxPickerAction, MuxSessionRow};
 use par_term_emu_core_rust::mux::{MuxClient, MuxServer};
@@ -65,45 +65,55 @@ fn pump(ws: &mut WindowState, what: &str, done: impl Fn(&WindowState) -> bool) {
     });
 }
 
-/// Re-issue `op` between bounded pumps until `done` holds, failing with
-/// `what` if it never does. The picker actions are one-shot inline sends
-/// that fail fast when the daemon's send worker holds the client, so a
-/// loaded runner can lose the send — waiting longer cannot recover it,
-/// re-issuing can (the switch steps inline retry for the same reason). On
-/// a fast machine the first attempt lands and the loop never re-issues.
-/// `done` may rescan app state (`scan`), so it takes `&mut WindowState`.
-fn retried(
+/// Re-issue `op` whenever it settles without `done` holding: no off-loop
+/// job of this window is in flight (`mux_jobs_in_flight`), so the attempt
+/// is over — its job landed and applied, or its queue was refused and the
+/// completion already ran inline with the failure — and the observable it
+/// should have produced is absent. Waiting longer cannot recover a lost
+/// or refused one-shot send; re-issuing can (the picker verbs are
+/// idempotent daemon-side, so a duplicate is harmless). On a fast machine
+/// the first attempt lands and the loop never re-issues. `done` may
+/// rescan app state (`scan`), so both closures take `&mut WindowState`.
+///
+/// Why not fixed retry walls: every picker verb rides the daemon's send
+/// worker, and under full-suite concurrency whole attempts are lost
+/// routinely — before this helper, the workspaces e2e test measured three
+/// exhausted 30 s walls in one run (94 s for the test alone), idling out
+/// walls behind a send that had already settled. A lost attempt is over
+/// the moment it settles; re-issuing then keeps trying instead of
+/// waiting out a wall. [`DAEMON_DEADLINE`] bounds a hung pipeline, not a
+/// slow one: a genuinely broken verb settles instantly forever, is
+/// re-issued every REISSUE_SPACING, and still fails at the deadline.
+fn settled_op_lands(
     ws: &mut WindowState,
     what: &str,
     mut op: impl FnMut(&mut WindowState),
     mut done: impl FnMut(&mut WindowState) -> bool,
 ) {
-    let mut attempt = |ws: &mut WindowState| -> bool {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if done(ws) {
-                return true;
-            }
-            ws.check_tmux_notifications();
-            if done(ws) {
-                return true;
-            }
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-    };
-    if attempt(ws) {
-        return;
-    }
-    for _ in 0..4 {
-        op(ws);
-        if attempt(ws) {
+    const REISSUE_SPACING: Duration = Duration::from_millis(250);
+    let deadline = Instant::now() + DAEMON_DEADLINE;
+    let mut next_issue = Instant::now();
+    loop {
+        if done(ws) {
             return;
         }
+        ws.check_tmux_notifications();
+        if done(ws) {
+            return;
+        }
+        if !ws.tmux_state.mux_jobs_in_flight() && Instant::now() >= next_issue {
+            op(ws);
+            next_issue = Instant::now() + REISSUE_SPACING;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "{what}: not observed within {DAEMON_DEADLINE:?}; \
+                 last chip error: {:?}",
+                ws.tmux_state.mux_last_error
+            );
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
-    panic!("{what}: not observed within the retry window");
 }
 
 /// A complete directory scan. The scan gives each daemon a fixed reply
@@ -178,12 +188,11 @@ fn workspaces_create_switch_rename_kill_end_to_end() {
 
     // CREATE: the daemon spawns the workspace's first session named after
     // the workspace, and makes the workspace its active one. The picker
-    // actions queue on the daemon's send worker (QA-015) and their
-    // completions land through the pumps below; a loaded runner can still
-    // stretch a completion past the pump window, so each op is re-issued
-    // between bounded pumps (the switch steps below retry for the same
-    // reason).
-    retried(
+    // verbs are one-shot deferred sends whose completions land through the
+    // loop's upkeep; a lost or refused attempt settles without creating,
+    // and the loop re-issues at the settle instead of idling out a fixed
+    // window (the switch steps below retry for the same reason).
+    settled_op_lands(
         &mut ws,
         "the created workspace is listed",
         |ws| {
@@ -217,26 +226,20 @@ fn workspaces_create_switch_rename_kill_end_to_end() {
     ws.handle_mux_session_request(MuxPickerAction::SwitchWorkspace(dev_row.clone()));
     // The follow is a one-shot that deliberately skips rather than
     // attaching blind when a listing misses the id; a slow runner can lose
-    // it. The switch is idempotent, so re-issue it between bounded pumps
-    // until the view lands — on a fast machine the first attempt lands
-    // and the loop never retries.
+    // it. The switch is idempotent, so re-issue it whenever it settles
+    // without the view landing — on a fast machine the first attempt
+    // lands and the loop never retries.
     let expected = ("work".to_string(), "dev".to_string());
-    let mut landed = try_pump(&mut ws, 30, |ws| attached(ws) == Some(expected.clone()));
-    for _ in 0..4 {
-        if landed {
-            break;
-        }
-        ws.handle_mux_session_request(MuxPickerAction::SwitchWorkspace(dev_row.clone()));
-        landed = try_pump(&mut ws, 30, |ws| attached(ws) == Some(expected.clone()));
-    }
-    assert!(
-        landed,
-        "follow lands on the resumed session: not observed within the retry window"
+    settled_op_lands(
+        &mut ws,
+        "follow lands on the resumed session",
+        |ws| ws.handle_mux_session_request(MuxPickerAction::SwitchWorkspace(dev_row.clone())),
+        |ws| attached(ws) == Some(expected.clone()),
     );
 
     // RENAME daemon-side, then switch back to the workspace holding the
-    // original session. Re-issued between bounded pumps like the create.
-    retried(
+    // original session, both settle-driven like the create.
+    settled_op_lands(
         &mut ws,
         "the workspace reads its new name",
         |ws| {
@@ -254,24 +257,18 @@ fn workspaces_create_switch_rename_kill_end_to_end() {
         .and_then(|d| d.workspaces.iter().find(|w| w.name == "main"))
         .cloned()
         .expect("the directory lists the main workspace");
-    ws.handle_mux_session_request(MuxPickerAction::SwitchWorkspace(main_row.clone()));
     let expected = ("work".to_string(), "work".to_string());
-    let mut landed = try_pump(&mut ws, 30, |ws| attached(ws) == Some(expected.clone()));
-    for _ in 0..4 {
-        if landed {
-            break;
-        }
-        ws.handle_mux_session_request(MuxPickerAction::SwitchWorkspace(main_row.clone()));
-        landed = try_pump(&mut ws, 30, |ws| attached(ws) == Some(expected.clone()));
-    }
-    assert!(
-        landed,
-        "follow lands back on the original session: not observed within the retry window"
+    settled_op_lands(
+        &mut ws,
+        "follow lands back on the original session",
+        |ws| ws.handle_mux_session_request(MuxPickerAction::SwitchWorkspace(main_row.clone())),
+        |ws| attached(ws) == Some(expected.clone()),
     );
 
-    // KILL: the workspace's sessions end with it. Re-issued between
-    // bounded pumps like the create.
-    retried(
+    // KILL: the workspace's sessions end with it. Settle-driven like the
+    // create: a lost or refused kill settles without ending the workspace,
+    // and the loop re-issues at the settle.
+    settled_op_lands(
         &mut ws,
         "the workspace and its session are gone",
         |ws| {
@@ -513,7 +510,7 @@ fn a_bound_attach_resolves_without_the_cache_and_never_creates() {
 /// which is the pipeline's own "this attempt is over and it did not win".
 /// The observable the loop waits for is the install itself.
 ///
-/// Why not [`retried`]'s fixed windows: every round-trip of the inline
+/// Why not the old `retried` helper's fixed windows: every round-trip of the inline
 /// attach sequence rides the core client's fixed 10s reply budget, and
 /// under full-suite concurrency whole attempts are lost routinely — an
 /// instrumented run measured three exhausted 30s windows in a row in the
@@ -576,6 +573,73 @@ fn attach_by_name_finds_or_creates_without_a_profile() {
         attached(&ws),
         Some(("brand-new".into(), "brand-new".into()))
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A directory scan that did not answer for every daemon cannot vouch for
+/// a session's absence: the by-name attach then refuses the create-missing
+/// fallback instead of silently creating and attaching a fresh daemon
+/// named after a session that may still be running where the scan could
+/// not see (the wrong-daemon flavor). The miss is reported on the chip as
+/// retryable, nothing attaches, and no daemon is created at the name's
+/// socket path.
+///
+/// The scan error is built deterministically: a live listener that never
+/// answers (`par-mux-silent.sock`) rides out the scan's query deadline and
+/// is reported as "did not answer" — the real scan path, no sleeps.
+#[test]
+#[cfg(unix)]
+fn a_scan_error_never_creates_or_attaches_a_new_daemon() {
+    use super::mux_test_seams::pane_env_write;
+    use std::os::unix::net::UnixListener;
+
+    // The by-name attach reads the pane-identity env at issue time, and
+    // this test needs the no-pane flavor — the dev-host shape where the
+    // create-missing spawn is even reachable (inside a mux pane the
+    // nested-spawn refusal would mask the old behavior). The write guard
+    // queues the flow tests' env-write windows behind this test
+    // (mux_test_seams::PANE_ENV_LOCK).
+    let _pane_env = pane_env_write();
+    let saved_env = std::env::var_os("PAR_MUX_ENV");
+    let saved_socket = std::env::var_os("PAR_MUX_SOCKET");
+    unsafe {
+        std::env::remove_var("PAR_MUX_ENV");
+        std::env::remove_var("PAR_MUX_SOCKET");
+    }
+
+    let dir = socket_dir("scanmiss");
+    let silent = UnixListener::bind(dir.join("par-mux-silent.sock")).expect("silent listener");
+    let mut ws = window_in(&dir);
+    ws.attach_mux_session_by_name("phantom");
+    pump(&mut ws, "the lookup settles", |ws| {
+        ws.tmux_state.mux_attach_pending.is_none()
+    });
+
+    assert!(attached(&ws).is_none(), "nothing attached");
+    assert!(
+        !dir.join("par-mux-phantom.sock").exists(),
+        "a scan error must not create the missing session's daemon"
+    );
+    assert!(
+        ws.tmux_state
+            .mux_last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("did not answer")),
+        "the scan miss is reported explicitly: {:?}",
+        ws.tmux_state.mux_last_error
+    );
+
+    drop(silent);
+    unsafe {
+        match saved_env {
+            Some(v) => std::env::set_var("PAR_MUX_ENV", v),
+            None => std::env::remove_var("PAR_MUX_ENV"),
+        }
+        match saved_socket {
+            Some(v) => std::env::set_var("PAR_MUX_SOCKET", v),
+            None => std::env::remove_var("PAR_MUX_SOCKET"),
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -516,7 +516,9 @@ impl WindowState {
     /// [`Self::attach_mux_session_by_name`]'s worker, with the create
     /// fallback optional: a hand-bound `attach_mux_session:<name>` finds a
     /// running session this way when the cached list is not filled yet,
-    /// and must never create one.
+    /// and must never create one. The fallback runs only behind a scan
+    /// that answered for every daemon — a scan error is reported as a
+    /// retryable miss, never treated as an absence.
     fn attach_by_name(&mut self, name: &str, create_missing: bool) {
         if let Some(reason) = crate::session_picker_mux::session_name_refusal(name) {
             self.show_toast(format!("par-mux: cannot attach to '{name}' — {reason}"));
@@ -583,24 +585,55 @@ impl WindowState {
                     return;
                 }
                 let dir = dir.expect("the scan path always carries a directory");
-                let listed = mux_directory::scan(&dir, mux_directory::DAEMON_QUERY_DEADLINE)
-                    .sessions
-                    .into_iter()
-                    .find(|s| s.name == wanted);
+                let scan_out = mux_directory::scan(&dir, mux_directory::DAEMON_QUERY_DEADLINE);
+                // Scan-miss handling: a scan that did not answer for every
+                // daemon says nothing about `wanted` — a session may be
+                // running behind the daemon that missed the query window.
+                // Treating that miss as "absent" would let the
+                // create-missing fallback attach a freshly spawned daemon
+                // named after a session the user asked to find (the
+                // wrong-daemon flavor, card 01a22035). Only a scan that
+                // answered for every daemon may vouch for an absence.
+                let scan_clean = scan_out.errors.is_empty();
+                let listed = if scan_clean {
+                    scan_out.sessions.iter().find(|s| s.name == wanted).cloned()
+                } else {
+                    None
+                };
                 let client = match listed {
                     Some(row) => {
                         let _ = daemon_tx.send((row.daemon.clone(), row.socket.clone()));
                         par_term_emu_core_rust::mux::MuxClient::connect(&row.socket)
                     }
-                    None if create_missing => {
+                    None if create_missing && scan_clean => {
                         let socket = dir.join(format!("par-mux-{wanted}.sock"));
                         let _ = daemon_tx.send((wanted.clone(), socket.clone()));
                         par_term_emu_core_rust::mux::MuxClient::connect_or_spawn_at(&socket)
                     }
-                    None => Err(std::io::Error::new(
-                        std::io::ErrorKind::NotFound,
-                        format!("no running session named '{wanted}'"),
-                    )),
+                    None => {
+                        // A scan error is not an empty result: the miss is
+                        // reported as retryable (reissuing the attach
+                        // rescans) rather than falling through to the
+                        // create-missing spawn — or, on the hand-bound
+                        // path, rather than claiming the session does not
+                        // exist.
+                        let why = if scan_clean {
+                            (
+                                std::io::ErrorKind::NotFound,
+                                format!("no running session named '{wanted}'"),
+                            )
+                        } else {
+                            (
+                                std::io::ErrorKind::TimedOut,
+                                format!(
+                                    "the directory scan did not answer for every daemon ({}) \
+                                     — attach again to retry the scan; not creating '{wanted}'",
+                                    scan_out.errors.join("; ")
+                                ),
+                            )
+                        };
+                        Err(std::io::Error::new(why.0, why.1))
+                    }
                 };
                 let _ = tx.send(client);
             });
