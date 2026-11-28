@@ -28,6 +28,7 @@ This index is maintained by hand as a navigation aid over the crates' public sur
 - [par-term-tmux](#par-term-tmux)
 - [par-term-mux](#par-term-mux)
 - [par-term-update](#par-term-update)
+- [par-term-badge](#par-term-badge)
 - [par-term-acp](#par-term-acp)
 - [par-term-ssh](#par-term-ssh)
 - [par-term-mcp](#par-term-mcp)
@@ -609,6 +610,22 @@ Self-update and release tracking. Types are exported via submodule re-exports.
 | `get_download_urls(api_url)` | Fetch binary and checksum URLs from the GitHub API. |
 
 ---
+
+## par-term-badge
+
+The profile badge shown in the top-right corner of a terminal window: its state, the format interpolation that produces its text, and its egui rendering. The root crate re-exports all of it as `par_term::badge`.
+
+| Function / Type | Description |
+|------|-------------|
+| `BadgeState` | The badge's enabled flag, format, rendered text, colour, alpha and margins. |
+| `BadgeState::new` | Build badge state from the config. |
+| `BadgeState::update_config` | Re-read the badge settings from the config. |
+| `BadgeState::apply_profile_settings` | Apply a profile's badge format and overrides. |
+| `SessionVariables` | The values a badge format can interpolate: hostname, username, path, profile, tab profile, job, exit code and custom variables. |
+| `interpolate_badge_format` | Substitute `\(name)` references in a badge format. |
+| `decode_badge_format` | Decode a base64 badge format from a profile source, refusing formats that fail to decode. |
+| `BadgeInsets` | Space the badge must avoid: tab bar, status bar and side panels. |
+| `render_badge` | Draw the badge with egui. |
 
 ## par-term-acp
 

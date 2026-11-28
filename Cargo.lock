@@ -3750,6 +3750,7 @@ dependencies = [
  "objc2-user-notifications 0.3.2",
  "open",
  "par-term-acp",
+ "par-term-badge",
  "par-term-config",
  "par-term-emu-core-rust",
  "par-term-fonts",
@@ -3806,6 +3807,18 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "par-term-badge"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "egui",
+ "hostname",
+ "log",
+ "par-term-config",
+ "parking_lot 0.13.0",
 ]
 
 [[package]]

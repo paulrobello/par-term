@@ -1,0 +1,31 @@
+[package]
+name = "par-term-badge"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors = ["Paul Robello <probello@gmail.com>"]
+description = "Profile badge state, format interpolation and egui rendering for par-term"
+license.workspace = true
+repository.workspace = true
+keywords = ["terminal", "badge", "egui"]
+categories = ["gui"]
+
+[dependencies]
+# Configuration types (Config) and the Profile type
+par-term-config = { path = "../par-term-config", version = "0.20.0" }
+
+# Immediate-mode GUI used only by render_badge
+egui.workspace = true
+
+# Base64 decoding for OSC 1337 SetBadgeFormat (decode_badge_format)
+base64.workspace = true
+
+# The session variables behind the badge text are shared between the app and
+# the renderer
+parking_lot.workspace = true
+
+# Local hostname for the default session variables
+hostname.workspace = true
+
+# Warning when a badge format is refused
+log.workspace = true
