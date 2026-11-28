@@ -3,7 +3,7 @@
 Font management and text shaping for the par-term terminal emulator.
 
 This crate provides font loading with system font discovery, Unicode range-specific fallback
-chains, HarfBuzz-based text shaping via rustybuzz for ligatures and complex scripts, and
+chains, HarfBuzz-based text shaping via harfrust for ligatures and complex scripts, and
 grapheme cluster detection for correct Unicode rendering.
 
 ## What This Crate Provides

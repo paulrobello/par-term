@@ -59,8 +59,9 @@ half = "2.7.1"
 # Font handling
 swash = "0.2.9"
 fontdb = "0.24"
-rustybuzz = "0.20.1"
+harfrust = "0.12"
 unicode-segmentation = "1.13"
+unicode-script = "0.5.9"
 lru = "0.19"
 
 # GUI
@@ -214,7 +215,6 @@ wgpu.workspace = true
 bytemuck.workspace = true
 swash.workspace = true         # Font rasterization with colored glyph support
 fontdb.workspace = true        # Font database for system font discovery and fallback
-rustybuzz.workspace = true     # HarfBuzz text shaping for ligatures and complex scripts
 unicode-segmentation.workspace = true  # Grapheme cluster detection for proper text boundaries
 parking_lot.workspace = true
 arc-swap.workspace = true

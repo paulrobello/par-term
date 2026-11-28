@@ -1,4 +1,4 @@
-//! Text shaping module using HarfBuzz via rustybuzz
+//! Text shaping module using harfrust
 //!
 //! This module provides text shaping capabilities for:
 //! - Ligatures (fi, fl, ffi, ffl, etc.)
@@ -13,7 +13,7 @@
 //! 1. Grapheme cluster detection (unicode-segmentation)
 //! 2. Script and direction detection (unicode-bidi)
 //! 3. Font feature selection (based on script/language)
-//! 4. Text shaping (rustybuzz)
+//! 4. Text shaping (harfrust)
 //! 5. Glyph positioning and advances
 //! 6. Result caching for performance
 //!
@@ -28,8 +28,10 @@
 //! );
 //! ```
 
+use harfrust::{
+    Feature, FontRef, GlyphBuffer, Language, Script, ShapeOptions, ShaperData, UnicodeBuffer,
+};
 use lru::LruCache;
-use rustybuzz::{Face, Feature, GlyphBuffer, Language, Script, UnicodeBuffer};
 use std::num::NonZeroUsize;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -120,7 +122,35 @@ struct ShapeCacheKey {
     rtl: bool,
 }
 
-/// Text shaper using HarfBuzz via rustybuzz
+/// The script to shape `text` with: the caller's four-letter hint when it is
+/// a known ISO 15924 code, otherwise the script of the first character that
+/// has one of its own. Digits, punctuation and spaces are `Common` or
+/// `Inherited` and are skipped so that a run beginning with one still picks
+/// up its letters' script.
+///
+/// A hint that is not a known code is ignored rather than passed through:
+/// the shaper accepts any four letters as a script, and applies no OpenType
+/// feature to one it does not recognise.
+fn script_for(hint: Option<&str>, text: &str) -> Option<Script> {
+    let hint_lower;
+    let hint = match hint {
+        Some(h) => {
+            hint_lower = h.to_ascii_lowercase();
+            unicode_script::Script::from_short_name(&hint_lower)
+        }
+        None => None,
+    };
+    let script = hint.or_else(|| {
+        text.chars()
+            .find_map(|ch| match unicode_script::Script::from(ch) {
+                unicode_script::Script::Common | unicode_script::Script::Inherited => None,
+                script => Some(script),
+            })
+    })?;
+    Script::from_iso15924_tag(harfrust::Tag::new(&script.as_iso15924_tag().to_be_bytes()))
+}
+
+/// Text shaper using harfrust
 pub struct TextShaper {
     /// LRU cache of shaped text runs
     shape_cache: LruCache<ShapeCacheKey, Arc<ShapedRun>>,
@@ -176,7 +206,7 @@ impl TextShaper {
         grapheme.contains('\u{200D}')
     }
 
-    /// Shape a text run using rustybuzz
+    /// Shape a text run using harfrust
     ///
     /// This performs the actual text shaping, applying OpenType features
     /// like ligatures, kerning, and contextual alternates.
@@ -215,10 +245,15 @@ impl TextShaper {
         let clusters = self.detect_grapheme_clusters(text);
         let cluster_boundaries: Vec<usize> = clusters.iter().map(|(idx, _)| *idx).collect();
 
-        // Create rustybuzz Face from font data
-        let face = match Face::from_slice(font_data, 0) {
-            Some(face) => face,
-            None => {
+        // Create the harfrust font reference and shaper data from font data.
+        // The face index is deliberately 0, as it was under rustybuzz:
+        // `font_index` selects the cache entry only.
+        let (font, shaper_data) = match FontRef::from_index(font_data, 0) {
+            Ok(font) => {
+                let data = ShaperData::new(&font);
+                (font, data)
+            }
+            Err(_) => {
                 // If font parsing fails, return empty shaped run
                 let run = Arc::new(ShapedRun {
                     text: text.to_string(),
@@ -236,17 +271,16 @@ impl TextShaper {
 
         // Set direction
         unicode_buffer.set_direction(if options.rtl {
-            rustybuzz::Direction::RightToLeft
+            harfrust::Direction::RightToLeft
         } else {
-            rustybuzz::Direction::LeftToRight
+            harfrust::Direction::LeftToRight
         });
 
-        // Set script hint if provided
-        if let Some(ref script_str) = options.script {
-            // Convert 4-letter script code to Script (e.g., "arab", "latn", "deva")
-            if let Ok(script) = Script::from_str(script_str) {
-                unicode_buffer.set_script(script);
-            }
+        // Set the script. harfrust applies no OpenType feature to a buffer
+        // whose script is unset, so a missing hint is inferred from the
+        // first character that carries one.
+        if let Some(script) = script_for(options.script.as_deref(), text) {
+            unicode_buffer.set_script(script);
         }
 
         // Set language hint if provided
@@ -300,8 +334,15 @@ impl TextShaper {
             features.push(feat);
         }
 
-        // Shape the text with OpenType features
-        let glyph_buffer = rustybuzz::shape(&face, &features, unicode_buffer);
+        // Shape the text with OpenType features. The scale is set to the
+        // font's units per em so advances come out in font units.
+        let shaper = shaper_data.shaper(&font).build();
+        let glyph_buffer = shaper.shape(
+            unicode_buffer,
+            ShapeOptions::new()
+                .features(&features)
+                .scale(Some(shaper.units_per_em())),
+        );
 
         // Extract shaped glyphs
         let glyphs = self.extract_shaped_glyphs(&glyph_buffer);

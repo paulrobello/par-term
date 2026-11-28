@@ -3,7 +3,7 @@
 //! This crate provides:
 //! - Font loading with system font discovery and fallback chains
 //! - Unicode range-specific font mappings (e.g., CJK, emoji)
-//! - HarfBuzz-based text shaping via rustybuzz for ligatures and complex scripts
+//! - HarfBuzz-based text shaping via harfrust for ligatures and complex scripts
 //! - Grapheme cluster detection for proper Unicode rendering
 //!
 //! # Architecture

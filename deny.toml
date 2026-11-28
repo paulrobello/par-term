@@ -69,12 +69,6 @@ ignore = [
     # RUSTSEC-2026-0195 and RUSTSEC-2026-0194 (quick-xml <0.41) were retired
     # when the lockfile moved to quick-xml 0.41.0; cargo-deny ≥0.20 fails on
     # ignore entries that match no crate.
-    # RUSTSEC-2026-0206 — rustybuzz 0.20.1 unmaintained: it IS the workspace's
-    # text shaper (direct dep of par-term and par-term-fonts; the sole API
-    # surface is par-term-fonts/src/text_shaper.rs) and the advisory states no
-    # safe upgrade exists. The successor is harfrust; porting text_shaper.rs to
-    # it is its own migration (a safe-Rust YAML front end), not a version bump.
-    "RUSTSEC-2026-0206",
     # RUSTSEC-2024-0429 — glib 0.18.5 unsound VariantStrIter (fixed only in
     # glib 0.20). Path: muda 0.21.2 default `gtk3` feature → gtk 0.18.2 →
     # glib 0.18.5 (Linux menus only; not in the graph on macOS/Windows hosts).
@@ -93,12 +87,16 @@ ignore = [
 #   0.18.2 → the gtk 0.18 stack behind muda's gtk3 feature. Resolves together
 #   with the glib 0.20 move (their replacements use proc-macro-error2).
 #
-# RUSTSEC-2026-0192 — ttf-parser 0.25.1 unmaintained: no direct use. Two
-#   arrival paths: rustybuzz 0.20.1 (blocked on the harfrust migration covered
-#   by the RUSTSEC-2026-0206 entry above) and owned_ttf_parser 0.25.1 →
-#   ab_glyph 0.2.32 → sctk-adwaita 0.10.1 → winit 0.30.13 (Linux title-bar
-#   theming). Successor crate is skrifa (Google fontations); both arrival
-#   paths must move before this can be retired.
+# RUSTSEC-2026-0192 — ttf-parser 0.25.1 unmaintained: no direct use. One
+#   arrival path remains: owned_ttf_parser 0.25.1 → ab_glyph 0.2.32 →
+#   sctk-adwaita 0.10.1 → winit 0.30.13 (Linux title-bar theming). The
+#   rustybuzz path closed when par-term-fonts moved to harfrust. Successor
+#   crate is skrifa (Google fontations). Checked on crates.io 2026-11-28: no
+#   release closes it, because ab_glyph 0.2.32 is the newest ab_glyph and
+#   still depends on owned_ttf_parser; sctk-adwaita 0.12.0 exists but sits on
+#   the same ab_glyph, and winit 0.30.13 is the latest stable winit. Revisit
+#   when ab_glyph publishes a skrifa-based release, or when winit drops
+#   sctk-adwaita.
 #
 # RUSTSEC-2024-0449 — unsafe-libyaml 0.2.11 unmaintained: the YAML parser
 #   behind serde_yaml_ng 0.10.0 (direct dep of par-term, par-term-config,

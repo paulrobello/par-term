@@ -5,7 +5,7 @@
 //! - Primary font with bold/italic/bold-italic variants
 //! - Unicode range-specific fonts (e.g., CJK, emoji)
 //! - Automatic fallback chain for missing glyphs
-//! - HarfBuzz-based text shaping via rustybuzz
+//! - HarfBuzz-based text shaping via harfrust
 
 mod fallbacks;
 mod loader;
@@ -462,7 +462,7 @@ impl FontManager {
 
     /// Shape text using the appropriate font.
     ///
-    /// Uses HarfBuzz (via rustybuzz) for ligatures, kerning, and complex script support.
+    /// Uses HarfBuzz (via harfrust) for ligatures, kerning, and complex script support.
     pub fn shape_text(
         &mut self,
         text: &str,

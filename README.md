@@ -418,7 +418,7 @@ See `examples/config-complete.yaml` for a full list of options.
 
 - **Terminal Engine**: [par-term-emu-core-rust](https://github.com/paulrobello/par-term-emu-core-rust)
 - **Graphics**: `wgpu` (WebGPU for Rust)
-- **Text**: `swash` + `rustybuzz` (custom glyph atlas)
+- **Text**: `swash` + `harfrust` (custom glyph atlas)
 - **UI**: `egui` for settings and overlays
 - **Windowing**: `winit`
 - **Async**: `tokio`

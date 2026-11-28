@@ -17,11 +17,14 @@ swash.workspace = true
 # Font database for system font discovery and fallback
 fontdb.workspace = true
 
-# HarfBuzz text shaping for ligatures and complex scripts
-rustybuzz.workspace = true
+# Text shaping for ligatures and complex scripts (read-fonts based)
+harfrust.workspace = true
 
 # Grapheme cluster detection for proper text boundaries
 unicode-segmentation.workspace = true
+
+# Script of the first character, which harfrust needs set before it applies any feature
+unicode-script.workspace = true
 
 # LRU cache for text shaping results
 lru.workspace = true

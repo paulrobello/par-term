@@ -137,7 +137,7 @@ These ten crates each depend on `par-term-config` and implement a distinct featu
 
 | Crate | Responsibility |
 |-------|---------------|
-| `par-term-fonts` | Font discovery, loading, and fallback chain using `fontdb`. Text shaping via `rustybuzz` (HarfBuzz port). Glyph rasterization via `swash`. Provides `FontManager` and `TextShaper` to `par-term-render` and the root binary. |
+| `par-term-fonts` | Font discovery, loading, and fallback chain using `fontdb`. Text shaping via `harfrust` (HarfBuzz port). Glyph rasterization via `swash`. Provides `FontManager` and `TextShaper` to `par-term-render` and the root binary. |
 | `par-term-input` | Translates `winit` keyboard events into VT escape byte sequences by mapping them onto `par-term-emu-core-rust`'s shared key encoder (`keyboard::encode_key_with`). Owns modifier and Alt-side tracking, the per-side Option-key modes, and clipboard access. |
 | `par-term-keybindings` | Parses keybinding definitions from config, matches key combos against incoming events, and maintains a named action registry. Supports platform-aware `CmdOrCtrl` modifier shorthand. |
 | `par-term-mcp` | MCP stdio server — implements the Model Context Protocol over stdin/stdout for AI agent integration, including the agent-command file tools. Depends on `par-term-config` for the agent-command file format (`par_term_config::agent_commands`). |

@@ -206,7 +206,7 @@ graph TD
 | **par-term** | Main binary crate. Application entry point, window management, event loop, and orchestration. Re-exports key types from sub-crates for backward compatibility. |
 | **par-term-acp** | ACP (Agent Communication Protocol) implementation and agent lifecycle management. |
 | **par-term-config** | Configuration loading and serialization (`Config` struct), shared types (`Cell`, `ScrollbackMark`, `PaneId`, `TabId`), and configuration file watching. |
-| **par-term-fonts** | Font discovery, loading, and fallback chain (`FontManager`, `FontData`). Text shaping via `TextShaper` (HarfBuzz/rustybuzz). |
+| **par-term-fonts** | Font discovery, loading, and fallback chain (`FontManager`, `FontData`). Text shaping via `TextShaper` (HarfBuzz/harfrust). |
 | **par-term-terminal** | Terminal session management (`TerminalManager`), scrollback buffer extraction, and PTY interaction wrappers. |
 | **par-term-render** | GPU rendering engine: cell renderer, graphics renderer (Sixel/iTerm2/Kitty), custom shader renderer, WGSL shaders, and glyph atlas management. |
 | **par-term-settings-ui** | 12 settings tabs (General, Appearance, Windows & Tabs, Panes, Sessions, Profiles, Keys, Pointer, Effects & Shaders, Automation, Assistant & Agents, Advanced), sidebar navigation, Settings search, and section helper utilities. |
@@ -291,7 +291,7 @@ Key types from workspace crates are re-exported from the main `par-term` crate: 
     *   **Styled Variants**: Separate fonts for Bold, Italic, etc.
     *   **Range Fonts**: Specific fonts for Unicode ranges (e.g., CJK, Emoji).
     *   **Fallbacks**: System font fallback for missing glyphs.
-*   **Text Shaper (`par-term-fonts/src/text_shaper.rs`)**: Uses `rustybuzz` (HarfBuzz) to shape text, handling ligatures, complex scripts, and combining characters correctly. Rasterization is performed by `swash`.
+*   **Text Shaper (`par-term-fonts/src/text_shaper.rs`)**: Uses `harfrust` (HarfBuzz) to shape text, handling ligatures, complex scripts, and combining characters correctly. Rasterization is performed by `swash`.
 
 ### Additional Features
 
