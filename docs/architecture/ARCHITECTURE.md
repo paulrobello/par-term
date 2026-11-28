@@ -20,7 +20,7 @@ This document provides a high-level overview of the `par-term` architecture, det
   - [Conditional Dirty Tracking](#conditional-dirty-tracking)
   - [Fast Render Path](#fast-render-path)
   - [Adaptive Polling with Exponential Backoff](#adaptive-polling-with-exponential-backoff)
-  - [Event Loop Sleep on macOS](#event-loop-sleep-on-macos)
+  - [Event Loop Wake Scheduling on macOS](#event-loop-wake-scheduling-on-macos)
   - [Status Bar Skip Updates When Hidden](#status-bar-skip-updates-when-hidden)
   - [Inactive Tab Refresh Throttling](#inactive-tab-refresh-throttling)
 - [GPU Resource Lifecycle](#gpu-resource-lifecycle)
@@ -538,13 +538,13 @@ The renderer's `update_*` methods (`update_cells`, `update_cursor`, `clear_curso
 
 ### Adaptive Polling with Exponential Backoff
 
-Tab and pane refresh tasks apply exponential backoff only to inactive tabs; the active tab polls at a constant `1000 / max_fps` (default 60 FPS). Inactive tabs start at `1000 / inactive_tab_fps` (default 2 FPS = 500ms), double the interval on each consecutive idle poll, and are bounded at 1 second. The idle streak resets when new data arrives from the PTY or the tab becomes active, substantially lowering CPU usage for background terminals sitting at a shell prompt.
+Tab and pane refresh tasks apply exponential backoff only to inactive tabs; the active tab polls at a constant `1000 / max_fps` (default 60 FPS). Inactive tabs start at `1000 / inactive_tab_fps` (default 2 FPS = 500ms), double the interval on each consecutive idle poll, and cap it at the greater of 1 second and the configured starting interval. The idle streak resets when new data arrives from the PTY or the tab becomes active, substantially lowering CPU usage for background terminals sitting at a shell prompt.
 
-### Event Loop Sleep on macOS
+### Event Loop Wake Scheduling on macOS
 
-An explicit `thread::sleep` in the `about_to_wait` handler prevents the macOS event loop from spinning at approximately 250K iterations/sec. This spin occurs despite using `ControlFlow::WaitUntil` due to interactions between CVDisplayLink and NSRunLoop on macOS. The sleep is capped so the loop stays responsive to incoming events while avoiding unnecessary CPU burn. The logic lives in `src/app/handler/wake.rs`.
+The macOS event loop arms a `ControlFlow::WaitUntil` deadline rather than sleeping on the main thread, so input and redraw requests can interrupt the wait. After 60 seconds with no input or terminal output, the window suspends its own repaint timers. New output resets the idle timer and requests a redraw if it ends the idle period.
 
-With several windows open the loop sleeps **once per iteration, not once per window**. Each window returns a `WakeRequest` instead of setting the control flow itself; `reduce_wake_requests` folds them — minimum deadline, any window wanting `Poll` settles it for all, and one window with a frame in flight suppresses the sleep — and `apply_wake_decision` applies the result once. The sleep therefore runs after the per-window work rather than between windows, and is measured from a fresh instant, so that work shortens it instead of stacking on top of it.
+Each window returns a `WakeRequest`. In `src/app/handler/wake.rs`, `reduce_wake_requests` selects the earliest deadline, with `Poll` taking precedence. If every window is quiesced, the loop uses `ControlFlow::Wait` until an event arrives.
 
 ### Status Bar Skip Updates When Hidden
 
