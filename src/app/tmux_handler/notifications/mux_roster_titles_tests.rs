@@ -171,9 +171,11 @@ fn rename_pane_pushes_select_pane_t_to_the_daemon() {
 
     // Rename through the app's write path: the local pane is named
     // immediately AND the daemon holds the title (queried back). The
-    // rename sends inline, so the send worker is settled first.
+    // rename now queues on the send worker (QA-015), so the worker is
+    // settled after the action, before the probe.
     quiesce(&mut ws);
     ws.rename_pane(native, "build box");
+    quiesce(&mut ws);
     assert_eq!(
         local_title(&ws).as_deref(),
         Some("build box"),
@@ -194,6 +196,7 @@ fn rename_pane_pushes_select_pane_t_to_the_daemon() {
     // Blank rename clears the daemon-side title too.
     quiesce(&mut ws);
     ws.rename_pane(native, "");
+    quiesce(&mut ws);
     let reply = ws
         .tmux_state
         .transport

@@ -200,29 +200,35 @@ impl WindowState {
 
     /// Send a pane command whose success reply is an empty body; a
     /// non-empty body is an `%error` block (the same failure shape as
-    /// kill-pane and swap-pane). Returns whether the daemon accepted it.
+    /// kill-pane and swap-pane). QA-015: the send queues on the mux
+    /// worker in the checked form — the worker waits out the reply and
+    /// the drain applies the verdict as a toast — so the event loop
+    /// never waits on the daemon for it. Returns whether the command was
+    /// handed to the worker.
     #[cfg(feature = "mux")]
     pub(crate) fn send_mux_pane_command(&mut self, cmd: &str, what: &str) -> bool {
-        let Some(transport) = &self.tmux_state.transport else {
+        if self.tmux_state.transport.is_none() {
             return false;
-        };
-        match transport.send_command(cmd) {
-            Ok(body) if body.iter().all(|l| l.trim().is_empty()) => {
+        }
+        // The command string moves into the job AND into the completion
+        // (which names it in its logs), so it is cloned, not moved.
+        let cmd = cmd.to_string();
+        let what = what.to_string();
+        self.queue_deferred_mux_command_checked(cmd.clone(), move |ws, result| match result {
+            Ok((body, true)) if body.iter().all(|l| l.trim().is_empty()) => {
                 crate::debug_info!("MUX", "sent {cmd}");
-                true
             }
-            Ok(body) => {
+            Ok((body, _)) => {
                 let text = body.join("\n");
                 log::error!("par-mux {cmd} rejected: {text}");
-                self.record_mux_error(format!("par-mux: {what} failed — {text}"));
-                false
+                ws.record_mux_error(format!("par-mux: {what} failed — {text}"));
             }
             Err(e) => {
                 log::error!("par-mux {cmd} failed: {e}");
-                self.record_mux_error(format!("par-mux: {what} failed — {e}"));
-                false
+                ws.record_mux_error(format!("par-mux: {what} failed — {e}"));
             }
-        }
+        });
+        true
     }
 
     /// Label a hand-launched agent pane: one `adopt-pane -t %N <kind>`

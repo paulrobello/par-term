@@ -109,18 +109,28 @@ impl WindowState {
                 .blocking_read()
                 .process_mux_output(b"\x1bc");
         }
-        let Some(transport) = &self.tmux_state.transport else {
+        if self.tmux_state.transport.is_none() {
             return;
-        };
-        match transport.send_command(&format!("refresh-client -t %{pane}")) {
-            Ok(reply) => {
-                let mut bytes = b"\x1b[H\x1b[2J".to_vec();
-                bytes.extend_from_slice(reply.join("\n").as_bytes());
-                self.tmux_state.mux_screen_seeds.insert(pane, bytes);
-                self.deliver_pending_mux_seed(pane);
-            }
-            Err(e) => log::warn!("par-mux: re-seed of respawned pane %{pane} failed: {e}"),
         }
+        // QA-015: the re-seed query queues on the mux worker — the inline
+        // send blocked the event loop for up to the reply timeout inside
+        // the drain that processed the %pane-respawned push. The reply is
+        // consumed, so the seed insert runs in the drain-applied
+        // completion; the daemon's refresh repaint follows the reply on
+        // the same connection, so seed-before-live holds.
+        self.queue_deferred_mux_command(format!("refresh-client -t %{pane}"), move |ws, result| {
+            match result {
+                Ok(reply) => {
+                    let mut bytes = b"\x1b[H\x1b[2J".to_vec();
+                    bytes.extend_from_slice(reply.join("\n").as_bytes());
+                    ws.tmux_state.mux_screen_seeds.insert(pane, bytes);
+                    ws.deliver_pending_mux_seed(pane);
+                }
+                Err(e) => {
+                    log::warn!("par-mux: re-seed of respawned pane %{pane} failed: {e}")
+                }
+            }
+        });
     }
 
     /// Adopt every live daemon window this client has no tab for — the
@@ -779,6 +789,9 @@ mod tests {
             !ws.overlay_ui.mux_last_tab_ui.is_visible(),
             "another window survives, so no last-tab dialog"
         );
+        // The kill-window now queues on the send worker (QA-015); settle
+        // it before the daemon probe, or the probe can overtake the kill.
+        quiesce(&mut ws);
         assert_eq!(
             daemon_windows(&ws),
             vec![1],

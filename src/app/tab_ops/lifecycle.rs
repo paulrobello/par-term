@@ -73,21 +73,21 @@ impl WindowState {
         // every other daemon window. No local shell tab is created — the
         // session outlives this client, so a local tab would be a window
         // the daemon cannot see or manage.
-        let sent = self
-            .tmux_state
-            .transport
-            .as_ref()
-            .map(|t| t.send_command("new-window"));
-        if let Some(result) = sent {
-            match result {
+        // QA-015: the send queues on the mux worker — a reply-needing
+        // `send_command` here would block the event loop for up to the
+        // reply timeout against a held daemon. The %window-add push still
+        // creates the tab; the completion only surfaces a rejection.
+        if self.tmux_state.transport.is_some() {
+            #[cfg(feature = "mux")]
+            self.queue_deferred_mux_command("new-window", move |ws, result| match result {
                 Ok(_) => {
                     log::info!("MUX: new-window sent; tab arrives via %window-add");
                 }
                 Err(e) => {
                     log::error!("MUX: new-window failed: {e}");
-                    self.record_mux_error(format!("par-mux: new-window failed — {e}"));
+                    ws.record_mux_error(format!("par-mux: new-window failed — {e}"));
                 }
-            }
+            });
             self.request_redraw();
             return;
         }
@@ -479,49 +479,59 @@ impl WindowState {
             // detaching one window) matches tmux semantics and leaves no
             // stale mappings behind; the SESSION survives via detach.
             if kill_mux_window && let Some(window_id) = self.mux_window_for_tab(tab_id) {
-                let killed = self
-                    .tmux_state
-                    .transport
-                    .as_ref()
-                    .map(|t| t.send_command(&format!("kill-window -t @{window_id}")));
-                if matches!(&killed, Some(Ok(_))) {
-                    log::info!("MUX: kill-window @{} sent for tab {tab_id}", window_id);
-                    // Session-undo capture is a TYPED entry, not a
-                    // restorable one: a killed daemon window cannot be
-                    // rebuilt from local metadata, but the entry must
-                    // still sit on the undo stack so the next Cmd+Z
-                    // consumes it and says so instead of silently
-                    // restoring an older, unrelated tab (UX.md M3).
-                    if self.config.load().session_restore.session_undo_timeout_secs > 0 {
-                        let (title, has_default_title) = self
-                            .tab_manager
-                            .get_tab(tab_id)
-                            .map(|tab| (tab.title.clone(), tab.has_default_title))
-                            .unwrap_or_default();
-                        let info = ClosedTabInfo {
-                            cwd: None,
-                            title,
-                            has_default_title,
-                            index: self.tab_manager.active_tab_index().unwrap_or(0),
-                            closed_at: std::time::Instant::now(),
-                            pane_layout: None,
-                            custom_color: None,
-                            user_named: false,
-                            custom_icon: None,
-                            hidden_tab: None,
-                            ended_mux_window: Some(window_id),
-                            hidden_mux_window: None,
-                        };
-                        self.overlay_state.closed_tabs.push_front(info);
-                    }
-                    return false; // the tab closes when %window-close lands
+                // QA-015: the kill queues on the mux worker — the inline
+                // send blocked the event loop for up to the reply timeout
+                // against a held daemon (and its SEND_LOCK_BUSY fail-fast
+                // could skip the kill entirely, leaving a ghost window the
+                // daemon still runs). The tab closes when the %window-close
+                // push lands; a late rejection surfaces as a toast.
+                log::info!("MUX: kill-window @{} queued for tab {tab_id}", window_id);
+                #[cfg(feature = "mux")]
+                self.queue_deferred_mux_command(
+                    format!("kill-window -t @{window_id}"),
+                    move |ws, result| match result {
+                        Ok(body) if body.iter().all(|l| l.trim().is_empty()) => {}
+                        Ok(body) => {
+                            let text = body.join("\n");
+                            log::error!("par-mux kill-window rejected: {text}");
+                            ws.record_mux_error(format!("par-mux: kill-window failed — {text}"));
+                        }
+                        Err(e) => {
+                            log::error!("MUX: kill-window failed: {e}");
+                            ws.record_mux_error(format!("par-mux: kill-window failed — {e}"));
+                        }
+                    },
+                );
+                // Session-undo capture is a TYPED entry, not a
+                // restorable one: a killed daemon window cannot be
+                // rebuilt from local metadata, but the entry must
+                // still sit on the undo stack so the next Cmd+Z
+                // consumes it and says so instead of silently
+                // restoring an older, unrelated tab (UX.md M3). It is
+                // captured at queue time; only the verdict is deferred.
+                if self.config.load().session_restore.session_undo_timeout_secs > 0 {
+                    let (title, has_default_title) = self
+                        .tab_manager
+                        .get_tab(tab_id)
+                        .map(|tab| (tab.title.clone(), tab.has_default_title))
+                        .unwrap_or_default();
+                    let info = ClosedTabInfo {
+                        cwd: None,
+                        title,
+                        has_default_title,
+                        index: self.tab_manager.active_tab_index().unwrap_or(0),
+                        closed_at: std::time::Instant::now(),
+                        pane_layout: None,
+                        custom_color: None,
+                        user_named: false,
+                        custom_icon: None,
+                        hidden_tab: None,
+                        ended_mux_window: Some(window_id),
+                        hidden_mux_window: None,
+                    };
+                    self.overlay_state.closed_tabs.push_front(info);
                 }
-                if let Some(Err(e)) = &killed {
-                    log::error!("MUX: kill-window @{window_id} failed: {e}");
-                    self.record_mux_error(format!("par-mux: kill-window failed — {e}"));
-                    // Fall through to the local close: the daemon
-                    // window is unreachable from this client either way.
-                }
+                return false; // the tab closes when %window-close lands
             }
 
             // Track whether this is a tmux display tab (non-gateway tab that shows tmux window

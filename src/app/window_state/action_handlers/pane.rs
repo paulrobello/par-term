@@ -55,12 +55,24 @@ impl WindowState {
                     quote_pane_title(name)
                 };
                 let cmd = format!("select-pane -t %{tmux_pane_id} -T {value}");
-                let sent = match self.tmux_state.transport.as_ref() {
-                    Some(transport) => transport.send_command(cmd.trim_end()).is_ok(),
-                    None => self.write_to_gateway(&cmd),
-                };
-                if sent {
-                    crate::debug_info!("TMUX", "Renamed pane %{tmux_pane_id}");
+                match self.tmux_state.transport.as_ref() {
+                    // QA-015: the send queues on the mux worker — the
+                    // inline `send_command` blocked the event loop for up
+                    // to the reply timeout against a held daemon.
+                    #[cfg(feature = "mux")]
+                    Some(_) => {
+                        let cmd = cmd.trim_end().to_string();
+                        self.queue_deferred_mux_command(cmd, move |_ws, result| {
+                            if result.is_ok() {
+                                crate::debug_info!("TMUX", "Renamed pane %{tmux_pane_id}");
+                            }
+                        });
+                    }
+                    #[cfg(not(feature = "mux"))]
+                    Some(_) => {}
+                    None => {
+                        self.write_to_gateway(&cmd);
+                    }
                 }
             }
         }

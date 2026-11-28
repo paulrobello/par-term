@@ -376,6 +376,273 @@ fn split_does_not_wait_for_pane_env_stamp() {
     let _ = std::fs::remove_file(&proxy_path);
 }
 
+// QA-015 held-proxy tests: the remaining inline mux `send_command`
+// senders move behind the send worker. Each test holds the flow's own
+// command (not a preceding job) at the proxy, so the old inline shape
+// blocks the event loop for the full stall — the `took < STALL / 2`
+// bounds fail on the inline shape and pass on the deferred shape — and
+// a follow-up wait proves the command still lands daemon-side.
+
+/// `new_tab`'s daemon `new-window` queues on the mux worker. The old
+/// inline send could wait out the full reply timeout on the event loop
+/// against a held daemon; the tab arrives via the %window-add push
+/// either way.
+#[cfg(unix)]
+#[test]
+fn new_tab_does_not_wait_for_the_new_window_send() {
+    let daemon = mux_tests::socket_path("q15-new-window-d");
+    let proxy_path = mux_tests::socket_path("q15-new-window-p");
+    mux_tests::spawn_daemon(&daemon);
+    let proxy = StallProxy::spawn(&proxy_path, &daemon);
+    let (mut ws, _) = attach_two_panes("q15-new-window", &proxy_path, &daemon, Vec::new());
+    quiesce(&mut ws);
+
+    proxy.arm("new-window", STALL);
+    let started = Instant::now();
+    ws.new_tab();
+    let took = started.elapsed();
+    assert!(
+        took < STALL / 2,
+        "the new-window send blocked the event loop ({took:?})"
+    );
+    assert_eq!(
+        ws.tab_manager.tab_count(),
+        1,
+        "the tab arrives via %window-add, not synchronously"
+    );
+    wait_until("the new-window command reached the proxy", || proxy.fired());
+    wait_until("the daemon window maps as a tab", || {
+        ws.check_mux_notifications();
+        ws.tab_manager.tab_count() == 2
+    });
+
+    let _ = std::fs::remove_file(&daemon);
+    let _ = std::fs::remove_file(&proxy_path);
+}
+
+/// A mux tab close's `kill-window` queues on the mux worker. The old
+/// inline send could block the loop against a held daemon, and its
+/// lock-busy fail-fast could skip the kill entirely (a ghost window the
+/// daemon still runs); the tab still closes via the %window-close push.
+#[cfg(unix)]
+#[test]
+fn closing_a_mux_tab_does_not_wait_for_the_kill_window_send() {
+    let daemon = mux_tests::socket_path("q15-kill-window-d");
+    let proxy_path = mux_tests::socket_path("q15-kill-window-p");
+    mux_tests::spawn_daemon(&daemon);
+    let proxy = StallProxy::spawn(&proxy_path, &daemon);
+    let (mut ws, _) = attach_two_panes("q15-kill-window", &proxy_path, &daemon, Vec::new());
+    // A second window keeps the session alive past the kill.
+    send(&ws, "new-window");
+    wait_until("window @1 maps", || {
+        ws.check_mux_notifications();
+        ws.tmux_state.tmux_pane_owners.contains_key(&1)
+    });
+    quiesce(&mut ws);
+
+    proxy.arm("kill-window", STALL);
+    let started = Instant::now();
+    assert!(
+        !ws.close_current_tab_immediately(),
+        "the tab closes via the %window-close push"
+    );
+    let took = started.elapsed();
+    assert!(
+        took < STALL / 2,
+        "the kill-window send blocked the event loop ({took:?})"
+    );
+    assert_eq!(
+        ws.tab_manager.tab_count(),
+        2,
+        "the tab stays until the push lands"
+    );
+    wait_until("the kill-window reached the proxy", || proxy.fired());
+    wait_until("%window-close tears the tab down", || {
+        ws.check_mux_notifications();
+        ws.tab_manager.tab_count() == 1
+    });
+
+    let _ = std::fs::remove_file(&daemon);
+    let _ = std::fs::remove_file(&proxy_path);
+}
+
+/// A tab-bar rename's `rename-window` queues on the mux worker; the
+/// inline send blocked the loop against a held daemon. The daemon window
+/// still carries the name once the queued send lands.
+#[cfg(unix)]
+#[test]
+fn renaming_a_mux_tab_does_not_wait_for_the_rename_window_send() {
+    let daemon = mux_tests::socket_path("q15-rename-window-d");
+    let proxy_path = mux_tests::socket_path("q15-rename-window-p");
+    mux_tests::spawn_daemon(&daemon);
+    let proxy = StallProxy::spawn(&proxy_path, &daemon);
+    let (mut ws, _) = attach_two_panes("q15-rename-window", &proxy_path, &daemon, Vec::new());
+    quiesce(&mut ws);
+    let tab = ws.tab_manager.active_tab_id().expect("active tab");
+
+    proxy.arm("rename-window", STALL);
+    let started = Instant::now();
+    ws.handle_tab_bar_action_after_render(crate::tab_bar_ui::TabBarAction::RenameTab(
+        tab,
+        "held name".to_string(),
+    ));
+    let took = started.elapsed();
+    assert!(
+        took < STALL / 2,
+        "the rename-window send blocked the event loop ({took:?})"
+    );
+    wait_until("the rename-window reached the proxy", || proxy.fired());
+    wait_until("the daemon holds the new name", || {
+        ws.check_mux_notifications();
+        query(&ws, "list-windows")
+            .iter()
+            .any(|l| l.contains("held name"))
+    });
+
+    let _ = std::fs::remove_file(&daemon);
+    let _ = std::fs::remove_file(&proxy_path);
+}
+
+/// The pane-title popup's `select-pane -T` queues on the mux worker; the
+/// inline send blocked the loop against a held daemon. The daemon pane
+/// still carries the title once the queued send lands.
+#[cfg(unix)]
+#[test]
+fn renaming_a_mux_pane_does_not_wait_for_the_select_pane_t_send() {
+    let daemon = mux_tests::socket_path("q15-rename-pane-d");
+    let proxy_path = mux_tests::socket_path("q15-rename-pane-p");
+    mux_tests::spawn_daemon(&daemon);
+    let proxy = StallProxy::spawn(&proxy_path, &daemon);
+    let (mut ws, _) = attach_two_panes("q15-rename-pane", &proxy_path, &daemon, Vec::new());
+    quiesce(&mut ws);
+    let (tab_id, native) = ws.tmux_state.tmux_pane_owners[&0];
+    ws.tab_manager.switch_to(tab_id);
+
+    // The trigger matches the wire shape (`select-pane -t %0 -T ...`);
+    // `select-pane -T` alone is not a substring of it.
+    proxy.arm("select-pane -t %0 -T", STALL);
+    let started = Instant::now();
+    ws.rename_pane(native, "held pane name");
+    let took = started.elapsed();
+    assert!(
+        took < STALL / 2,
+        "the select-pane -T send blocked the event loop ({took:?})"
+    );
+    wait_until("the select-pane -T reached the proxy", || proxy.fired());
+    wait_until("the daemon holds the pane title", || {
+        ws.check_mux_notifications();
+        query(&ws, "pane-title -t %0")
+            .iter()
+            .any(|l| l.trim() == "held pane name")
+    });
+
+    let _ = std::fs::remove_file(&daemon);
+    let _ = std::fs::remove_file(&proxy_path);
+}
+
+/// A user tab switch's `select-window` (the M7 hook) queues on the mux
+/// worker; the inline send blocked the loop against a held daemon.
+#[cfg(unix)]
+#[test]
+fn switching_tabs_does_not_wait_for_the_select_window_send() {
+    let daemon = mux_tests::socket_path("q15-select-window-d");
+    let proxy_path = mux_tests::socket_path("q15-select-window-p");
+    mux_tests::spawn_daemon(&daemon);
+    let proxy = StallProxy::spawn(&proxy_path, &daemon);
+    let (mut ws, _) = attach_two_panes("q15-select-window", &proxy_path, &daemon, Vec::new());
+    // A second window gives the switch a real target.
+    send(&ws, "new-window");
+    wait_until("window @1 maps", || {
+        ws.check_mux_notifications();
+        ws.tmux_state.tmux_pane_owners.contains_key(&1)
+    });
+    quiesce(&mut ws);
+    let other = ws
+        .tab_manager
+        .tabs()
+        .iter()
+        .find(|t| Some(t.id) != ws.tab_manager.active_tab_id())
+        .map(|t| t.id)
+        .expect("a second tab");
+    let other_index = ws
+        .tab_manager
+        .tabs()
+        .iter()
+        .position(|t| t.id == other)
+        .expect("tab index");
+
+    proxy.arm("select-window", STALL);
+    let started = Instant::now();
+    ws.switch_to_tab_index(other_index);
+    let took = started.elapsed();
+    assert!(
+        took < STALL / 2,
+        "the select-window send blocked the event loop ({took:?})"
+    );
+    wait_until("the select-window reached the proxy", || proxy.fired());
+    wait_until("the select-window verdict lands through the drain", || {
+        ws.check_mux_notifications();
+        !ws.tmux_state.mux_jobs_in_flight()
+    });
+
+    let _ = std::fs::remove_file(&daemon);
+    let _ = std::fs::remove_file(&proxy_path);
+}
+
+/// The respawned pane's re-seed (`refresh-client` inside the drain that
+/// processed %pane-respawned) queues on the mux worker; the inline send
+/// blocked the loop for the full reply timeout inside the drain. The
+/// reply is consumed, so the seed insert runs in the drain-applied
+/// completion; the daemon's refresh repaint follows the reply on the
+/// same connection, so seed-before-live holds.
+#[cfg(unix)]
+#[test]
+fn respawning_a_held_pane_does_not_wait_for_the_refresh_seed_send() {
+    let daemon = mux_tests::socket_path("q15-reseed-d");
+    let proxy_path = mux_tests::socket_path("q15-reseed-p");
+    mux_tests::spawn_daemon(&daemon);
+    let proxy = StallProxy::spawn(&proxy_path, &daemon);
+    let (mut ws, _) = attach_two_panes("q15-reseed", &proxy_path, &daemon, Vec::new());
+    // %1 exits and is held, then respawns: the push's re-seed is the
+    // held command. Only after a quiesce, so no other refresh-client
+    // command can consume the armed trigger.
+    send(&ws, "send-keys -t %1 -l 'exit 7'");
+    send(&ws, "send-keys -t %1 Enter");
+    wait_until("%pane-exited for %1", || {
+        ws.check_mux_notifications();
+        ws.tmux_state.mux_exited_panes.contains_key(&1)
+    });
+    quiesce(&mut ws);
+
+    proxy.arm("refresh-client -t %1", STALL);
+    let started = Instant::now();
+    send(&ws, "respawn-pane -t %1");
+    wait_until("the re-seed reached the proxy", || {
+        ws.check_mux_notifications();
+        proxy.fired()
+    });
+    let took = started.elapsed();
+    assert!(
+        took < STALL / 2,
+        "the respawn re-seed blocked the event loop ({took:?})"
+    );
+
+    // The reply is waited out by the worker; the seed insert runs in the
+    // drain-applied completion, and %pane-respawned has cleared the held
+    // state by then.
+    wait_until("the re-seed query lands through the drain", || {
+        ws.check_mux_notifications();
+        !ws.tmux_state.mux_jobs_in_flight()
+    });
+    assert!(
+        !ws.tmux_state.mux_exited_panes.contains_key(&1),
+        "%pane-respawned cleared the held state"
+    );
+
+    let _ = std::fs::remove_file(&daemon);
+    let _ = std::fs::remove_file(&proxy_path);
+}
+
 /// Card 01a0f3af7c157451b1053dd6070ecd7b, criterion 1: one slow daemon
 /// command already in flight on the attached connection (an off-loop
 /// discovery or seed query) must not make a close skip the running-job

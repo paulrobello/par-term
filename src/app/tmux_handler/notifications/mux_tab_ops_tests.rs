@@ -423,6 +423,9 @@ fn attach_carries_window_names_and_rename_reaches_the_daemon() {
     use crate::tab_bar_ui::TabBarAction;
     quiesce(&mut ws);
     ws.handle_tab_bar_action_after_render(TabBarAction::RenameTab(tab_id, "it's docs".to_string()));
+    // The rename queues on the send worker (QA-015); settle it before the
+    // probe client lists windows, or the probe can overtake the rename.
+    quiesce(&mut ws);
     let named = probe.list_windows().expect("list-windows");
     assert_eq!(
         named[0].name, "it's docs",

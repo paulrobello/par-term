@@ -121,17 +121,24 @@ impl WindowState {
                 // stripping) and rejects an empty name, so a blank revert
                 // stays local — the daemon keeps its name until the next
                 // non-empty rename.
+                // QA-015: the send queues on the mux worker — the
+                // inline `send_command` blocked the event loop for up to
+                // the reply timeout against a held daemon. The completion
+                // only surfaces a rejection.
+                #[cfg(feature = "mux")]
                 if let Some(window_id) = self.mux_window_for_tab(id)
                     && !name.is_empty()
                 {
-                    let sent =
-                        self.tmux_state.transport.as_ref().map(|t| {
-                            t.send_command(&format!("rename-window -t @{window_id} {name}"))
-                        });
-                    if let Some(Err(e)) = &sent {
-                        log::error!("MUX: rename-window @{window_id} failed: {e}");
-                        self.record_mux_error(format!("par-mux: rename-window failed — {e}"));
-                    }
+                    let name = name.clone();
+                    self.queue_deferred_mux_command(
+                        format!("rename-window -t @{window_id} {name}"),
+                        move |ws, result| {
+                            if let Err(e) = result {
+                                log::error!("MUX: rename-window @{window_id} failed: {e}");
+                                ws.record_mux_error(format!("par-mux: rename-window failed — {e}"));
+                            }
+                        },
+                    );
                 }
                 if let Some(tab) = self.tab_manager.get_tab_mut(id) {
                     if name.is_empty() {
@@ -165,17 +172,26 @@ impl WindowState {
                         // it just re-derived; otherwise the daemon (and the
                         // next reattach) would keep the old user name.
                         let auto_title = tab.title.trim().to_string();
+                        // QA-015: queued on the mux worker (see the
+                        // non-empty rename above).
+                        #[cfg(feature = "mux")]
                         if let Some(window_id) = self.mux_window_for_tab(id)
                             && !auto_title.is_empty()
-                            && let Some(Err(e)) = self.tmux_state.transport.as_ref().map(|t| {
-                                t.send_command(&format!(
-                                    "rename-window -t @{window_id} {auto_title}"
-                                ))
-                            })
                         {
-                            log::error!("MUX: rename-window @{window_id} failed: {e}");
-                            self.record_mux_error(format!("par-mux: rename-window failed — {e}"));
+                            self.queue_deferred_mux_command(
+                                format!("rename-window -t @{window_id} {auto_title}"),
+                                move |ws, result| {
+                                    if let Err(e) = result {
+                                        log::error!("MUX: rename-window @{window_id} failed: {e}");
+                                        ws.record_mux_error(format!(
+                                            "par-mux: rename-window failed — {e}"
+                                        ));
+                                    }
+                                },
+                            );
                         }
+                        #[cfg(not(feature = "mux"))]
+                        let _ = &auto_title;
                     } else {
                         tab.set_title(&name);
                         tab.user_named = true;

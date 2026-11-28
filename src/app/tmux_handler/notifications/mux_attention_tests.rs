@@ -181,6 +181,10 @@ fn tab_reorder_and_blank_rename_reach_the_daemon() {
     quiesce(&mut ws);
     ws.move_tab_right();
     assert_eq!(ws.tab_manager.tabs()[1].id, first_tab, "moved locally");
+    // The daemon-side pushes (move-window, rename-window) queue on the
+    // send worker (QA-015); settle the worker before each daemon probe,
+    // or an inline probe can overtake a queued command.
+    quiesce(&mut ws);
     assert_eq!(
         daemon_order(&ws).last(),
         Some(&first_window),
@@ -194,6 +198,7 @@ fn tab_reorder_and_blank_rename_reach_the_daemon() {
         first_tab,
         "custom".to_string(),
     ));
+    quiesce(&mut ws);
     let name_of = |ws: &WindowState, window: u64| -> String {
         ws.tmux_state
             .transport
@@ -214,6 +219,7 @@ fn tab_reorder_and_blank_rename_reach_the_daemon() {
         first_tab,
         String::new(),
     ));
+    quiesce(&mut ws);
     let auto = ws.tab_manager.get_tab(first_tab).unwrap().title.clone();
     assert!(!auto.is_empty());
     assert_ne!(
