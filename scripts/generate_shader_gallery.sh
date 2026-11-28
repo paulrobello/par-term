@@ -1,16 +1,22 @@
 #!/bin/bash
 # Generate a gallery of screenshots for all background shaders
-# Usage: ./scripts/generate_shader_gallery.sh [-f|--force] [output_dir]
-#
-# Options:
-#   -f, --force    Overwrite existing screenshots (default: skip existing)
-#   output_dir     Output directory (default: gh-pages/gallery)
+# Usage: ./scripts/generate_shader_gallery.sh [-f|--force] [--binary PATH] [output_dir]
 
 set -e
 
-# Parse arguments
+usage() {
+    printf 'Usage: %s [-f|--force] [--binary PATH] [output_dir]\n' "$0"
+    printf '%s\n' \
+        '  -f, --force    Overwrite existing screenshots (default: skip existing)' \
+        '  --binary PATH  Use an already-built par-term executable instead of building release' \
+        '  output_dir     Output directory (default: gh-pages/gallery)' \
+        '' \
+        'Captures open visible windows and require a macOS or Linux graphical desktop.'
+}
+
 FORCE=false
 OUTPUT_DIR=""
+PAR_TERM=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -18,15 +24,27 @@ while [[ $# -gt 0 ]]; do
             FORCE=true
             shift
             ;;
+        --binary)
+            if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+                printf '%s\n' '--binary requires a path' >&2
+                exit 1
+            fi
+            PAR_TERM="$2"
+            shift 2
+            ;;
         -h|--help)
-            echo "Usage: $0 [-f|--force] [output_dir]"
-            echo ""
-            echo "Options:"
-            echo "  -f, --force    Overwrite existing screenshots (default: skip existing)"
-            echo "  output_dir     Output directory (default: gh-pages/gallery)"
+            usage
             exit 0
             ;;
+        -*)
+            printf 'Unknown option: %s\n' "$1" >&2
+            exit 1
+            ;;
         *)
+            if [[ -n "$OUTPUT_DIR" ]]; then
+                printf 'Unexpected extra output directory: %s\n' "$1" >&2
+                exit 1
+            fi
             OUTPUT_DIR="$1"
             shift
             ;;
@@ -38,24 +56,43 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 SHADERS_DIR="$PROJECT_ROOT/shaders"
 OUTPUT_DIR="${OUTPUT_DIR:-$PROJECT_ROOT/gh-pages/gallery}"
 
-# Build release version for better performance
-echo "Building par-term in release mode..."
-cargo build --release --manifest-path "$PROJECT_ROOT/Cargo.toml"
+if [[ -z "$PAR_TERM" ]]; then
+    echo "Building par-term in release mode..."
+    cargo build --release --manifest-path "$PROJECT_ROOT/Cargo.toml"
+    PAR_TERM="$PROJECT_ROOT/target/release/par-term"
+fi
+if [[ ! -f "$PAR_TERM" || ! -x "$PAR_TERM" ]]; then
+    printf 'Not a usable par-term binary: %s is not an executable file\n' "$PAR_TERM" >&2
+    exit 1
+fi
+# A bare filename is a path in the caller's directory, not a PATH lookup.
+[[ "$PAR_TERM" == /* ]] || PAR_TERM="$PWD/$PAR_TERM"
 
-PAR_TERM="$PROJECT_ROOT/target/release/par-term"
-
-# Create output directory
-mkdir -p "$OUTPUT_DIR"
-
-# Get list of background shaders (exclude cursor_ prefix)
-SHADERS=$(ls "$SHADERS_DIR"/*.glsl 2>/dev/null | xargs -n1 basename | grep -v "^cursor_" | sort)
-
-if [ -z "$SHADERS" ]; then
-    echo "No shaders found in $SHADERS_DIR"
+SHADERS=()
+for shader in "$SHADERS_DIR"/*.glsl; do
+    [[ -f "$shader" && "${shader##*/}" != cursor_* ]] || continue
+    SHADERS+=("${shader##*/}")
+done
+SHADER_COUNT=${#SHADERS[@]}
+if [[ "$SHADER_COUNT" -eq 0 ]]; then
+    echo "No shaders found in $SHADERS_DIR" >&2
     exit 1
 fi
 
-SHADER_COUNT=$(echo "$SHADERS" | wc -l | tr -d ' ')
+mkdir -p -- "$OUTPUT_DIR"
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf -- "$SCRATCH"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+CAPTURE_HOME="$SCRATCH/home"
+CAPTURE_CONFIG="$CAPTURE_HOME/.config"
+CAPTURE_TMP="$SCRATCH/tmp"
+mkdir -p "$CAPTURE_CONFIG/par-term" "$CAPTURE_TMP"
+cp "$SCRIPT_DIR/shader_gallery_config.yaml" "$CAPTURE_CONFIG/par-term/config.yaml"
+# The app resolves shaders under HOME, independent of XDG_CONFIG_HOME. Use
+# basenames so shader_configs keys still match and relative textures resolve.
+cp -R "$SHADERS_DIR" "$CAPTURE_CONFIG/par-term/shaders"
+
 echo "Found $SHADER_COUNT background shaders"
 echo "Output directory: $OUTPUT_DIR"
 echo ""
@@ -64,8 +101,9 @@ echo ""
 CURRENT=0
 SKIPPED=0
 GENERATED=0
+FAILED=0
 
-for SHADER in $SHADERS; do
+for SHADER in "${SHADERS[@]}"; do
     CURRENT=$((CURRENT + 1))
     SHADER_NAME="${SHADER%.glsl}"
     OUTPUT_FILE="$OUTPUT_DIR/${SHADER_NAME}.png"
@@ -79,30 +117,35 @@ for SHADER in $SHADERS; do
 
     echo "[$CURRENT/$SHADER_COUNT] Capturing $SHADER_NAME..."
 
-    # Run par-term with the shader
-    # - Command sent at 1 second
-    # - Screenshot taken at exit_after - 1 = 4 seconds (gives time for shader + command output to render)
-    # - Exit at 5 seconds
-    # Enable info logging for screenshot debugging
-    RUST_LOG=info "$PAR_TERM" \
+    # The CLI sends the command at 1s, captures at 4s, and exits at 5s.
+    CAPTURE_FILE="$SCRATCH/$SHADER_NAME.png"
+    CAPTURE_LOG="$SCRATCH/capture.log"
+    if env -u ENV -u BASH_ENV \
+        HOME="$CAPTURE_HOME" XDG_CONFIG_HOME="$CAPTURE_CONFIG" \
+        XDG_CACHE_HOME="$SCRATCH/cache" XDG_DATA_HOME="$SCRATCH/data" \
+        XDG_STATE_HOME="$SCRATCH/state" TMPDIR="$CAPTURE_TMP" \
+        PAR_TERM_NO_MIGRATE=1 RUST_LOG=info "$PAR_TERM" \
         --shader "$SHADER" \
-        --screenshot "$OUTPUT_FILE" \
+        --screenshot "$CAPTURE_FILE" \
         --exit-after 5 \
         --command-to-send "echo 'Shader: $SHADER_NAME'; neofetch 2>/dev/null || fastfetch 2>/dev/null || echo 'par-term shader demo'" \
-        2>&1 | grep -iE "(screenshot|error|failed|warning)" || true
-
-    if [ -f "$OUTPUT_FILE" ]; then
+        > "$CAPTURE_LOG" 2>&1 && [[ -s "$CAPTURE_FILE" ]]; then
+        grep -iE '(screenshot|error|failed|warning)' "$CAPTURE_LOG" || true
+        mv -f -- "$CAPTURE_FILE" "$OUTPUT_FILE"
         echo "  Saved: $OUTPUT_FILE"
         GENERATED=$((GENERATED + 1))
     else
-        echo "  Warning: Screenshot not created for $SHADER_NAME"
+        cat "$CAPTURE_LOG" >&2
+        printf '  Warning: Screenshot not created for %s\n' "$SHADER_NAME" >&2
+        FAILED=$((FAILED + 1))
     fi
 done
 
 echo ""
-echo "Gallery generation complete!"
+echo "Gallery generation summary:"
 echo "  Generated: $GENERATED"
 echo "  Skipped:   $SKIPPED"
+echo "  Failed:    $FAILED"
 echo "  Total:     $SHADER_COUNT"
 echo "Screenshots saved to: $OUTPUT_DIR"
 if [ "$SKIPPED" -gt 0 ] && [ "$FORCE" = false ]; then
@@ -191,3 +234,5 @@ HTMLFOOT
 
     echo "HTML index created: $INDEX_FILE"
 fi
+
+[[ "$FAILED" -eq 0 ]]

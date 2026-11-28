@@ -8,6 +8,7 @@ For information on how to use and configure shaders, see [CUSTOM_SHADERS.md](CUS
 
 ## Table of Contents
 
+- [Regenerating the Screenshot Gallery](#regenerating-the-screenshot-gallery)
 - [Background Shaders](#background-shaders)
   - [Terminal-Aware & Productivity](#terminal-aware--productivity)
   - [Animated Backgrounds](#animated-backgrounds)
@@ -21,6 +22,26 @@ For information on how to use and configure shaders, see [CUSTOM_SHADERS.md](CUS
   - [Included Texture Packs](#included-texture-packs)
 
 ---
+
+## Regenerating the Screenshot Gallery
+
+From the repository root, pass a path to an already-built executable to skip the release build:
+
+```bash
+./scripts/generate_shader_gallery.sh --binary ./target/dev-release/par-term /tmp/par-term-gallery
+# macOS app bundle, if the installed version supports the current shaders:
+./scripts/generate_shader_gallery.sh --binary /Applications/par-term.app/Contents/MacOS/par-term /tmp/par-term-gallery
+```
+
+Without `--binary`, the script runs `cargo build --release`. With no output directory it writes to `gh-pages/gallery`. Existing screenshots are skipped unless you pass `--force`.
+
+Each capture opens a **visible window** on a macOS or Linux graphical desktop. `--screenshot` renders into an offscreen texture but gets its renderer from a live window. The CLI has no headless capture mode. The script uses a disposable home, configuration directory and temporary log directory. It copies the checkout's shaders and textures into that home, so it does not need or modify your installed shaders or configuration.
+
+The [gallery config](../../scripts/shader_gallery_config.yaml) preserves the settings recorded in [`607e0848`](https://github.com/paulrobello/par-term/commit/607e08483badbd97545297d8c000222095948b49): a 162×36 grid, global brightness `0.30`, doubled explicit shader brightness values, and the six stronger text-effect presets. The renderer caps effective brightness at `1.0`, so CRT's configured `2.0` is not rendered at double strength. With `--exit-after 5`, the app sends the demo command at about 1 second and captures at about 4 seconds. That command goes to the shell, not through keyboard input, so `keypress_ring_fullcontent.glsl` still shows no keypress effect.
+
+These are reproducible inputs, not a pixel-for-pixel recipe. The original run used par-term 0.57.0 and a copy of the operator's config. The script does not copy that config. Fonts, display scale, GPU, shader revision and the available fetch utility can change the result. The original 1266×646 image size is not forced by the grid setting.
+
+To check the generator without building or opening windows, run `bash scripts/test_generate_shader_gallery.sh`.
 
 ## Background Shaders
 

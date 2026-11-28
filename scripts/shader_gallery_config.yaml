@@ -1,0 +1,80 @@
+# Gallery-only settings from 607e0848. Never install this as a user config.
+cols: 162
+rows: 36
+unfocused_cursor_style: same
+custom_shell: /bin/sh
+login_shell: false
+shader_install_prompt: never
+shell_integration_state: never
+agent_skill_state: never
+update_check_frequency: never
+agent_usage_enabled: false
+
+custom_shader_brightness: 0.30
+# The 0.30 global value supersedes shader metadata. Restore 2x each explicit
+# metadata brightness from 06f82c78 here, along with the six capture presets.
+shader_configs:
+  bloom.glsl:
+    uniforms:
+      iBloomRadius: 3.0
+      iBloomThreshold: 0.1
+      iBloomKnee: 0.2
+      iBloomIntensity: 3.0
+  crt.glsl:
+    brightness: 2.0 # The renderer clamps this to 1.0, including in v0.57.0.
+    uniforms:
+      iScanlineScale: 1.0
+      iWarpAmount: 1.6
+      iCornerLight: 0.6
+      iScanlineThinness: 0.9
+      iHorizontalBlur: -2.6
+      iShadowMask: 0.55
+      iMaskMode: 1
+  cubemap-atmospheric-sky.glsl:
+    brightness: 0.70
+  cubemap-metallic-ambience.glsl:
+    brightness: 0.60
+  cubemap-neon-room.glsl:
+    brightness: 0.56
+  cubes.glsl:
+    brightness: 0.40
+  dither.glsl:
+    uniforms:
+      iDitherLevels: 3
+      iPatternScale: 2
+      iThresholdWeight: 1.4
+  drunkard.glsl:
+    uniforms:
+      noise_intensity: 0.15
+      aberration_delta: 0.18
+  gyroid.glsl:
+    brightness: 0.12
+  happy_fractal.glsl:
+    brightness: 0.20
+  just-snow.glsl:
+    brightness: 0.40
+  low_power_ambience.glsl:
+    brightness: 0.40
+  progress_reactive_theme.glsl:
+    brightness: 0.40
+  rain-glass.glsl:
+    brightness: 0.60
+  retro-terminal.glsl:
+    uniforms:
+      iCurvature: 0.4
+      iScanlineIntensity: 0.6
+  scrollback_parallax.glsl:
+    brightness: 0.40
+  singularity.glsl:
+    brightness: 0.50
+  sparks-from-fire.glsl:
+    brightness: 0.80
+  spotlight.glsl:
+    uniforms:
+      iSpotlightCenter: [0.5, 0.5]
+      iSpotlightRadius: 0.9
+      iEdgeSoftness: 0.6
+      iAmbientLight: 0.05
+      iMotionAmount: 0.0
+  universe-within.glsl:
+    brightness: 0.20
