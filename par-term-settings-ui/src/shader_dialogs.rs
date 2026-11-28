@@ -5,6 +5,16 @@ use egui::{Context, Window};
 use super::SettingsUI;
 
 impl SettingsUI {
+    /// Record a shader create/delete that just replaced
+    /// `config.shader.custom_shader` (QA-023): the dialogs run outside
+    /// `show_settings_sections`, so no control sets `changes_this_frame` on
+    /// the mutation frame; the pending signal is what lets the next
+    /// live-update gate pass the change through exactly once.
+    fn record_shader_config_change(&mut self) {
+        self.has_changes = true;
+        self.live_update_pending = true;
+    }
+
     /// Show the create shader dialog
     pub(super) fn show_create_shader_dialog_window(&mut self, ctx: &Context) {
         if !self.show_create_shader_dialog {
@@ -120,7 +130,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                 // Select the new shader
                 self.temp_custom_shader = filename.clone();
                 self.config.shader.custom_shader = Some(filename);
-                self.has_changes = true;
+                self.record_shader_config_change();
                 // Open the shader editor with the new shader
                 self.shader_editor_source = template.to_string();
                 self.shader_editor_original = template.to_string();
@@ -188,7 +198,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                         // Clear the selection
                         self.temp_custom_shader.clear();
                         self.config.shader.custom_shader = None;
-                        self.has_changes = true;
+                        self.record_shader_config_change();
                         // Refresh the shader list
                         self.refresh_shaders();
                         close_dialog = true;
@@ -223,6 +233,30 @@ fn is_safe_shader_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::is_safe_shader_name;
+    use crate::SettingsUI;
+    use par_term_config::Config;
+
+    /// QA-023: the shader dialogs mutate the config outside
+    /// `show_settings_sections`, so no control sets `changes_this_frame` on
+    /// the mutation frame; the pending signal is what lets the next
+    /// live-update gate pass the change to the terminal windows exactly once.
+    #[test]
+    fn shader_dialog_mutation_signals_live_update() {
+        let mut settings = SettingsUI::new_for_tests(Config::default());
+        assert!(!settings.live_update_pending);
+        assert!(!settings.has_changes);
+
+        settings.record_shader_config_change();
+
+        assert!(
+            settings.has_changes,
+            "dialog mutation marks unsaved changes"
+        );
+        assert!(
+            settings.live_update_pending,
+            "dialog mutation must signal the live update"
+        );
+    }
 
     #[test]
     fn rejects_traversal_and_separators() {
