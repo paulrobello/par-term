@@ -20,6 +20,7 @@ struct Window {
     settings: SettingsUI,
     time: f64,
     nodes: HashMap<NodeId, Node>,
+    live_config: Option<Config>,
 }
 
 impl Window {
@@ -31,6 +32,7 @@ impl Window {
             settings: SettingsUI::new_for_tests(config),
             time: 0.0,
             nodes: HashMap::new(),
+            live_config: None,
         };
         window.frame(Vec::new());
         window
@@ -46,9 +48,14 @@ impl Window {
             events,
             ..Default::default()
         };
+        self.live_config = None;
         let settings = &mut self.settings;
+        let live_config = &mut self.live_config;
         let mut output = self.ctx.run_ui(input, |ui| {
-            settings.show_as_panel(ui);
+            let (_, live, _, _) = settings.show_as_panel(ui);
+            if live.is_some() {
+                *live_config = live;
+            }
         });
         output.textures_delta.clear();
         if let Some(update) = output.platform_output.accesskit_update {
@@ -127,6 +134,28 @@ const SIDEBAR_RIGHT: f32 = 160.0;
 
 fn on_screen(rect: egui::Rect) -> bool {
     rect.max.y > 0.0 && rect.min.y < SCREEN.y
+}
+
+#[test]
+fn live_config_is_returned_only_on_the_control_edit_frame() {
+    let mut window = Window::new(Config::default());
+    let initial = window.settings.config.cursor.cursor_blink;
+    assert!(window.live_config.is_none());
+    window.frame(Vec::new());
+    assert!(window.live_config.is_none());
+
+    let (node, _) = window
+        .find("Cursor blink")
+        .into_iter()
+        .find(|(_, rect)| on_screen(*rect))
+        .expect("Cursor blink checkbox on the General page");
+    window.click(node);
+    let live = window.live_config.as_ref().expect("live checkbox edit");
+    assert_eq!(live.cursor.cursor_blink, !initial);
+    assert!(window.settings.has_unsaved_changes());
+
+    window.frame(Vec::new());
+    assert!(window.live_config.is_none());
 }
 
 #[test]

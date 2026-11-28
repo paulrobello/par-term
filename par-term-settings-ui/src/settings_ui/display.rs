@@ -367,7 +367,10 @@ impl SettingsUI {
             // or when Save, Revert, or Reset to Defaults replaced the
             // working config (the consumed pending signal). QA-023: an
             // unchanged frame used to return the full config every time,
-            // and the host re-applied it to every terminal window.
+            // and the host re-applied it to every terminal window. The
+            // settings window still renders every main-loop iteration
+            // (ARC-009 redraw territory); this gate is what keeps those
+            // idle frames from cloning the config and re-applying it.
             if changes_this_frame || std::mem::take(&mut self.live_update_pending) {
                 Some(self.config.clone())
             } else {
