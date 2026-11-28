@@ -13,6 +13,7 @@ use super::mux_transport::SEND_LOCK_BUSY;
 use crate::app::tmux_handler::tmux_state::{MuxJob, MuxJobResult, TmuxTransport};
 use crate::app::window_state::WindowState;
 use par_term_emu_core_rust::mux::MuxClient;
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 /// How long a daemon-driven wait may take before the test fails. Generous
@@ -21,6 +22,31 @@ use std::time::{Duration, Instant};
 /// while the local 10/10-at-load-400 benchmark passed), not for this
 /// machine.
 pub(crate) const DAEMON_DEADLINE: Duration = Duration::from_secs(180);
+
+/// The pane-identity env keys (`PAR_MUX_ENV`, `PAR_MUX_SOCKET`) are
+/// process-global, and the flow tests' helpers write them in parallel test
+/// threads. Production code reads them at attach-issue time, so a by-name
+/// attach issued inside a write window dials the foreign socket the window
+/// set instead of scanning its own directory — installs on the wrong
+/// daemon or fails against a dead one. Env-reading tests hold
+/// [`pane_env_read`] for their duration; every write window takes
+/// [`pane_env_write`] and queues behind them. No test holds the read guard
+/// while calling an env-writing helper (that nesting would deadlock), and
+/// both sides read the env only through production code, which takes no
+/// lock.
+static PANE_ENV_LOCK: RwLock<()> = RwLock::new(());
+
+/// Keep the pane-identity env stable for an env-reading test's duration.
+/// See [`PANE_ENV_LOCK`].
+pub(crate) fn pane_env_read() -> RwLockReadGuard<'static, ()> {
+    PANE_ENV_LOCK.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keep the pane-identity env exclusive for the span of a helper's write +
+/// restore. See [`PANE_ENV_LOCK`].
+pub(crate) fn pane_env_write() -> RwLockWriteGuard<'static, ()> {
+    PANE_ENV_LOCK.write().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Poll `cond` until it holds or [`DAEMON_DEADLINE`] passes; returns
 /// whether it held. Callers that dump state on failure assert on this.

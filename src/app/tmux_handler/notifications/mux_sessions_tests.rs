@@ -8,7 +8,7 @@
 //! at `par-mux-<name>.sock` paths the way `par-mux <name>` binds them.
 
 use super::mux::tests::{manners_state, register_daemon_shutdown};
-use super::mux_test_seams::{try_pump, wait_until};
+use super::mux_test_seams::{DAEMON_DEADLINE, pane_env_read, try_pump, wait_until};
 use crate::app::window_state::WindowState;
 use crate::session_picker_mux::{MuxPickerAction, MuxSessionRow};
 use par_term_emu_core_rust::mux::{MuxClient, MuxServer};
@@ -508,39 +508,70 @@ fn a_bound_attach_resolves_without_the_cache_and_never_creates() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Poll until a by-name attach installs, re-issuing `name` whenever an
+/// attempt settles without installing — pending cleared, no transport —
+/// which is the pipeline's own "this attempt is over and it did not win".
+/// The observable the loop waits for is the install itself.
+///
+/// Why not [`retried`]'s fixed windows: every round-trip of the inline
+/// attach sequence rides the core client's fixed 10s reply budget, and
+/// under full-suite concurrency whole attempts are lost routinely — an
+/// instrumented run measured three exhausted 30s windows in a row in the
+/// sibling workspaces test, so five attempts behind fixed 30s walls lose
+/// five-in-a-row often enough to fail the suite. A lost attempt is over the
+/// moment it settles; re-issuing then keeps trying instead of idling out a
+/// wall. [`DAEMON_DEADLINE`] bounds a hung pipeline, not a slow one: a
+/// genuinely broken by-name attach settles instantly forever, is
+/// re-issued every REISSUE_SPACING, and still fails at the deadline. The
+/// pane-env lock's read guard (mux_test_seams::PANE_ENV_LOCK) seals the
+/// issue-time env read from the flow tests' pane-env write windows.
+fn by_name_attach_installs(ws: &mut WindowState, name: &str) {
+    const REISSUE_SPACING: Duration = Duration::from_millis(250);
+    let deadline = Instant::now() + DAEMON_DEADLINE;
+    let mut next_issue = Instant::now();
+    loop {
+        if attached(ws).is_some() {
+            return;
+        }
+        ws.check_tmux_notifications();
+        if attached(ws).is_some() {
+            return;
+        }
+        if ws.tmux_state.mux_attach_pending.is_none() && Instant::now() >= next_issue {
+            ws.attach_mux_session_by_name(name);
+            next_issue = Instant::now() + REISSUE_SPACING;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "by-name attach of '{name}': not observed within {DAEMON_DEADLINE:?}; \
+                 last chip error: {:?}",
+                ws.tmux_state.mux_last_error
+            );
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// M15: `attach_mux_session_by_name` — the `--attach` / `mux_auto_attach`
 /// entry — finds a listed session through its daemon and creates an
 /// unknown one in its own.
 #[test]
 fn attach_by_name_finds_or_creates_without_a_profile() {
+    // The by-name attach reads the pane-identity env at issue time, so the
+    // flow tests' env-write windows must queue behind this test (see
+    // mux_test_seams::PANE_ENV_LOCK) instead of dialing a foreign socket.
+    let _pane_env = pane_env_read();
     let dir = socket_dir("byname");
     daemon(&dir, "default", &["listed"]);
     let mut ws = window_in(&dir);
-    // retried, not pump: the by-name attach's worker rides the client's
-    // fixed 10s reply budget, and under full-suite load one round-trip can
-    // blow it and settle the attempt without installing — waiting longer
-    // cannot recover that, re-issuing can (a pending attach makes the
-    // re-issue a no-op, so this is safe while an attempt is in flight).
-    ws.attach_mux_session_by_name("listed");
-    retried(
-        &mut ws,
-        "by-name attach",
-        |ws| ws.attach_mux_session_by_name("listed"),
-        |ws| attached(ws).is_some(),
-    );
+    by_name_attach_installs(&mut ws, "listed");
     assert_eq!(attached(&ws), Some(("default".into(), "listed".into())));
     assert!(!dir.join("par-mux-listed.sock").exists());
     ws.detach_mux_session();
 
     let mut ws = window_in(&dir);
     standby_daemon(&dir, "brand-new");
-    ws.attach_mux_session_by_name("brand-new");
-    retried(
-        &mut ws,
-        "by-name create",
-        |ws| ws.attach_mux_session_by_name("brand-new"),
-        |ws| attached(ws).is_some(),
-    );
+    by_name_attach_installs(&mut ws, "brand-new");
     assert_eq!(
         attached(&ws),
         Some(("brand-new".into(), "brand-new".into()))

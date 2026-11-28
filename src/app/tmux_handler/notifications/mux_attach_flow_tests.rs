@@ -10,7 +10,7 @@ use super::mux::tests::{
     socket_path, spawn_daemon,
 };
 use super::mux::*;
-use super::mux_test_seams::{DAEMON_DEADLINE, SettledSend, attach_until_installed};
+use super::mux_test_seams::{DAEMON_DEADLINE, SettledSend, attach_until_installed, pane_env_write};
 use crate::tmux::TmuxSync;
 use par_term_mux::{AttachOutcome, MuxSessionClient, VersionCheck, check_daemon_version};
 use par_term_tmux::SyncAction;
@@ -334,9 +334,13 @@ fn create_or_attach_rejects_names_the_wire_grammar_cannot_carry() {
 /// before — the agent_usage env-test containment: sole writer of these
 /// keys, restored before returning.
 fn with_pane_env<T>(socket: &Path, f: impl FnOnce() -> T) -> T {
+    // The write guard is what makes the sole-writer claim below true
+    // process-wide (see mux_test_seams::PANE_ENV_LOCK).
+    let _env_window = pane_env_write();
     let saved_env = std::env::var_os("PAR_MUX_ENV");
     let saved_socket = std::env::var_os("PAR_MUX_SOCKET");
-    // SAFETY: sole writer of both keys for the duration of `f`.
+    // SAFETY: sole writer of both keys for the duration of `f`, enforced
+    // by the held write guard.
     unsafe {
         std::env::set_var("PAR_MUX_ENV", "1");
         std::env::set_var("PAR_MUX_SOCKET", socket);
@@ -360,9 +364,13 @@ fn with_pane_env<T>(socket: &Path, f: impl FnOnce() -> T) -> T {
 /// any-pane case. The test process may itself run inside a mux pane,
 /// so absence cannot be assumed, only imposed.
 fn without_pane_env<T>(f: impl FnOnce() -> T) -> T {
+    // The write guard is what makes the sole-writer claim below true
+    // process-wide (see mux_test_seams::PANE_ENV_LOCK).
+    let _env_window = pane_env_write();
     let saved_env = std::env::var_os("PAR_MUX_ENV");
     let saved_socket = std::env::var_os("PAR_MUX_SOCKET");
-    // SAFETY: sole writer of both keys for the duration of `f`.
+    // SAFETY: sole writer of both keys for the duration of `f`, enforced
+    // by the held write guard.
     unsafe {
         std::env::remove_var("PAR_MUX_ENV");
         std::env::remove_var("PAR_MUX_SOCKET");
@@ -723,9 +731,13 @@ fn a_pinned_active_tab_keeps_its_profile_on_mux_attach() {
 /// run `f` with it pointed at `socket` and `PAR_MUX_ENV` absent (the
 /// test process may itself live in a pane), restoring both after.
 fn with_socket_env_only<T>(socket: &Path, f: impl FnOnce() -> T) -> T {
+    // The write guard is what makes the sole-writer claim below true
+    // process-wide (see mux_test_seams::PANE_ENV_LOCK).
+    let _env_window = pane_env_write();
     let saved_env = std::env::var_os("PAR_MUX_ENV");
     let saved_socket = std::env::var_os("PAR_MUX_SOCKET");
-    // SAFETY: sole writer of both keys for the duration of `f`.
+    // SAFETY: sole writer of both keys for the duration of `f`, enforced
+    // by the held write guard.
     unsafe {
         std::env::remove_var("PAR_MUX_ENV");
         std::env::set_var("PAR_MUX_SOCKET", socket);
