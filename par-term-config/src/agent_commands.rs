@@ -162,7 +162,7 @@ pub fn load_command_file(path: &Path) -> Result<AgentCommandFile> {
     }
 
     let file: AgentCommandFile =
-        serde_yaml_ng::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
+        crate::yaml::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
 
     validate_command(&file, stem)?;
     Ok(file)
@@ -242,7 +242,7 @@ pub fn load_all_commands(dir: &Path) -> Vec<LoadedCommand> {
 
 /// Serialize a command file to YAML bytes.
 pub fn command_to_yaml(file: &AgentCommandFile) -> Result<Vec<u8>> {
-    let s = serde_yaml_ng::to_string(file).context("serializing command file")?;
+    let s = crate::yaml::to_string(file).context("serializing command file")?;
     let mut bytes = s.into_bytes();
     if bytes.last() != Some(&b'\n') {
         bytes.push(b'\n');
@@ -319,7 +319,7 @@ pub fn update_command_yaml_as_user(id: &str, yaml: &str, dir: &Path) -> Result<P
     let path = dir.join(format!("{id}.yaml"));
     let existing = load_command_file(&path)?;
     let mut edited: AgentCommandFile =
-        serde_yaml_ng::from_str(yaml).context("parsing edited command")?;
+        crate::yaml::from_str(yaml).context("parsing edited command")?;
     if edited.id() != id {
         bail!(
             "the command id cannot change (was {id:?}, now {:?})",
@@ -399,7 +399,7 @@ mod tests {
             "created_by: agent\nsource_agent: claude-code\naction:\n  type: shell_command\n  \
              id: {id}\n  title: Test\n  command: echo\n  args: [\"hi\"]\n"
         );
-        serde_yaml_ng::from_str(&yaml).unwrap()
+        crate::yaml::from_str(&yaml).unwrap()
     }
 
     fn macro_file(id: &str) -> AgentCommandFile {
@@ -407,7 +407,7 @@ mod tests {
             "created_by: user\naction:\n  type: insert_text\n  id: {id}\n  title: Greet\n  \
              text: hello\n"
         );
-        serde_yaml_ng::from_str(&yaml).unwrap()
+        crate::yaml::from_str(&yaml).unwrap()
     }
 
     #[test]
@@ -417,7 +417,7 @@ mod tests {
         assert!(f.is_script());
         assert!(f.source_agent.as_deref() == Some("claude-code"));
         let bytes = command_to_yaml(&f).unwrap();
-        let back: AgentCommandFile = serde_yaml_ng::from_slice(&bytes).unwrap();
+        let back: AgentCommandFile = crate::yaml::from_slice(&bytes).unwrap();
         assert_eq!(back, f);
     }
 

@@ -101,7 +101,7 @@ impl WindowManager {
     /// echo guard, so this write's watcher event is not mistaken for an
     /// outside edit (SS10, ARC-022).
     fn write_config(&mut self, config: &Config) -> Result<(), String> {
-        let yaml = serde_yaml_ng::to_string(config).map_err(|e| format!("{e:#}"))?;
+        let yaml = par_term_config::yaml::to_string(config).map_err(|e| format!("{e:#}"))?;
         par_term_config::atomic_save::save_string_atomic(&Config::config_path(), &yaml)
             .map_err(|e| format!("{e:#}"))?;
         par_term_config::watcher::record_own_write(&yaml);

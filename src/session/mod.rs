@@ -104,8 +104,8 @@ mod pane_title_persistence_tests {
             cwd: Some("/tmp".to_string()),
             user_title: Some("build box".to_string()),
         };
-        let yaml = serde_yaml_ng::to_string(&leaf).expect("serialize");
-        let back: SessionPaneNode = serde_yaml_ng::from_str(&yaml).expect("deserialize");
+        let yaml = par_term_config::yaml::to_string(&leaf).expect("serialize");
+        let back: SessionPaneNode = par_term_config::yaml::from_str(&yaml).expect("deserialize");
         let SessionPaneNode::Leaf { cwd, user_title } = back else {
             panic!("round-trip must stay a leaf")
         };
@@ -127,13 +127,13 @@ mod pane_title_persistence_tests {
             cwd: Some("/tmp".to_string()),
             user_title: None,
         };
-        let old_yaml = serde_yaml_ng::to_string(&untitled).expect("serialize untitled");
+        let old_yaml = par_term_config::yaml::to_string(&untitled).expect("serialize untitled");
         assert!(
             !old_yaml.contains("user_title"),
             "an absent title is not written: {old_yaml}"
         );
         let parsed: SessionPaneNode =
-            serde_yaml_ng::from_str(&old_yaml).expect("old-format leaf loads");
+            par_term_config::yaml::from_str(&old_yaml).expect("old-format leaf loads");
         let SessionPaneNode::Leaf { cwd, user_title } = parsed else {
             panic!("old-format parse must stay a leaf")
         };

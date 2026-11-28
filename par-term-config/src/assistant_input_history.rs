@@ -97,7 +97,7 @@ fn load_assistant_input_history_from_path(path: &Path) -> Result<Vec<String>, St
         return Ok(Vec::new());
     }
 
-    let file: AssistantInputHistoryFile = serde_yaml_ng::from_str(&contents)
+    let file: AssistantInputHistoryFile = crate::yaml::from_str(&contents)
         .map_err(|error| format!("parse assistant input history {}: {error}", path.display()))?;
     Ok(normalize_assistant_input_history(file.entries))
 }

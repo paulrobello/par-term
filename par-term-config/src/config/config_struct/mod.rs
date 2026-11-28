@@ -751,7 +751,7 @@ mod new_tab_position_config_tests {
     #[test]
     fn new_tab_position_deserializes_from_yaml() {
         let yaml = "new_tab_position: after_active";
-        let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+        let config: Config = crate::yaml::from_str(yaml).unwrap();
         assert_eq!(config.tabs.new_tab_position, NewTabPosition::AfterActive);
     }
 
@@ -759,7 +759,7 @@ mod new_tab_position_config_tests {
     fn config_without_new_tab_position_deserializes_to_default() {
         // Existing configs that don't have this field must deserialize cleanly — zero migration.
         let yaml = "tab_inherit_cwd: true";
-        let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+        let config: Config = crate::yaml::from_str(yaml).unwrap();
         assert_eq!(config.tabs.new_tab_position, NewTabPosition::End);
     }
 }

@@ -30,7 +30,7 @@
 //! position) cannot make a passing test fail.
 
 use par_term_config::Config;
-use serde_yaml_ng::Value;
+use par_term_config::yaml::Value;
 use std::collections::BTreeMap;
 
 /// Serialise a `Config` into a key-sorted top-level map.
@@ -38,7 +38,7 @@ use std::collections::BTreeMap;
 /// Sorting is what makes the comparison immune to field reordering; a raw
 /// string diff of the YAML would fail on every move even when nothing changed.
 fn as_map(config: &Config) -> BTreeMap<String, Value> {
-    let value = serde_yaml_ng::to_value(config).expect("Config serialises");
+    let value = par_term_config::yaml::to_value(config).expect("Config serialises");
     let Value::Mapping(mapping) = value else {
         panic!("Config must serialise as a mapping, got {value:?}");
     };
@@ -52,7 +52,8 @@ fn as_map(config: &Config) -> BTreeMap<String, Value> {
 }
 
 fn parse(yaml: &str) -> Config {
-    serde_yaml_ng::from_str(yaml).unwrap_or_else(|e| panic!("config must load: {e}\n---\n{yaml}"))
+    par_term_config::yaml::from_str(yaml)
+        .unwrap_or_else(|e| panic!("config must load: {e}\n---\n{yaml}"))
 }
 
 /// Floor on the number of top-level keys a default `Config` serialises to.
@@ -566,7 +567,7 @@ collapsed_settings_sections: ["appearance"]
 #[test]
 fn populated_config_round_trips_unchanged() {
     let first = parse(POPULATED_CONFIG);
-    let serialized = serde_yaml_ng::to_string(&first).expect("Config serialises");
+    let serialized = par_term_config::yaml::to_string(&first).expect("Config serialises");
     let second = parse(&serialized);
 
     assert_eq!(
@@ -687,7 +688,7 @@ fn legacy_key_spellings_still_load() {
 fn removed_keys_are_ignored() {
     let c = parse("archive_on_close: false\nauto_log_sessions: true\n");
     assert!(c.session_log.auto_log_sessions);
-    let serialized = serde_yaml_ng::to_string(&c).expect("Config serialises");
+    let serialized = par_term_config::yaml::to_string(&c).expect("Config serialises");
     assert!(
         !serialized.contains("archive_on_close"),
         "a removed key must not be written back"
@@ -802,8 +803,8 @@ plugins:
         Some(par_term_config::status_bar::StatusBarSection::Right)
     );
 
-    let out = serde_yaml_ng::to_string(&cfg).expect("Config serialises");
-    let back: Config = serde_yaml_ng::from_str(&out).expect("Config re-parses");
+    let out = par_term_config::yaml::to_string(&cfg).expect("Config serialises");
+    let back: Config = par_term_config::yaml::from_str(&out).expect("Config re-parses");
     assert_eq!(back.automation.plugins.len(), 1);
     let plugin = &back.automation.plugins[0];
     assert_eq!(plugin.id, "com.example.clock");

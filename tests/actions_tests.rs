@@ -112,10 +112,10 @@ fn test_action_serialization() {
     };
 
     // Serialize
-    let yaml = serde_yaml_ng::to_string(&action).unwrap();
+    let yaml = par_term_config::yaml::to_string(&action).unwrap();
 
     // Deserialize
-    let deserialized: CustomActionConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+    let deserialized: CustomActionConfig = par_term_config::yaml::from_str(&yaml).unwrap();
 
     assert_eq!(deserialized.id(), action.id());
     assert_eq!(deserialized.title(), action.title());
@@ -169,10 +169,10 @@ fn test_action_types_serialization_roundtrip() {
 
     for action in actions {
         // Serialize
-        let yaml = serde_yaml_ng::to_string(&action).unwrap();
+        let yaml = par_term_config::yaml::to_string(&action).unwrap();
 
         // Deserialize
-        let deserialized: CustomActionConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+        let deserialized: CustomActionConfig = par_term_config::yaml::from_str(&yaml).unwrap();
 
         assert_eq!(deserialized.id(), action.id());
         assert_eq!(deserialized.title(), action.title());
@@ -192,7 +192,7 @@ title: Open Shell
 keybinding_enabled: true
 "#;
 
-    let action: CustomActionConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let action: CustomActionConfig = par_term_config::yaml::from_str(yaml).unwrap();
     match action {
         CustomActionConfig::NewTab { command, .. } => assert_eq!(command, None),
         other => panic!("expected NewTab, got {:?}", other),
@@ -250,11 +250,11 @@ fn test_action_keybinding_serialization_roundtrip() {
     };
 
     // Serialize
-    let yaml = serde_yaml_ng::to_string(&action).unwrap();
+    let yaml = par_term_config::yaml::to_string(&action).unwrap();
     assert!(yaml.contains("keybinding"));
 
     // Deserialize
-    let deserialized: CustomActionConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+    let deserialized: CustomActionConfig = par_term_config::yaml::from_str(&yaml).unwrap();
     assert_eq!(deserialized.keybinding(), Some("Ctrl+Shift+T"));
     assert_eq!(deserialized.prefix_char(), Some('T'));
     assert_eq!(deserialized.normalized_prefix_char(), Some('t'));
@@ -594,12 +594,12 @@ fn test_config_persistence_actions() {
 
     // Save config
     let config_path = config_dir.join("config.yaml");
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     fs::write(&config_path, yaml).unwrap();
 
     // Load config
     let loaded_yaml = fs::read_to_string(&config_path).unwrap();
-    let loaded_config: Config = serde_yaml_ng::from_str(&loaded_yaml).unwrap();
+    let loaded_config: Config = par_term_config::yaml::from_str(&loaded_yaml).unwrap();
 
     assert_eq!(loaded_config.actions.len(), 1);
     assert_eq!(loaded_config.actions[0].id(), "test");

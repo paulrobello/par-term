@@ -121,8 +121,8 @@ mod tests {
             UnicodeVersion::Auto,
         ];
         for v in &versions {
-            let yaml = serde_yaml_ng::to_string(v).unwrap();
-            let back: UnicodeVersion = serde_yaml_ng::from_str(&yaml).unwrap();
+            let yaml = crate::yaml::to_string(v).unwrap();
+            let back: UnicodeVersion = crate::yaml::from_str(&yaml).unwrap();
             assert_eq!(*v, back, "roundtrip failed for {:?}", v);
         }
     }
@@ -130,8 +130,8 @@ mod tests {
     #[test]
     fn ambiguous_width_serde_roundtrip() {
         for w in &[AmbiguousWidth::Narrow, AmbiguousWidth::Wide] {
-            let yaml = serde_yaml_ng::to_string(w).unwrap();
-            let back: AmbiguousWidth = serde_yaml_ng::from_str(&yaml).unwrap();
+            let yaml = crate::yaml::to_string(w).unwrap();
+            let back: AmbiguousWidth = crate::yaml::from_str(&yaml).unwrap();
             assert_eq!(*w, back);
         }
     }
@@ -146,8 +146,8 @@ mod tests {
             NormalizationForm::NFKD,
         ];
         for f in &forms {
-            let yaml = serde_yaml_ng::to_string(f).unwrap();
-            let back: NormalizationForm = serde_yaml_ng::from_str(&yaml).unwrap();
+            let yaml = crate::yaml::to_string(f).unwrap();
+            let back: NormalizationForm = crate::yaml::from_str(&yaml).unwrap();
             assert_eq!(*f, back, "roundtrip failed for {:?}", f);
         }
     }

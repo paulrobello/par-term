@@ -30,7 +30,10 @@ use std::collections::HashSet;
 /// `PartialEq`; a serialization failure counts as a difference.
 fn profiles_equal(a: &[Profile], b: &[Profile]) -> bool {
     a.len() == b.len()
-        && match (serde_yaml_ng::to_value(a), serde_yaml_ng::to_value(b)) {
+        && match (
+            par_term_config::yaml::to_value(a),
+            par_term_config::yaml::to_value(b),
+        ) {
             (Ok(a), Ok(b)) => a == b,
             _ => false,
         }

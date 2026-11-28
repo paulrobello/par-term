@@ -251,7 +251,7 @@ fn claim(latch: &AtomicBool) -> bool {
 /// runs inside the hook. Call only from a point where no par-term structure is
 /// mid-update.
 pub fn publish(state: &SessionState) {
-    let yaml = match serde_yaml_ng::to_string(state) {
+    let yaml = match par_term_config::yaml::to_string(state) {
         Ok(yaml) => yaml,
         Err(e) => {
             // Keep the previous snapshot: a stale one beats none.
@@ -568,7 +568,7 @@ mod tests {
         let path = temp.path().join(CRASH_SESSION_FILE);
 
         let state = sample_session("/home/user/project");
-        let yaml = serde_yaml_ng::to_string(&state).expect("serialize");
+        let yaml = par_term_config::yaml::to_string(&state).expect("serialize");
 
         assert_eq!(write_crash_session(&path, &yaml), SaveOutcome::Saved);
         assert!(path.exists());
@@ -593,7 +593,7 @@ mod tests {
 
         let temp = tempdir().expect("tempdir");
         let path = temp.path().join(CRASH_SESSION_FILE);
-        let yaml = serde_yaml_ng::to_string(&sample_session("/tmp")).expect("serialize");
+        let yaml = par_term_config::yaml::to_string(&sample_session("/tmp")).expect("serialize");
 
         assert_eq!(write_crash_session(&path, &yaml), SaveOutcome::Saved);
 
@@ -624,7 +624,8 @@ mod tests {
     fn take_consumes_the_crash_file() {
         let temp = tempdir().expect("tempdir");
         let path = temp.path().join(CRASH_SESSION_FILE);
-        let yaml = serde_yaml_ng::to_string(&sample_session("/home/user/x")).expect("serialize");
+        let yaml =
+            par_term_config::yaml::to_string(&sample_session("/home/user/x")).expect("serialize");
         write_crash_session(&path, &yaml);
 
         let taken = take_crash_session_from(&path).expect("crash session");

@@ -40,7 +40,7 @@ fn test_config_with_title() {
 #[test]
 fn test_config_yaml_serialization() {
     let config = Config::default();
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("cols: 80"));
     assert!(yaml.contains("rows: 24"));
     assert!(yaml.contains("font_size: 13.0"));
@@ -60,7 +60,7 @@ auto_copy_selection: true
 middle_click_paste: false
 screenshot_format: "svg"
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.cols, 100);
     assert_eq!(config.rows, 30);
     assert_eq!(config.font_size, 16.0);
@@ -90,7 +90,7 @@ keybindings:
     action: "toggle_prettifier"
 "#;
 
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.cols, 100);
     assert_eq!(config.keybindings.len(), 1);
     assert_eq!(config.keybindings[0].action, "toggle_prettifier");
@@ -103,7 +103,7 @@ fn test_config_partial_yaml() {
 cols: 100
 font_size: 16.0
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.cols, 100);
     assert_eq!(config.rows, 24); // default
     assert_eq!(config.font_size, 16.0);
@@ -142,7 +142,7 @@ pause_shaders_on_blur: false
 pause_refresh_on_blur: true
 unfocused_fps: 5
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(!config.power.pause_shaders_on_blur);
     assert!(config.power.pause_refresh_on_blur);
     assert_eq!(config.power.unfocused_fps, 5);
@@ -156,7 +156,7 @@ initial_text_delay_ms: 250
 initial_text_send_newline: false
 "#;
 
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.shell.initial_text, "ssh server");
     assert_eq!(config.shell.initial_text_delay_ms, 250);
     assert!(!config.shell.initial_text_send_newline);
@@ -174,7 +174,7 @@ fn test_config_initial_text_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("initial_text: echo ready"));
     assert!(yaml.contains("initial_text_delay_ms: 10"));
     assert!(yaml.contains("initial_text_send_newline: false"));
@@ -192,7 +192,7 @@ fn test_config_power_saving_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("pause_shaders_on_blur: false"));
     assert!(yaml.contains("pause_refresh_on_blur: true"));
     assert!(yaml.contains("unfocused_fps: 15"));
@@ -233,7 +233,7 @@ tab_bell_indicator: [255, 180, 80]
 tab_close_button: [130, 130, 130]
 tab_close_button_hover: [255, 80, 80]
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.tab_colors.tab_bar_background, [30, 30, 30]);
     assert_eq!(config.tab_colors.tab_active_background, [80, 80, 80]);
     assert_eq!(config.tab_colors.tab_inactive_background, [35, 35, 35]);
@@ -258,7 +258,7 @@ fn test_config_tab_bar_color_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("tab_bar_background:"));
     assert!(yaml.contains("- 50"));
     assert!(yaml.contains("tab_active_indicator:"));
@@ -273,7 +273,7 @@ fn test_config_tab_bar_color_partial_yaml() {
 tab_bar_background: [25, 25, 25]
 tab_active_text: [200, 200, 200]
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.tab_colors.tab_bar_background, [25, 25, 25]);
     assert_eq!(config.tab_colors.tab_active_text, [200, 200, 200]);
     // Other fields should have defaults
@@ -297,7 +297,7 @@ fn test_config_inactive_tab_dimming_yaml_deserialization() {
 dim_inactive_tabs: false
 inactive_tab_opacity: 0.8
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(!config.tab_colors.dim_inactive_tabs);
     assert!((config.tab_colors.inactive_tab_opacity - 0.8).abs() < f32::EPSILON);
 }
@@ -313,7 +313,7 @@ fn test_config_inactive_tab_dimming_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("dim_inactive_tabs: false"));
     assert!(yaml.contains("inactive_tab_opacity: 0.5"));
 }
@@ -324,7 +324,7 @@ fn test_config_inactive_tab_dimming_partial_yaml() {
     let yaml = r#"
 dim_inactive_tabs: true
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.tab_colors.dim_inactive_tabs);
     // Default opacity should be used
     assert!((config.tab_colors.inactive_tab_opacity - 0.6).abs() < f32::EPSILON);
@@ -336,19 +336,19 @@ fn test_config_inactive_tab_opacity_bounds() {
     let yaml = r#"
 inactive_tab_opacity: 0.0
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!((config.tab_colors.inactive_tab_opacity).abs() < f32::EPSILON);
 
     let yaml = r#"
 inactive_tab_opacity: 1.0
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!((config.tab_colors.inactive_tab_opacity - 1.0).abs() < f32::EPSILON);
 
     let yaml = r#"
 inactive_tab_opacity: 0.3
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!((config.tab_colors.inactive_tab_opacity - 0.3).abs() < f32::EPSILON);
 }
 
@@ -392,7 +392,7 @@ cursor_shadow_blur: 5.0
 cursor_boost: 0.5
 cursor_boost_color: [255, 200, 100]
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.cursor.unfocused_cursor_style,
         UnfocusedCursorStyle::Hidden
@@ -412,7 +412,7 @@ cursor_boost_color: [255, 200, 100]
 fn test_config_unfocused_cursor_style_variants() {
     // Test hollow variant
     let yaml = r#"unfocused_cursor_style: hollow"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.cursor.unfocused_cursor_style,
         UnfocusedCursorStyle::Hollow
@@ -420,7 +420,7 @@ fn test_config_unfocused_cursor_style_variants() {
 
     // Test same variant
     let yaml = r#"unfocused_cursor_style: same"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.cursor.unfocused_cursor_style,
         UnfocusedCursorStyle::Same
@@ -428,7 +428,7 @@ fn test_config_unfocused_cursor_style_variants() {
 
     // Test hidden variant
     let yaml = r#"unfocused_cursor_style: hidden"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.cursor.unfocused_cursor_style,
         UnfocusedCursorStyle::Hidden
@@ -450,7 +450,7 @@ fn test_config_cursor_enhancement_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("unfocused_cursor_style: same"));
     assert!(yaml.contains("cursor_guide_enabled: true"));
     assert!(yaml.contains("cursor_shadow_enabled: true"));
@@ -464,7 +464,7 @@ fn test_config_cursor_enhancement_partial_yaml() {
 cursor_guide_enabled: true
 cursor_boost: 0.3
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.cursor.cursor_guide_enabled);
     assert!((config.cursor.cursor_boost - 0.3).abs() < f32::EPSILON);
     // Other fields should have defaults
@@ -492,7 +492,7 @@ fn test_config_answerback_string_yaml_deserialization() {
     let yaml = r#"
 answerback_string: "par-term"
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.shell.answerback_string, "par-term");
 }
 
@@ -506,7 +506,7 @@ fn test_config_answerback_string_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("answerback_string: vt100"));
 }
 
@@ -516,7 +516,7 @@ fn test_config_answerback_string_empty_by_default_yaml() {
     let yaml = r#"
 answerback_string: ""
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.shell.answerback_string.is_empty());
 }
 
@@ -526,7 +526,7 @@ fn test_config_answerback_string_partial_yaml() {
     let yaml = r#"
 cols: 120
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     // Answerback should use default (empty)
     assert!(config.shell.answerback_string.is_empty());
     assert_eq!(config.cols, 120);
@@ -554,7 +554,7 @@ option_click_moves_cursor: false
 focus_follows_mouse: true
 report_horizontal_scroll: false
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(!config.mouse.option_click_moves_cursor);
     assert!(config.mouse.focus_follows_mouse);
     assert!(!config.mouse.report_horizontal_scroll);
@@ -573,7 +573,7 @@ fn test_config_advanced_mouse_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("option_click_moves_cursor: false"));
     assert!(yaml.contains("focus_follows_mouse: true"));
     assert!(yaml.contains("report_horizontal_scroll: false"));
@@ -585,7 +585,7 @@ fn test_config_advanced_mouse_partial_yaml() {
     let yaml = r#"
 focus_follows_mouse: true
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.mouse.focus_follows_mouse);
     // Other fields should have defaults
     assert!(config.mouse.option_click_moves_cursor);

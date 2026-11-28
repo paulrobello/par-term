@@ -102,7 +102,7 @@ pub fn lint_shader_source(source: &str) -> ShaderLintReport {
         }
         MetadataYaml::Present(yaml) => {
             report.metadata_present = true;
-            match serde_yaml_ng::from_str::<par_term_config::ShaderMetadata>(yaml) {
+            match par_term_config::yaml::from_str::<par_term_config::ShaderMetadata>(yaml) {
                 Ok(metadata) => Some(metadata),
                 Err(error) => {
                     report.push(

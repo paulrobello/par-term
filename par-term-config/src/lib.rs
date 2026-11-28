@@ -56,6 +56,7 @@ mod types;
 pub mod url_policy;
 #[cfg(feature = "watcher")]
 pub mod watcher;
+pub mod yaml;
 
 // ---------------------------------------------------------------------------
 // Domain-organized prelude sub-modules for discoverability.

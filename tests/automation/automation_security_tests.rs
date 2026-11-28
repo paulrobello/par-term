@@ -18,7 +18,7 @@ actions:
     command: echo
     args: ["hello"]
 "#;
-    let trigger: TriggerConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let trigger: TriggerConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(
         trigger.prompt_before_run,
         "prompt_before_run should default to true for safety"
@@ -36,7 +36,7 @@ actions:
     command: echo
     args: ["hello"]
 "#;
-    let trigger: TriggerConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let trigger: TriggerConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(
         !trigger.prompt_before_run,
         "prompt_before_run should be false when explicitly set"
@@ -58,8 +58,8 @@ fn test_prompt_before_run_roundtrip() {
         allowed_commands: vec![],
     };
 
-    let yaml = serde_yaml_ng::to_string(&trigger).unwrap();
-    let deserialized: TriggerConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+    let yaml = par_term_config::yaml::to_string(&trigger).unwrap();
+    let deserialized: TriggerConfig = par_term_config::yaml::from_str(&yaml).unwrap();
     assert_eq!(trigger, deserialized);
     assert!(!deserialized.prompt_before_run);
 }
@@ -77,7 +77,7 @@ actions:
     command: echo
     args: ["hello"]
 "#;
-    let trigger: TriggerConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let trigger: TriggerConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(
         !trigger.prompt_before_run,
         "require_user_action alias should deserialize to prompt_before_run=false"
@@ -300,7 +300,7 @@ actions:
     command: notify-send
     args: ["Error detected"]
 "#;
-    let trigger: TriggerConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let trigger: TriggerConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(
         trigger.prompt_before_run,
         "Existing configs without prompt_before_run should get the safe default (true)"

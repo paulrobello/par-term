@@ -25,7 +25,10 @@ use super::SettingsUI;
 /// field. A serialization failure counts as a difference so callers err on
 /// the side of prompting instead of silently dropping an edit.
 pub fn configs_equal(a: &Config, b: &Config) -> bool {
-    match (serde_yaml_ng::to_value(a), serde_yaml_ng::to_value(b)) {
+    match (
+        par_term_config::yaml::to_value(a),
+        par_term_config::yaml::to_value(b),
+    ) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }

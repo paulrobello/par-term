@@ -31,27 +31,27 @@ fn test_config_window_management_defaults() {
 fn test_config_window_type_variants() {
     // Test all window type variants
     let yaml = r#"window_type: normal"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.placement.window_type, WindowType::Normal);
 
     let yaml = r#"window_type: fullscreen"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.placement.window_type, WindowType::Fullscreen);
 
     let yaml = r#"window_type: edge_top"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.placement.window_type, WindowType::EdgeTop);
 
     let yaml = r#"window_type: edge_bottom"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.placement.window_type, WindowType::EdgeBottom);
 
     let yaml = r#"window_type: edge_left"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.placement.window_type, WindowType::EdgeLeft);
 
     let yaml = r#"window_type: edge_right"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.placement.window_type, WindowType::EdgeRight);
 }
 
@@ -73,7 +73,7 @@ target_monitor: 1
 lock_window_size: true
 show_window_number: true
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.placement.window_type, WindowType::EdgeTop);
     assert_eq!(config.placement.target_monitor, Some(1));
     assert!(config.placement.lock_window_size);
@@ -93,7 +93,7 @@ fn test_config_window_management_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("window_type: fullscreen"));
     assert!(yaml.contains("target_monitor: 2"));
     assert!(yaml.contains("lock_window_size: true"));
@@ -106,7 +106,7 @@ fn test_config_window_management_partial_yaml() {
     let yaml = r#"
 lock_window_size: true
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.placement.lock_window_size);
     // Other fields should have defaults
     assert_eq!(config.placement.window_type, WindowType::Normal);
@@ -120,7 +120,7 @@ fn test_config_target_monitor_none_yaml() {
     let yaml = r#"
 target_monitor: null
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.placement.target_monitor.is_none());
 }
 
@@ -135,7 +135,7 @@ fn test_config_target_space_yaml_deserialization() {
     let yaml = r#"
 target_space: 3
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.placement.target_space, Some(3));
 }
 
@@ -144,7 +144,7 @@ fn test_config_target_space_null_yaml() {
     let yaml = r#"
 target_space: null
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.placement.target_space.is_none());
 }
 
@@ -158,7 +158,7 @@ fn test_config_target_space_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("target_space: 5"));
 }
 
@@ -168,7 +168,7 @@ fn test_config_target_space_missing_defaults_to_none() {
     let yaml = r#"
 font_size: 14.0
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.placement.target_space.is_none());
 }
 
@@ -250,7 +250,7 @@ auto_log_sessions: true
 session_log_format: plain
 session_log_directory: "/tmp/test-logs"
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.session_log.auto_log_sessions);
     assert_eq!(
         config.session_log.session_log_format,
@@ -271,7 +271,7 @@ fn test_session_logging_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("auto_log_sessions: true"));
     assert!(yaml.contains("session_log_format: html"));
     assert!(yaml.contains("session_log_directory: /var/log/terminal"));
@@ -281,21 +281,21 @@ fn test_session_logging_yaml_serialization() {
 fn test_session_log_format_yaml_variants() {
     // Test all format variants
     let yaml = r#"session_log_format: plain"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.session_log.session_log_format,
         SessionLogFormat::Plain
     );
 
     let yaml = r#"session_log_format: html"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.session_log.session_log_format,
         SessionLogFormat::Html
     );
 
     let yaml = r#"session_log_format: asciicast"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.session_log.session_log_format,
         SessionLogFormat::Asciicast
@@ -308,7 +308,7 @@ fn test_session_logging_partial_yaml() {
     let yaml = r#"
 auto_log_sessions: true
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.session_log.auto_log_sessions);
     // Other fields should have defaults
     assert_eq!(
@@ -343,7 +343,7 @@ fn test_startup_directory_mode_defaults() {
 fn test_startup_directory_mode_yaml_parsing() {
     // Test home mode
     let yaml = r#"startup_directory_mode: home"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.shell.startup_directory_mode,
         StartupDirectoryMode::Home
@@ -351,7 +351,7 @@ fn test_startup_directory_mode_yaml_parsing() {
 
     // Test previous mode
     let yaml = r#"startup_directory_mode: previous"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.shell.startup_directory_mode,
         StartupDirectoryMode::Previous
@@ -359,7 +359,7 @@ fn test_startup_directory_mode_yaml_parsing() {
 
     // Test custom mode
     let yaml = r#"startup_directory_mode: custom"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.shell.startup_directory_mode,
         StartupDirectoryMode::Custom
@@ -372,7 +372,7 @@ fn test_startup_directory_custom_path() {
 startup_directory_mode: custom
 startup_directory: "/tmp/test-dir"
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         config.shell.startup_directory_mode,
         StartupDirectoryMode::Custom
@@ -424,7 +424,7 @@ fn test_get_effective_startup_directory_custom_mode_nonexistent() {
 startup_directory_mode: custom
 startup_directory: "/nonexistent/path/that/does/not/exist"
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     // Should fall back to home directory when custom path doesn't exist
     let effective_dir = config.get_effective_startup_directory();
     assert!(
@@ -444,7 +444,7 @@ fn test_get_effective_startup_directory_previous_mode_nonexistent() {
 startup_directory_mode: previous
 last_working_directory: "/nonexistent/path/that/does/not/exist"
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     // Should fall back to home directory when previous path doesn't exist
     let effective_dir = config.get_effective_startup_directory();
     assert!(
@@ -464,7 +464,7 @@ fn test_get_effective_startup_directory_custom_mode_with_tilde() {
 startup_directory_mode: custom
 startup_directory: "~"
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     // Tilde should expand to home directory
     let effective_dir = config.get_effective_startup_directory();
     assert!(
@@ -515,7 +515,7 @@ fn test_startup_directory_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("startup_directory_mode: custom"));
     assert!(yaml.contains("startup_directory: ~/Projects"));
 }

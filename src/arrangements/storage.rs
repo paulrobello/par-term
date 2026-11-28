@@ -46,7 +46,7 @@ pub fn load_arrangements_from(path: PathBuf) -> Result<ArrangementManager> {
         return Ok(ArrangementManager::new());
     }
 
-    let arrangements: Vec<WindowArrangement> = serde_yaml_ng::from_str(&contents)
+    let arrangements: Vec<WindowArrangement> = par_term_config::yaml::from_str(&contents)
         .with_context(|| format!("Failed to parse arrangements from {:?}", path))?;
 
     crate::debug_info!(

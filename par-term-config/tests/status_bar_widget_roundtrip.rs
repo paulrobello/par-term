@@ -43,7 +43,7 @@ fn custom_widget_roundtrips_through_config_yaml() {
         },
     ];
 
-    let yaml = serde_yaml_ng::to_string(&cfg).expect("serialize Config");
+    let yaml = par_term_config::yaml::to_string(&cfg).expect("serialize Config");
     let widget_yaml: String = yaml
         .lines()
         .skip_while(|l| !l.starts_with("status_bar_widgets"))
@@ -54,7 +54,7 @@ fn custom_widget_roundtrips_through_config_yaml() {
         .join("\n");
     eprintln!("--- serialized status_bar_widgets ---\n{widget_yaml}");
 
-    let back: Config = serde_yaml_ng::from_str(&yaml).expect("deserialize Config");
+    let back: Config = par_term_config::yaml::from_str(&yaml).expect("deserialize Config");
     assert_eq!(
         back.status_bar.status_bar_widgets, cfg.status_bar.status_bar_widgets,
         "Custom widget did not round-trip through config.yaml"
@@ -72,8 +72,8 @@ fn plugin_widget_roundtrips_through_config_yaml() {
         format: None,
     }];
 
-    let yaml = serde_yaml_ng::to_string(&cfg).expect("serialize Config");
-    let back: Config = serde_yaml_ng::from_str(&yaml).expect("deserialize Config");
+    let yaml = par_term_config::yaml::to_string(&cfg).expect("serialize Config");
+    let back: Config = par_term_config::yaml::from_str(&yaml).expect("deserialize Config");
     assert_eq!(
         back.status_bar.status_bar_widgets, cfg.status_bar.status_bar_widgets,
         "plugin widget did not round-trip through config.yaml"

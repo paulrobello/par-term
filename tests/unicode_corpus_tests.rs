@@ -796,7 +796,7 @@ fn shader_color_hex_rejects_non_ascii_instead_of_slicing_mid_character() {
     // or a shared `.glsl` metadata block actually deserializes through.
     for bad in ["#1é234", "#é23456", "#12345é", "#日本語", "#🎉🎉"] {
         let yaml = format!("{bad:?}");
-        let parsed = serde_yaml_ng::from_str::<ShaderUniformValue>(&yaml);
+        let parsed = par_term_config::yaml::from_str::<ShaderUniformValue>(&yaml);
         assert!(
             parsed.is_err(),
             "{bad:?} must be rejected, not parsed or panicked on"
@@ -807,7 +807,7 @@ fn shader_color_hex_rejects_non_ascii_instead_of_slicing_mid_character() {
     // blanket failure.
     for good in ["#ff8800", "#ff8800cc", "#000000"] {
         let yaml = format!("{good:?}");
-        let parsed = serde_yaml_ng::from_str::<ShaderUniformValue>(&yaml)
+        let parsed = par_term_config::yaml::from_str::<ShaderUniformValue>(&yaml)
             .unwrap_or_else(|e| panic!("{good:?} is a valid colour but was rejected: {e}"));
         // Confirms the `#`-prefixed string really does route through the colour
         // parser, so the rejections above are `from_hex` doing its job rather
@@ -833,7 +833,7 @@ fn shader_color_hex_never_panics_on_corpus_derived_strings() {
             );
             let yaml = format!("{candidate:?}");
             // The assertion is that this returns rather than unwinding.
-            let _ = serde_yaml_ng::from_str::<ShaderUniformValue>(&yaml);
+            let _ = par_term_config::yaml::from_str::<ShaderUniformValue>(&yaml);
         }
     }
 }

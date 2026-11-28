@@ -1372,8 +1372,8 @@ mod tests {
                 },
             ],
         };
-        let yaml = serde_yaml_ng::to_string(&action).unwrap();
-        let roundtrip: CustomActionConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+        let yaml = crate::yaml::to_string(&action).unwrap();
+        let roundtrip: CustomActionConfig = crate::yaml::from_str(&yaml).unwrap();
         assert_eq!(action, roundtrip);
         assert_eq!(action.id(), "build-and-test");
         assert_eq!(action.title(), "Build and Test");
@@ -1394,8 +1394,8 @@ mod tests {
             on_true_id: Some("deploy".to_string()),
             on_false_id: None,
         };
-        let yaml = serde_yaml_ng::to_string(&action).unwrap();
-        let roundtrip: CustomActionConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+        let yaml = crate::yaml::to_string(&action).unwrap();
+        let roundtrip: CustomActionConfig = crate::yaml::from_str(&yaml).unwrap();
         assert_eq!(action, roundtrip);
         assert_eq!(action.id(), "check-main");
     }
@@ -1415,8 +1415,8 @@ mod tests {
             stop_on_success: true,
             stop_on_failure: false,
         };
-        let yaml = serde_yaml_ng::to_string(&action).unwrap();
-        let roundtrip: CustomActionConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+        let yaml = crate::yaml::to_string(&action).unwrap();
+        let roundtrip: CustomActionConfig = crate::yaml::from_str(&yaml).unwrap();
         assert_eq!(action, roundtrip);
         assert_eq!(action.id(), "retry-deploy");
     }
@@ -1429,7 +1429,7 @@ id: test
 title: Test
 command: echo
 "#;
-        let action: CustomActionConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let action: CustomActionConfig = crate::yaml::from_str(yaml).unwrap();
         if let CustomActionConfig::ShellCommand { capture_output, .. } = action {
             assert!(!capture_output);
         } else {

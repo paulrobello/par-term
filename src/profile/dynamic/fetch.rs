@@ -226,7 +226,7 @@ fn fetch_profiles_inner(
         .read_to_string()
         .with_context(|| format!("Failed to read response body from {}", source.url))?;
 
-    let profiles: Vec<par_term_config::Profile> = serde_yaml_ng::from_str(&body)
+    let profiles: Vec<par_term_config::Profile> = par_term_config::yaml::from_str(&body)
         .with_context(|| format!("Failed to parse YAML from {}", source.url))?;
 
     Ok((profiles, etag))

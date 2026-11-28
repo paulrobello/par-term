@@ -48,8 +48,8 @@
 //!   omits them at their default value; those keys are listed by
 //!   `round_trip_coverage_is_what_we_think_it_is` so the gap stays visible.
 
+use par_term_config::yaml::{Mapping, Value};
 use par_term_config::{Config, Profile};
-use serde_yaml_ng::{Mapping, Value};
 use std::path::PathBuf;
 
 // ---------------------------------------------------------------------------
@@ -237,8 +237,8 @@ impl Target {
     /// under test rather than missing scaffolding.
     fn default_document(self) -> Mapping {
         let value = match self {
-            Target::Config => serde_yaml_ng::to_value(Config::default()),
-            Target::Profile => serde_yaml_ng::to_value(Profile::default()),
+            Target::Config => par_term_config::yaml::to_value(Config::default()),
+            Target::Profile => par_term_config::yaml::to_value(Profile::default()),
         }
         .unwrap_or_else(|error| panic!("{}::default() must serialize: {error}", self.type_name()));
 
@@ -256,24 +256,26 @@ impl Target {
     fn round_trip(self, key: &str, raw_value: &str) -> Result<Value, String> {
         // Parse the token as YAML so tag syntax (`!custom /path`) survives
         // instead of being quoted into a plain string.
-        let parsed: Value = serde_yaml_ng::from_str(raw_value)
+        let parsed: Value = par_term_config::yaml::from_str(raw_value)
             .map_err(|error| format!("`{raw_value}` is not valid YAML: {error}"))?;
 
         let mut document = self.default_document();
         document.insert(Value::String(key.to_string()), parsed);
-        let yaml = serde_yaml_ng::to_string(&Value::Mapping(document))
+        let yaml = par_term_config::yaml::to_string(&Value::Mapping(document))
             .map_err(|error| format!("cannot render probe document: {error}"))?;
 
         match self {
-            Target::Config => serde_yaml_ng::from_str::<Config>(&yaml)
+            Target::Config => par_term_config::yaml::from_str::<Config>(&yaml)
                 .map_err(|error| format!("rejected by Config: {error}"))
                 .and_then(|parsed| {
-                    serde_yaml_ng::to_value(&parsed).map_err(|e| format!("re-serialize: {e}"))
+                    par_term_config::yaml::to_value(&parsed)
+                        .map_err(|e| format!("re-serialize: {e}"))
                 }),
-            Target::Profile => serde_yaml_ng::from_str::<Profile>(&yaml)
+            Target::Profile => par_term_config::yaml::from_str::<Profile>(&yaml)
                 .map_err(|error| format!("rejected by Profile: {error}"))
                 .and_then(|parsed| {
-                    serde_yaml_ng::to_value(&parsed).map_err(|e| format!("re-serialize: {e}"))
+                    par_term_config::yaml::to_value(&parsed)
+                        .map_err(|e| format!("re-serialize: {e}"))
                 }),
         }
     }
@@ -309,7 +311,7 @@ fn validate(target: Target, key: &str, value: &str) -> Result<Accepted, String> 
     match serialized.get(Value::String(key.to_string())) {
         None => Ok(Accepted::NotObservable),
         Some(landed) => {
-            let token = serde_yaml_ng::to_string(landed)
+            let token = par_term_config::yaml::to_string(landed)
                 .map_err(|error| format!("token serialization failed: {error}"))?;
             Ok(Accepted::Canonical(token.trim().to_string()))
         }
@@ -599,7 +601,7 @@ fn the_key_probe_rejects_keys_that_do_not_exist() {
 
     // Prove the underlying hazard is real, so the probe cannot later be dropped
     // as redundant: the same document deserializes without complaint.
-    let ignored: Result<Config, _> = serde_yaml_ng::from_str("cursor_styel: block\n");
+    let ignored: Result<Config, _> = par_term_config::yaml::from_str("cursor_styel: block\n");
     assert!(
         ignored.is_ok(),
         "Config silently ignores unknown keys — this is why resolve_target exists"

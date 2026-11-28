@@ -256,6 +256,20 @@ Configuration loading, saving, and type definitions for the terminal emulator. T
 | `UpdateCheckFrequency` | How often to check for updates: `Hourly`, `Daily`, `Weekly`, `Monthly`, or `Never`. |
 | `ShaderInstallPrompt` | Whether the bundled shader install prompt was shown. |
 
+### YAML
+
+The `yaml` module is the workspace's single entry point for parsing and serializing YAML. Every config, profile, snippet, automation and session read and write goes through it.
+
+| Function / Type | Description |
+|------|-------------|
+| `yaml::from_str` | Deserialize a value from a YAML string. |
+| `yaml::from_slice` | Deserialize a value from YAML bytes. |
+| `yaml::to_string` | Serialize a value to a YAML string. |
+| `yaml::from_value` | Convert a `yaml::Value` into a typed value. |
+| `yaml::to_value` | Convert a typed value into a `yaml::Value`. |
+| `yaml::Value` | A generic YAML value, for loosely structured documents. |
+| `yaml::Error` | The error returned by a failed parse or serialization. |
+
 ### Prelude
 
 The `prelude` module groups the crate's public surface into domain namespaces so consumers can import just the area they need. The crate root still re-exports everything, so existing `use par_term_config::X` paths keep working.

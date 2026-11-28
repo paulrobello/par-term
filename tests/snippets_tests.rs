@@ -558,12 +558,12 @@ fn test_config_persistence_snippets() {
 
     // Save config
     let config_path = config_dir.join("config.yaml");
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     fs::write(&config_path, yaml).unwrap();
 
     // Load config
     let loaded_yaml = fs::read_to_string(&config_path).unwrap();
-    let loaded_config: Config = serde_yaml_ng::from_str(&loaded_yaml).unwrap();
+    let loaded_config: Config = par_term_config::yaml::from_str(&loaded_yaml).unwrap();
 
     assert_eq!(loaded_config.snippets.len(), 1);
     assert_eq!(loaded_config.snippets[0].id, "test");
@@ -581,10 +581,10 @@ fn test_snippet_serialization() {
     .with_folder("Git".to_string());
 
     // Serialize
-    let yaml = serde_yaml_ng::to_string(&snippet).unwrap();
+    let yaml = par_term_config::yaml::to_string(&snippet).unwrap();
 
     // Deserialize
-    let deserialized: SnippetConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+    let deserialized: SnippetConfig = par_term_config::yaml::from_str(&yaml).unwrap();
 
     assert_eq!(deserialized.id, snippet.id);
     assert_eq!(deserialized.title, snippet.title);
@@ -603,13 +603,13 @@ fn test_snippet_serialization_with_auto_execute() {
     .with_auto_execute();
 
     // Serialize
-    let yaml = serde_yaml_ng::to_string(&snippet).unwrap();
+    let yaml = par_term_config::yaml::to_string(&snippet).unwrap();
 
     // Check that auto_execute is in the YAML
     assert!(yaml.contains("auto_execute"));
 
     // Deserialize
-    let deserialized: SnippetConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+    let deserialized: SnippetConfig = par_term_config::yaml::from_str(&yaml).unwrap();
 
     assert_eq!(deserialized.id, snippet.id);
     assert!(deserialized.auto_execute);
@@ -641,10 +641,10 @@ fn test_snippet_library_export_import() {
     };
 
     // Serialize
-    let yaml = serde_yaml_ng::to_string(&library).unwrap();
+    let yaml = par_term_config::yaml::to_string(&library).unwrap();
 
     // Deserialize
-    let deserialized: SnippetLibrary = serde_yaml_ng::from_str(&yaml).unwrap();
+    let deserialized: SnippetLibrary = par_term_config::yaml::from_str(&yaml).unwrap();
 
     assert_eq!(deserialized.snippets.len(), 2);
     assert_eq!(deserialized.snippets[0].id, "s1");
@@ -668,10 +668,10 @@ fn test_snippet_custom_variables_roundtrip() {
     .with_variable("name".to_string(), "World".to_string());
 
     // Serialize
-    let yaml = serde_yaml_ng::to_string(&snippet).unwrap();
+    let yaml = par_term_config::yaml::to_string(&snippet).unwrap();
 
     // Deserialize
-    let deserialized: SnippetConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+    let deserialized: SnippetConfig = par_term_config::yaml::from_str(&yaml).unwrap();
 
     assert_eq!(deserialized.variables.len(), 2);
     assert_eq!(
@@ -741,8 +741,8 @@ fn test_snippet_library_empty() {
         snippets: Vec::new(),
     };
 
-    let yaml = serde_yaml_ng::to_string(&library).unwrap();
-    let deserialized: SnippetLibrary = serde_yaml_ng::from_str(&yaml).unwrap();
+    let yaml = par_term_config::yaml::to_string(&library).unwrap();
+    let deserialized: SnippetLibrary = par_term_config::yaml::from_str(&yaml).unwrap();
 
     assert!(deserialized.snippets.is_empty());
 }

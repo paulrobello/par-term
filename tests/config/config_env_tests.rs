@@ -138,7 +138,7 @@ cols: 120
             ("PAR_TERM_TEST_TITLE", "My Terminal"),
         ],
     );
-    let config: Config = serde_yaml_ng::from_str(&substituted).unwrap();
+    let config: Config = par_term_config::yaml::from_str(&substituted).unwrap();
     assert_eq!(config.font_family, "Fira Code");
     assert_eq!(config.window_title, "My Terminal");
     assert_eq!(config.cols, 120);
@@ -342,8 +342,8 @@ fn test_tab_bar_position_serialization() {
             ..Config::default()
         };
 
-        let yaml = serde_yaml_ng::to_string(&config).unwrap();
-        let deserialized: Config = serde_yaml_ng::from_str(&yaml).unwrap();
+        let yaml = par_term_config::yaml::to_string(&config).unwrap();
+        let deserialized: Config = par_term_config::yaml::from_str(&yaml).unwrap();
         assert_eq!(
             deserialized.tabs.tab_bar_position, position,
             "Round-trip failed for {:?}",
@@ -355,15 +355,15 @@ fn test_tab_bar_position_serialization() {
 #[test]
 fn test_tab_bar_position_yaml_variants() {
     let yaml = r#"tab_bar_position: top"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.tabs.tab_bar_position, TabBarPosition::Top);
 
     let yaml = r#"tab_bar_position: bottom"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.tabs.tab_bar_position, TabBarPosition::Bottom);
 
     let yaml = r#"tab_bar_position: left"#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.tabs.tab_bar_position, TabBarPosition::Left);
 }
 
@@ -373,7 +373,7 @@ fn test_tab_bar_position_partial_yaml() {
     let yaml = r#"
 cols: 100
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.tabs.tab_bar_position, TabBarPosition::Top);
     assert_eq!(config.tabs.tab_bar_width, 160.0);
 }
@@ -384,7 +384,7 @@ fn test_tab_bar_width_yaml_deserialization() {
 tab_bar_position: left
 tab_bar_width: 250.0
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.tabs.tab_bar_position, TabBarPosition::Left);
     assert!((config.tabs.tab_bar_width - 250.0).abs() < f32::EPSILON);
 }
@@ -400,7 +400,7 @@ fn test_tab_bar_width_yaml_serialization() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
     assert!(yaml.contains("tab_bar_position: left"));
     assert!(yaml.contains("tab_bar_width: 200.0"));
 }
@@ -488,7 +488,7 @@ auto_dark_mode: true
 light_theme: solarized-light
 dark_theme: dracula
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(config.theme_colors.auto_dark_mode);
     assert_eq!(config.theme_colors.light_theme, "solarized-light");
     assert_eq!(config.theme_colors.dark_theme, "dracula");
@@ -497,7 +497,7 @@ dark_theme: dracula
 #[test]
 fn test_auto_dark_mode_yaml_defaults_when_absent() {
     let yaml = "cols: 120\n";
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(!config.theme_colors.auto_dark_mode);
     assert_eq!(config.theme_colors.light_theme, "light-background");
     assert_eq!(config.theme_colors.dark_theme, "dark-background");
@@ -600,7 +600,7 @@ tab_style: automatic
 light_tab_style: compact
 dark_tab_style: high_contrast
 "#;
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.tabs.tab_style, TabStyle::Automatic);
     assert_eq!(config.tabs.light_tab_style, TabStyle::Compact);
     assert_eq!(config.tabs.dark_tab_style, TabStyle::HighContrast);
@@ -609,7 +609,7 @@ dark_tab_style: high_contrast
 #[test]
 fn test_auto_tab_style_yaml_defaults_when_absent() {
     let yaml = "cols: 120\n";
-    let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+    let config: Config = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(config.tabs.light_tab_style, TabStyle::Light);
     assert_eq!(config.tabs.dark_tab_style, TabStyle::Dark);
 }

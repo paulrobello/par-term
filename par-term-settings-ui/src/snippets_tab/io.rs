@@ -22,7 +22,7 @@ pub(super) fn export_snippets(settings: &mut SettingsUI) {
         let library = SnippetLibrary {
             snippets: settings.config.snippets.clone(),
         };
-        let result = serde_yaml_ng::to_string(&library)
+        let result = par_term_config::yaml::to_string(&library)
             .map_err(|e| format!("could not serialize snippets: {e}"))
             .and_then(|yaml| {
                 par_term_config::atomic_save::save_string_atomic_preserving_mode(&path, &yaml)
@@ -139,7 +139,7 @@ pub(crate) fn import_snippet_text(
     content: Result<String, String>,
 ) {
     let library = content.and_then(|content| {
-        serde_yaml_ng::from_str::<SnippetLibrary>(&content)
+        par_term_config::yaml::from_str::<SnippetLibrary>(&content)
             .map_err(|e| format!("not a snippet library: {e}"))
     });
     match library {

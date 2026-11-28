@@ -32,8 +32,8 @@ fn test_script_config_yaml_roundtrip() {
         run_command_rate_limit: 0,
     };
 
-    let yaml = serde_yaml_ng::to_string(&script).unwrap();
-    let deserialized: ScriptConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+    let yaml = par_term_config::yaml::to_string(&script).unwrap();
+    let deserialized: ScriptConfig = par_term_config::yaml::from_str(&yaml).unwrap();
     assert_eq!(script, deserialized);
 }
 
@@ -44,7 +44,7 @@ fn test_script_config_defaults_minimal_yaml() {
 name: test-script
 script_path: /bin/my-script
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(script.name, "test-script");
     assert_eq!(script.script_path, "/bin/my-script");
     assert!(script.enabled); // defaults to true
@@ -66,7 +66,7 @@ name: writer
 script_path: /bin/writer
 allow_write_text: true
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(script.allow_write_text);
     assert!(script.prompt_before_write_text);
 }
@@ -79,7 +79,7 @@ script_path: /bin/writer
 allow_write_text: true
 prompt_before_write_text: false
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(!script.prompt_before_write_text);
 }
 
@@ -89,7 +89,7 @@ fn test_script_config_enabled_defaults_to_true() {
 name: test
 script_path: /bin/test
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(script.enabled);
 }
 
@@ -100,7 +100,7 @@ name: test
 script_path: /bin/test
 enabled: false
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(!script.enabled);
 }
 
@@ -114,7 +114,7 @@ subscriptions:
   - bell
   - title_change
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         script.subscriptions,
         vec![
@@ -134,7 +134,7 @@ env_vars:
   API_KEY: test_key_placeholder_for_parsing
   DEBUG: "true"
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         script.env_vars.get("API_KEY").unwrap(),
         "test_key_placeholder_for_parsing"
@@ -169,8 +169,8 @@ fn test_config_with_scripts_yaml_roundtrip() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
-    let deserialized: Config = serde_yaml_ng::from_str(&yaml).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
+    let deserialized: Config = par_term_config::yaml::from_str(&yaml).unwrap();
     assert_eq!(config.automation.scripts, deserialized.automation.scripts);
 }
 
@@ -189,7 +189,7 @@ restart_policy: {}
 "#,
             yaml_val
         );
-        let script: ScriptConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+        let script: ScriptConfig = par_term_config::yaml::from_str(&yaml).unwrap();
         assert_eq!(
             script.restart_policy, expected,
             "Failed for restart_policy: {}",
@@ -206,7 +206,7 @@ fn test_script_config_permission_flags_default_to_false() {
 name: test
 script_path: /bin/test
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(
         !script.allow_write_text,
         "allow_write_text should default to false"
@@ -240,7 +240,7 @@ allow_change_config: true
 write_text_rate_limit: 20
 run_command_rate_limit: 5
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(script.allow_write_text);
     assert!(script.allow_run_command);
     assert!(script.allow_change_config);
@@ -259,8 +259,8 @@ allow_change_config: true
 write_text_rate_limit: 15
 run_command_rate_limit: 2
 "#;
-    let script: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
-    let back = serde_yaml_ng::to_string(&script).unwrap();
-    let deserialized: ScriptConfig = serde_yaml_ng::from_str(&back).unwrap();
+    let script: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
+    let back = par_term_config::yaml::to_string(&script).unwrap();
+    let deserialized: ScriptConfig = par_term_config::yaml::from_str(&back).unwrap();
     assert_eq!(script, deserialized);
 }

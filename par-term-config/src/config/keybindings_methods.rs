@@ -576,7 +576,7 @@ keybindings:
     action: my_custom_action
 "#;
         let mut config: Config =
-            serde_yaml_ng::from_str(previous_release_yaml).expect("fixture YAML parses");
+            crate::yaml::from_str(previous_release_yaml).expect("fixture YAML parses");
 
         config.merge_default_keybindings();
 
@@ -660,7 +660,7 @@ keybindings:
     action: toggle_tmux_session_picker
 "#;
         let mut config: Config =
-            serde_yaml_ng::from_str(previous_release_yaml).expect("fixture YAML parses");
+            crate::yaml::from_str(previous_release_yaml).expect("fixture YAML parses");
         config.merge_default_keybindings();
 
         for (chord, action) in [
@@ -721,7 +721,7 @@ keybindings:
     action: toggle_profile_drawer
 "#;
         let mut config: Config =
-            serde_yaml_ng::from_str(previous_release_yaml).expect("fixture YAML parses");
+            crate::yaml::from_str(previous_release_yaml).expect("fixture YAML parses");
         config.merge_default_keybindings();
 
         for (chord, action) in [
@@ -757,7 +757,7 @@ keybindings:
   - key: Alt+1
     action: pass_to_terminal
 "#;
-        let mut config: Config = serde_yaml_ng::from_str(yaml).expect("yaml parses");
+        let mut config: Config = crate::yaml::from_str(yaml).expect("yaml parses");
         assert_eq!(
             bound_chord(&config, "pass_to_terminal"),
             Some("Alt+1".to_string())
@@ -777,8 +777,8 @@ keybindings:
             Some("Alt+1".to_string())
         );
 
-        let rewritten = serde_yaml_ng::to_string(&config).expect("yaml serializes");
-        let reloaded: Config = serde_yaml_ng::from_str(&rewritten).expect("yaml reloads");
+        let rewritten = crate::yaml::to_string(&config).expect("yaml serializes");
+        let reloaded: Config = crate::yaml::from_str(&rewritten).expect("yaml reloads");
         assert_eq!(
             bound_chord(&reloaded, "pass_to_terminal"),
             Some("Alt+1".to_string())

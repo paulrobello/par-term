@@ -562,9 +562,9 @@ mod tests {
             ..Default::default()
         };
 
-        let yaml = serde_yaml_ng::to_string(&config).expect("serialize shader config");
+        let yaml = crate::yaml::to_string(&config).expect("serialize shader config");
         let roundtrip: ShaderConfig =
-            serde_yaml_ng::from_str(&yaml).expect("deserialize shader config");
+            crate::yaml::from_str(&yaml).expect("deserialize shader config");
 
         assert_eq!(roundtrip, config);
     }
@@ -589,12 +589,12 @@ mod tests {
             ..Default::default()
         };
 
-        let yaml = serde_yaml_ng::to_string(&config).expect("serialize shader config");
+        let yaml = crate::yaml::to_string(&config).expect("serialize shader config");
 
         assert!(yaml.contains("iTint: '#ff8000'"));
         assert!(yaml.contains("iOverlay: '#ff8000cc'"));
         let roundtrip: ShaderConfig =
-            serde_yaml_ng::from_str(&yaml).expect("deserialize shader config");
+            crate::yaml::from_str(&yaml).expect("deserialize shader config");
         assert_eq!(
             roundtrip.uniforms.get("iTint"),
             Some(&ShaderUniformValue::Color(

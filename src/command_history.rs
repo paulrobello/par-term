@@ -60,17 +60,19 @@ impl CommandHistory {
             return;
         }
         match fs::read_to_string(&self.path) {
-            Ok(contents) => match serde_yaml_ng::from_str::<CommandHistoryFile>(&contents) {
-                Ok(file) => {
-                    // Load entries, newest first (file stores newest first)
-                    self.entries = file.commands.into();
-                    self.truncate();
-                    log::info!("Loaded {} command history entries", self.entries.len());
+            Ok(contents) => {
+                match par_term_config::yaml::from_str::<CommandHistoryFile>(&contents) {
+                    Ok(file) => {
+                        // Load entries, newest first (file stores newest first)
+                        self.entries = file.commands.into();
+                        self.truncate();
+                        log::info!("Loaded {} command history entries", self.entries.len());
+                    }
+                    Err(e) => {
+                        log::error!("Failed to parse command history: {}", e);
+                    }
                 }
-                Err(e) => {
-                    log::error!("Failed to parse command history: {}", e);
-                }
-            },
+            }
             Err(e) => {
                 log::error!("Failed to read command history file: {}", e);
             }

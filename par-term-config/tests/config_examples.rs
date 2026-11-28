@@ -15,7 +15,7 @@
 //! Examples may legitimately omit keys; they must not invent them.
 
 use par_term_config::Config;
-use serde_yaml_ng::Value;
+use par_term_config::yaml::Value;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ fn examples_dir() -> PathBuf {
 
 /// The known top-level key set: what a default `Config` serialises to.
 fn known_keys() -> BTreeSet<String> {
-    let value = serde_yaml_ng::to_value(Config::default()).expect("Config serialises");
+    let value = par_term_config::yaml::to_value(Config::default()).expect("Config serialises");
     let Value::Mapping(mapping) = value else {
         panic!("Config must serialise as a mapping, got {value:?}");
     };
@@ -72,7 +72,7 @@ fn example_top_level_keys_resolve_against_config() {
     for path in &entries {
         let name = path.display();
         let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {name}: {e}"));
-        let value: Value = serde_yaml_ng::from_str(&text)
+        let value: Value = par_term_config::yaml::from_str(&text)
             .unwrap_or_else(|e| panic!("{name} is not valid YAML: {e}"));
         let Value::Mapping(mapping) = value else {
             panic!("{name} must be a YAML mapping at the top level");

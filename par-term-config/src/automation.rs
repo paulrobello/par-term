@@ -660,7 +660,7 @@ command:
 focus_new_pane: true
 target: active
 "#;
-        let action: TriggerActionConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let action: TriggerActionConfig = crate::yaml::from_str(yaml).unwrap();
         assert!(matches!(action, TriggerActionConfig::SplitPane { .. }));
         assert!(action.is_dangerous());
     }
@@ -677,7 +677,7 @@ command:
 focus_new_pane: false
 target: source
 "#;
-        let action: TriggerActionConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let action: TriggerActionConfig = crate::yaml::from_str(yaml).unwrap();
         assert!(matches!(
             action,
             TriggerActionConfig::SplitPane {
@@ -695,7 +695,7 @@ target: source
 type: split_pane
 direction: horizontal
 "#;
-        let action: TriggerActionConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let action: TriggerActionConfig = crate::yaml::from_str(yaml).unwrap();
         if let TriggerActionConfig::SplitPane {
             command,
             focus_new_pane,
@@ -718,7 +718,7 @@ direction: horizontal
         let yaml = r#"type: send_text
 text: "hello"
 "#;
-        let cmd: SplitPaneCommand = serde_yaml_ng::from_str(yaml).unwrap();
+        let cmd: SplitPaneCommand = crate::yaml::from_str(yaml).unwrap();
         if let SplitPaneCommand::SendText { delay_ms, .. } = cmd {
             assert_eq!(delay_ms, 200);
         }

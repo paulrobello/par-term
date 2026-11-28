@@ -392,7 +392,7 @@ fn assert_color_value(value: par_term_config::ShaderUniformValue, expected: [f32
 #[test]
 fn shader_uniform_override_color_metadata_hex_default_resolves_to_normalized_value() {
     let control = color_control("iTint", true);
-    let metadata: par_term_config::ShaderMetadata = serde_yaml_ng::from_str(
+    let metadata: par_term_config::ShaderMetadata = par_term_config::yaml::from_str(
         r##"
 defaults:
   uniforms:
@@ -410,7 +410,7 @@ defaults:
 #[test]
 fn shader_uniform_override_color_metadata_array_default_resolves_to_normalized_value() {
     let control = color_control("iTint", true);
-    let metadata: par_term_config::ShaderMetadata = serde_yaml_ng::from_str(
+    let metadata: par_term_config::ShaderMetadata = par_term_config::yaml::from_str(
         r#"
 defaults:
   uniforms:

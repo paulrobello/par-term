@@ -77,7 +77,7 @@ fn test_auto_start_defaults_to_off_for_minimal_config() {
 name: minimal
 script_path: /bin/echo
 "#;
-    let s: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let s: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(s.enabled, "enabled defaults to true");
     assert!(!s.auto_start, "auto_start defaults to false");
     assert!(
@@ -129,7 +129,7 @@ script_path: /bin/echo
 auto_start: true
 subscriptions: []
 "#;
-    let s: ScriptConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let s: ScriptConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(
         s.should_auto_start(),
         "issue #220 repro config must auto-start"

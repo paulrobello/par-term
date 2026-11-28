@@ -218,7 +218,7 @@ mod tests {
             "created_by: agent\nsource_agent: claude-code\naction:\n  type: shell_command\n  \
              id: {id}\n  title: Test\n  command: echo\n  args: [\"hi\"]\n"
         );
-        serde_yaml_ng::from_str(&yaml).unwrap()
+        par_term_config::yaml::from_str(&yaml).unwrap()
     }
 
     // Store construction reads the real commands dir; for unit tests we

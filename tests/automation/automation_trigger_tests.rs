@@ -35,8 +35,8 @@ fn test_trigger_config_yaml_roundtrip() {
         allowed_commands: vec![],
     };
 
-    let yaml = serde_yaml_ng::to_string(&trigger).unwrap();
-    let deserialized: TriggerConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+    let yaml = par_term_config::yaml::to_string(&trigger).unwrap();
+    let deserialized: TriggerConfig = par_term_config::yaml::from_str(&yaml).unwrap();
     assert_eq!(trigger, deserialized);
 }
 
@@ -48,7 +48,7 @@ pattern: "foo"
 enabled: false
 actions: []
 "#;
-    let trigger: TriggerConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let trigger: TriggerConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(!trigger.enabled);
 }
 
@@ -59,7 +59,7 @@ fn test_trigger_config_defaults() {
 name: test
 pattern: "foo"
 "#;
-    let trigger: TriggerConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let trigger: TriggerConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert!(trigger.enabled);
     assert!(trigger.actions.is_empty());
 }
@@ -99,8 +99,8 @@ fn test_all_trigger_action_variants_serialize_deserialize() {
     ];
 
     for action in &actions {
-        let yaml = serde_yaml_ng::to_string(action).unwrap();
-        let deserialized: TriggerActionConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+        let yaml = par_term_config::yaml::to_string(action).unwrap();
+        let deserialized: TriggerActionConfig = par_term_config::yaml::from_str(&yaml).unwrap();
         assert_eq!(action, &deserialized);
     }
 }
@@ -110,7 +110,7 @@ fn test_trigger_action_highlight_defaults() {
     let yaml = r#"
 type: highlight
 "#;
-    let action: TriggerActionConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let action: TriggerActionConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         action,
         TriggerActionConfig::Highlight {
@@ -126,7 +126,7 @@ fn test_trigger_action_play_sound_defaults() {
     let yaml = r#"
 type: play_sound
 "#;
-    let action: TriggerActionConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let action: TriggerActionConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(
         action,
         TriggerActionConfig::PlaySound {
@@ -241,8 +241,8 @@ fn test_coprocess_def_config_yaml_roundtrip() {
         restart_delay_ms: 0,
     };
 
-    let yaml = serde_yaml_ng::to_string(&coproc).unwrap();
-    let deserialized: CoprocessDefConfig = serde_yaml_ng::from_str(&yaml).unwrap();
+    let yaml = par_term_config::yaml::to_string(&coproc).unwrap();
+    let deserialized: CoprocessDefConfig = par_term_config::yaml::from_str(&yaml).unwrap();
     assert_eq!(coproc, deserialized);
 }
 
@@ -252,7 +252,7 @@ fn test_coprocess_def_config_defaults() {
 name: test
 command: /bin/cat
 "#;
-    let coproc: CoprocessDefConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let coproc: CoprocessDefConfig = par_term_config::yaml::from_str(yaml).unwrap();
     assert_eq!(coproc.name, "test");
     assert_eq!(coproc.command, "/bin/cat");
     assert!(coproc.args.is_empty());
@@ -293,8 +293,8 @@ fn test_config_with_triggers_and_coprocesses_yaml_roundtrip() {
         ..Config::default()
     };
 
-    let yaml = serde_yaml_ng::to_string(&config).unwrap();
-    let deserialized: Config = serde_yaml_ng::from_str(&yaml).unwrap();
+    let yaml = par_term_config::yaml::to_string(&config).unwrap();
+    let deserialized: Config = par_term_config::yaml::from_str(&yaml).unwrap();
     assert_eq!(config.automation.triggers, deserialized.automation.triggers);
     assert_eq!(
         config.automation.coprocesses,

@@ -38,8 +38,9 @@ fn test_serialize_deserialize_roundtrip() {
         allow_http: false,
     };
 
-    let yaml = serde_yaml_ng::to_string(&source).expect("serialize");
-    let deserialized: DynamicProfileSource = serde_yaml_ng::from_str(&yaml).expect("deserialize");
+    let yaml = par_term_config::yaml::to_string(&source).expect("serialize");
+    let deserialized: DynamicProfileSource =
+        par_term_config::yaml::from_str(&yaml).expect("deserialize");
 
     assert_eq!(deserialized.url, source.url);
     assert_eq!(deserialized.headers, source.headers);
@@ -56,7 +57,8 @@ fn test_serialize_deserialize_roundtrip() {
 #[test]
 fn test_deserialize_minimal_yaml() {
     let yaml = "url: https://example.com/profiles.yaml\n";
-    let source: DynamicProfileSource = serde_yaml_ng::from_str(yaml).expect("deserialize minimal");
+    let source: DynamicProfileSource =
+        par_term_config::yaml::from_str(yaml).expect("deserialize minimal");
 
     assert_eq!(source.url, "https://example.com/profiles.yaml");
     assert!(source.headers.is_empty());
@@ -112,7 +114,7 @@ fn test_cache_roundtrip() {
     let meta_path = temp.path().join(format!("{hash}.meta"));
 
     // Write
-    let data = serde_yaml_ng::to_string(&profiles).unwrap();
+    let data = par_term_config::yaml::to_string(&profiles).unwrap();
     std::fs::write(&data_path, &data).unwrap();
     let meta = CacheMeta {
         url: url.to_string(),
@@ -124,7 +126,7 @@ fn test_cache_roundtrip() {
 
     // Read back
     let read_profiles: Vec<par_term_config::Profile> =
-        serde_yaml_ng::from_str(&std::fs::read_to_string(&data_path).unwrap()).unwrap();
+        par_term_config::yaml::from_str(&std::fs::read_to_string(&data_path).unwrap()).unwrap();
     assert_eq!(read_profiles.len(), 2);
     assert_eq!(read_profiles[0].name, "Remote Profile 1");
 

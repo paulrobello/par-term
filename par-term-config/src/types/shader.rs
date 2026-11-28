@@ -153,7 +153,7 @@ impl ShaderColorValue {
         ]))
     }
 
-    fn from_components(components: &[serde_yaml_ng::Value]) -> Result<Self, String> {
+    fn from_components(components: &[crate::yaml::Value]) -> Result<Self, String> {
         if components.len() != 3 && components.len() != 4 {
             return Err("color array must have 3 or 4 normalized float components".to_string());
         }
@@ -161,7 +161,7 @@ impl ShaderColorValue {
         let mut color = [1.0_f32; 4];
         for (index, component) in components.iter().enumerate() {
             let value = match component {
-                serde_yaml_ng::Value::Number(number) => number
+                crate::yaml::Value::Number(number) => number
                     .as_f64()
                     .ok_or_else(|| "color array component must be numeric".to_string())?,
                 _ => return Err("color array components must be numeric".to_string()),
@@ -214,9 +214,9 @@ pub enum ShaderUniformValue {
 }
 
 impl ShaderUniformValue {
-    fn numeric_component(component: &serde_yaml_ng::Value, context: &str) -> Result<f32, String> {
+    fn numeric_component(component: &crate::yaml::Value, context: &str) -> Result<f32, String> {
         let value = match component {
-            serde_yaml_ng::Value::Number(number) => number
+            crate::yaml::Value::Number(number) => number
                 .as_f64()
                 .ok_or_else(|| format!("{} component must be numeric", context))?,
             _ => return Err(format!("{} components must be numeric", context)),
@@ -229,7 +229,7 @@ impl ShaderUniformValue {
         Ok(value as f32)
     }
 
-    fn vec2_from_components(components: &[serde_yaml_ng::Value]) -> Result<[f32; 2], String> {
+    fn vec2_from_components(components: &[crate::yaml::Value]) -> Result<[f32; 2], String> {
         if components.len() != 2 {
             return Err("vec2 array must have exactly 2 finite numeric components".to_string());
         }
@@ -240,10 +240,10 @@ impl ShaderUniformValue {
         ])
     }
 
-    fn from_yaml_value(value: &serde_yaml_ng::Value) -> Result<Self, String> {
+    fn from_yaml_value(value: &crate::yaml::Value) -> Result<Self, String> {
         match value {
-            serde_yaml_ng::Value::Bool(value) => Ok(Self::Bool(*value)),
-            serde_yaml_ng::Value::Number(number) => {
+            crate::yaml::Value::Bool(value) => Ok(Self::Bool(*value)),
+            crate::yaml::Value::Number(number) => {
                 let value = number
                     .as_f64()
                     .ok_or_else(|| "numeric uniform value must be numeric".to_string())?;
@@ -261,21 +261,21 @@ impl ShaderUniformValue {
                     Ok(Self::Float(value as f32))
                 }
             }
-            serde_yaml_ng::Value::String(value) if value.starts_with('#') => {
+            crate::yaml::Value::String(value) if value.starts_with('#') => {
                 ShaderColorValue::from_hex(value).map(Self::Color)
             }
-            serde_yaml_ng::Value::String(_) => {
+            crate::yaml::Value::String(_) => {
                 Err("string uniform values are only supported for color hex strings".to_string())
             }
-            serde_yaml_ng::Value::Sequence(components) if components.len() == 2 => {
+            crate::yaml::Value::Sequence(components) if components.len() == 2 => {
                 Self::vec2_from_components(components).map(Self::Vec2)
             }
-            serde_yaml_ng::Value::Sequence(components)
+            crate::yaml::Value::Sequence(components)
                 if components.len() == 3 || components.len() == 4 =>
             {
                 ShaderColorValue::from_components(components).map(Self::Color)
             }
-            serde_yaml_ng::Value::Sequence(_) => {
+            crate::yaml::Value::Sequence(_) => {
                 Err("shader uniform arrays must have length 2 (vec2) or 3/4 (color)".to_string())
             }
             _ => Err("unsupported shader uniform value type".to_string()),
@@ -308,7 +308,7 @@ impl<'de> Deserialize<'de> for ShaderUniformValue {
     where
         D: Deserializer<'de>,
     {
-        let value = serde_yaml_ng::Value::deserialize(deserializer)?;
+        let value = crate::yaml::Value::deserialize(deserializer)?;
         Self::from_yaml_value(&value).map_err(D::Error::custom)
     }
 }
@@ -319,7 +319,7 @@ fn deserialize_uniforms<'de, D>(
 where
     D: Deserializer<'de>,
 {
-    let raw = BTreeMap::<String, serde_yaml_ng::Value>::deserialize(deserializer)?;
+    let raw = BTreeMap::<String, crate::yaml::Value>::deserialize(deserializer)?;
     let mut uniforms = BTreeMap::new();
 
     for (name, value) in raw {
@@ -546,8 +546,7 @@ mod tests {
     #[test]
     fn non_ascii_color_uniform_is_skipped_not_fatal() {
         let yaml = "uniforms:\n  iTint: \"#1é234\"\n";
-        let config: ShaderConfig =
-            serde_yaml_ng::from_str(yaml).expect("deserialize shader config");
+        let config: ShaderConfig = crate::yaml::from_str(yaml).expect("deserialize shader config");
         assert!(!config.uniforms.contains_key("iTint"));
     }
 
@@ -564,8 +563,7 @@ uniforms:
   iBadString: not-a-color
 "#;
 
-        let config: ShaderConfig =
-            serde_yaml_ng::from_str(yaml).expect("deserialize shader config");
+        let config: ShaderConfig = crate::yaml::from_str(yaml).expect("deserialize shader config");
 
         assert_eq!(
             config.uniforms.get("iCount"),
@@ -592,7 +590,7 @@ uniforms:
         assert!(!config.uniforms.contains_key("iBadVec2"));
         assert!(!config.uniforms.contains_key("iBadString"));
 
-        let serialized = serde_yaml_ng::to_string(&config).expect("serialize shader config");
+        let serialized = crate::yaml::to_string(&config).expect("serialize shader config");
         assert!(serialized.contains("iCount: 4"));
         assert!(serialized.contains("iOrigin:\n"));
         assert!(serialized.contains("- 0.25"));

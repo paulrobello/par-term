@@ -133,8 +133,8 @@ const OMITTED_AT_DEFAULT: &[&str] = &[
 
 /// Every top-level YAML key a config can carry.
 pub(crate) fn config_keys() -> BTreeSet<String> {
-    let value = serde_yaml_ng::to_value(Config::default()).expect("Config serialises");
-    let serde_yaml_ng::Value::Mapping(map) = value else {
+    let value = par_term_config::yaml::to_value(Config::default()).expect("Config serialises");
+    let par_term_config::yaml::Value::Mapping(map) = value else {
         panic!("Config must serialise as a mapping");
     };
     map.keys()

@@ -49,8 +49,8 @@ pub fn read_cache(url: &str) -> anyhow::Result<(Vec<par_term_config::Profile>, C
     let meta_str = std::fs::read_to_string(&meta_path)
         .with_context(|| format!("Failed to read cache meta from {meta_path:?}"))?;
 
-    let profiles: Vec<par_term_config::Profile> =
-        serde_yaml_ng::from_str(&data).with_context(|| "Failed to parse cached profiles")?;
+    let profiles: Vec<par_term_config::Profile> = par_term_config::yaml::from_str(&data)
+        .with_context(|| "Failed to parse cached profiles")?;
     let meta: CacheMeta =
         serde_json::from_str(&meta_str).with_context(|| "Failed to parse cache metadata")?;
 

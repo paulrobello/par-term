@@ -199,7 +199,7 @@ pub(crate) mod tests {
     fn snippet_write_routes_to_the_daemon_pane() {
         let mut config = Config::default();
         config.snippets.push(
-            serde_yaml_ng::from_str::<crate::config::snippets::SnippetConfig>(
+            par_term_config::yaml::from_str::<crate::config::snippets::SnippetConfig>(
                 "id: snip\ntitle: Snip\ncontent: mux-write-needle",
             )
             .expect("snippet config"),

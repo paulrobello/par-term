@@ -59,7 +59,7 @@ fn unsafe_ssh_host_blocks_argv_and_is_reported_by_validate() {
 /// (None), an explicit value round-trips.
 #[test]
 fn use_mux_by_default_absent_inherits_and_explicit_round_trips() {
-    let absent = serde_yaml_ng::from_str::<Profile>(concat!(
+    let absent = crate::yaml::from_str::<Profile>(concat!(
         "id: 0194d8d2-5d31-7abc-8f2e-3f4a5b6c7d8e\n",
         "name: local\n"
     ))
@@ -70,8 +70,8 @@ fn use_mux_by_default_absent_inherits_and_explicit_round_trips() {
     );
     let mut profile = Profile::new("local");
     profile.use_mux_by_default = Some(false);
-    let text = serde_yaml_ng::to_string(&profile).expect("serialize");
-    let parsed = serde_yaml_ng::from_str::<Profile>(&text).expect("round trip");
+    let text = crate::yaml::to_string(&profile).expect("serialize");
+    let parsed = crate::yaml::from_str::<Profile>(&text).expect("round trip");
     assert_eq!(parsed.use_mux_by_default, Some(false));
 }
 

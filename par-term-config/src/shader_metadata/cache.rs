@@ -102,7 +102,7 @@ where
             })
             .ok()?;
         let yaml_trimmed = extract_yaml_block(&source)?;
-        match serde_yaml_ng::from_str(yaml_trimmed) {
+        match crate::yaml::from_str(yaml_trimmed) {
             Ok(metadata) => Some(metadata),
             Err(e) => {
                 log::warn!(

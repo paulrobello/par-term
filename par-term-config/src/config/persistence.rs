@@ -102,7 +102,7 @@ impl Config {
 
             let contents =
                 super::env_vars::substitute_variables_with_allowlist(&contents, allow_all);
-            let mut config: Config = serde_yaml_ng::from_str(&contents)?;
+            let mut config: Config = crate::yaml::from_str(&contents)?;
 
             // Migrate legacy values that may be stored in user configs.
             config.migrate_legacy_values();
@@ -169,7 +169,7 @@ impl Config {
         // Serialize explicitly so the exact written bytes can be recorded as
         // this process's own write (ARC-022): the shared watcher's echo guard
         // needs the text, and `save_yaml_atomic` would keep it internal.
-        let yaml = serde_yaml_ng::to_string(self)?;
+        let yaml = crate::yaml::to_string(self)?;
         crate::atomic_save::save_string_atomic(&config_path, &yaml)?;
         #[cfg(feature = "watcher")]
         crate::watcher::record_own_write(&yaml);
@@ -532,7 +532,7 @@ impl Config {
 
         match fs::read_to_string(&state_path) {
             Ok(contents) => {
-                if let Ok(state) = serde_yaml_ng::from_str::<SessionState>(&contents)
+                if let Ok(state) = crate::yaml::from_str::<SessionState>(&contents)
                     && let Some(dir) = state.last_working_directory
                 {
                     log::debug!("Loaded last working directory from state file: {}", dir);

@@ -102,7 +102,7 @@ mod tests {
     const MINIMAL: &str = "name: observer\nscript_path: /tmp/observer.py\n";
 
     fn parse(yaml: &str) -> ScriptConfig {
-        serde_yaml_ng::from_str(yaml).expect("deserialize ScriptConfig")
+        crate::yaml::from_str(yaml).expect("deserialize ScriptConfig")
     }
 
     #[test]
@@ -127,7 +127,7 @@ mod tests {
     fn write_text_confirmation_survives_a_round_trip() {
         let mut script = parse(MINIMAL);
         script.prompt_before_write_text = false;
-        let yaml = serde_yaml_ng::to_string(&script).expect("serialize");
+        let yaml = crate::yaml::to_string(&script).expect("serialize");
         assert_eq!(parse(&yaml), script);
     }
 }

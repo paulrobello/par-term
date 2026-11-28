@@ -281,7 +281,7 @@ pub fn save_yaml_atomic<T>(path: &Path, value: &T) -> Result<()>
 where
     T: Serialize + ?Sized,
 {
-    let yaml = serde_yaml_ng::to_string(value)
+    let yaml = crate::yaml::to_string(value)
         .with_context(|| format!("Failed to serialize data for {path:?}"))?;
     save_string_atomic(path, &yaml)
 }
@@ -434,7 +434,7 @@ mod tests {
         save_yaml_atomic(&path, &value).expect("save");
 
         let loaded: Vec<String> =
-            serde_yaml_ng::from_str(&fs::read_to_string(&path).expect("read")).expect("parse");
+            crate::yaml::from_str(&fs::read_to_string(&path).expect("read")).expect("parse");
         assert_eq!(loaded, value);
     }
 

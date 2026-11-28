@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn yaml_round_trip() {
         let yaml = "- id: claude\n  name: Claude\n  command: claude\n  autonomy_args: --permission-mode auto\n  default: true\n";
-        let agents: Vec<AgentLaunchConfig> = serde_yaml_ng::from_str(yaml).unwrap();
+        let agents: Vec<AgentLaunchConfig> = crate::yaml::from_str(yaml).unwrap();
         assert_eq!(agents.len(), 1);
         assert_eq!(
             agents[0].command_line(true),
@@ -96,7 +96,7 @@ mod tests {
         assert!(agents[0].default);
         // Absent optional fields default.
         let minimal: Vec<AgentLaunchConfig> =
-            serde_yaml_ng::from_str("- id: sh\n  name: Shell\n  command: zsh\n").unwrap();
+            crate::yaml::from_str("- id: sh\n  name: Shell\n  command: zsh\n").unwrap();
         assert_eq!(minimal[0].autonomy_args, "");
         assert!(!minimal[0].default);
     }

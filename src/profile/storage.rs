@@ -45,7 +45,7 @@ pub fn load_profiles_from(path: PathBuf) -> Result<ProfileManager> {
         return Ok(ProfileManager::new());
     }
 
-    let profiles: Vec<Profile> = serde_yaml_ng::from_str(&contents)
+    let profiles: Vec<Profile> = par_term_config::yaml::from_str(&contents)
         .with_context(|| format!("Failed to parse profiles from {:?}", path))?;
 
     crate::debug_info!(

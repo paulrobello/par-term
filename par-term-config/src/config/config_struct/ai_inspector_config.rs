@@ -226,7 +226,7 @@ ai_inspector_extra_agent_roots:
   - /opt/project
 "#;
 
-        let config: AiInspectorConfig = serde_yaml_ng::from_str(yaml).expect("deserialize");
+        let config: AiInspectorConfig = crate::yaml::from_str(yaml).expect("deserialize");
 
         assert_eq!(
             config.ai_inspector_extra_agent_roots,
@@ -248,7 +248,7 @@ ai_inspector_extra_agent_roots:
     fn ai_inspector_input_history_deserializes_persist_mode() {
         let yaml = "ai_inspector_input_history_mode: persist\n";
 
-        let config: AiInspectorConfig = serde_yaml_ng::from_str(yaml).expect("deserialize");
+        let config: AiInspectorConfig = crate::yaml::from_str(yaml).expect("deserialize");
 
         assert_eq!(
             config.ai_inspector_input_history_mode,

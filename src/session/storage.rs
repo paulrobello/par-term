@@ -68,7 +68,7 @@ pub fn load_session_from(path: PathBuf) -> Result<Option<SessionState>> {
     // Schema validation: serde_yaml_ng validates field types at deserialization time.
     // Any field with an unexpected type or value outside the Rust type constraints will
     // return an Err, which is propagated as an anyhow error above.
-    let state: SessionState = serde_yaml_ng::from_str(&contents)
+    let state: SessionState = par_term_config::yaml::from_str(&contents)
         .with_context(|| format!("Failed to parse saved windows from {:?}", path))?;
 
     log::info!(
@@ -339,11 +339,11 @@ mod tests {
         let h = SplitDirection::Horizontal;
         let v = SplitDirection::Vertical;
 
-        let h_yaml = serde_yaml_ng::to_string(&h).unwrap();
-        let v_yaml = serde_yaml_ng::to_string(&v).unwrap();
+        let h_yaml = par_term_config::yaml::to_string(&h).unwrap();
+        let v_yaml = par_term_config::yaml::to_string(&v).unwrap();
 
-        let h_back: SplitDirection = serde_yaml_ng::from_str(&h_yaml).unwrap();
-        let v_back: SplitDirection = serde_yaml_ng::from_str(&v_yaml).unwrap();
+        let h_back: SplitDirection = par_term_config::yaml::from_str(&h_yaml).unwrap();
+        let v_back: SplitDirection = par_term_config::yaml::from_str(&v_yaml).unwrap();
 
         assert_eq!(h, h_back);
         assert_eq!(v, v_back);

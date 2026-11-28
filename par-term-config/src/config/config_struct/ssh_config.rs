@@ -49,7 +49,7 @@ mod tests {
     #[test]
     fn ssh_auto_profile_switch_can_be_disabled() {
         let config: SshConfig =
-            serde_yaml_ng::from_str("ssh_auto_profile_switch: false\n").expect("deserialize");
+            crate::yaml::from_str("ssh_auto_profile_switch: false\n").expect("deserialize");
 
         assert!(!config.ssh_auto_profile_switch);
         // Unspecified fields keep their defaults.

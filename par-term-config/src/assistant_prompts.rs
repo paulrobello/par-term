@@ -206,8 +206,8 @@ pub fn parse_prompt_markdown(input: &str) -> Result<AssistantPromptDraft, String
         return Err("missing closing YAML frontmatter delimiter".to_string());
     };
     let body = body.trim_start_matches(['\r', '\n']);
-    let metadata: AssistantPromptMetadata = serde_yaml_ng::from_str(frontmatter)
-        .map_err(|e| format!("parse prompt frontmatter: {e}"))?;
+    let metadata: AssistantPromptMetadata =
+        crate::yaml::from_str(frontmatter).map_err(|e| format!("parse prompt frontmatter: {e}"))?;
     let draft = AssistantPromptDraft {
         title: metadata.title,
         auto_submit: metadata.auto_submit,
@@ -230,7 +230,7 @@ pub fn serialize_prompt_markdown(draft: &AssistantPromptDraft) -> Result<String,
         title: draft.title.clone(),
         auto_submit: draft.auto_submit,
     };
-    let frontmatter = serde_yaml_ng::to_string(&metadata)
+    let frontmatter = crate::yaml::to_string(&metadata)
         .map_err(|e| format!("serialize prompt frontmatter: {e}"))?;
     Ok(format!(
         "---\n{}---\n\n{}\n",

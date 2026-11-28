@@ -102,7 +102,7 @@ agent_usage_hidden_agents:
 agent_usage_extra_records_dirs:
   - ~/Sync/agent-usage
 "#;
-        let parsed: AgentUsageConfig = serde_yaml_ng::from_str(yaml).expect("keys parse");
+        let parsed: AgentUsageConfig = crate::yaml::from_str(yaml).expect("keys parse");
         assert!(!parsed.agent_usage_enabled);
         assert_eq!(
             parsed.agent_usage_update_command.as_deref(),

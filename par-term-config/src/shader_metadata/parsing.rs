@@ -56,7 +56,7 @@ pub(super) fn extract_yaml_block(source: &str) -> Option<&str> {
 pub fn parse_shader_metadata(source: &str) -> Option<ShaderMetadata> {
     let yaml_trimmed = extract_yaml_block(source)?;
 
-    match serde_yaml_ng::from_str(yaml_trimmed) {
+    match crate::yaml::from_str(yaml_trimmed) {
         Ok(metadata) => {
             log::debug!("Parsed shader metadata: {:?}", metadata);
             Some(metadata)
@@ -78,7 +78,7 @@ pub fn parse_shader_metadata(source: &str) -> Option<ShaderMetadata> {
 /// of which YAML can fail to represent, so in practice this always returns
 /// `Ok`. The `Result` exists so a future field cannot silently panic here.
 pub fn serialize_metadata_to_yaml(metadata: &ShaderMetadata) -> Result<String, String> {
-    serde_yaml_ng::to_string(metadata).map_err(|e| format!("Failed to serialize metadata: {}", e))
+    crate::yaml::to_string(metadata).map_err(|e| format!("Failed to serialize metadata: {}", e))
 }
 
 /// Format shader metadata as a complete comment block ready to insert into a shader.
@@ -160,7 +160,7 @@ pub fn update_shader_metadata_file(path: &Path, metadata: &ShaderMetadata) -> Re
 pub fn parse_cursor_shader_metadata(source: &str) -> Option<CursorShaderMetadata> {
     let yaml_trimmed = extract_yaml_block(source)?;
 
-    match serde_yaml_ng::from_str(yaml_trimmed) {
+    match crate::yaml::from_str(yaml_trimmed) {
         Ok(metadata) => {
             log::debug!("Parsed cursor shader metadata: {:?}", metadata);
             Some(metadata)
@@ -183,7 +183,7 @@ pub fn parse_cursor_shader_metadata(source: &str) -> Option<CursorShaderMetadata
 pub fn serialize_cursor_metadata_to_yaml(
     metadata: &CursorShaderMetadata,
 ) -> Result<String, String> {
-    serde_yaml_ng::to_string(metadata).map_err(|e| format!("Failed to serialize metadata: {}", e))
+    crate::yaml::to_string(metadata).map_err(|e| format!("Failed to serialize metadata: {}", e))
 }
 
 /// Format cursor shader metadata as a complete comment block ready to insert into a shader.
