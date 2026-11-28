@@ -23,6 +23,10 @@ pub type SharedFontBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
 pub struct FontData {
     /// Raw font data bytes (TTF/OTF), shared per source file
     pub data: SharedFontBytes,
+    /// Which face of `data` this font is: 0 for a single-face file, the
+    /// position in the file for a face of a font collection (`.ttc`). The
+    /// bytes alone do not say, since every face of a collection shares them.
+    face_index: usize,
     /// Swash font reference for glyph operations.
     ///
     /// Deliberately private. The `'static` lifetime is fabricated by the transmute
@@ -90,8 +94,15 @@ impl FontData {
 
         Some(FontData {
             data: shared,
+            face_index,
             font_ref,
         })
+    }
+
+    /// Which face of [`FontData::bytes`] this font is: 0 for a single-face
+    /// file, the position in the file for a face of a font collection.
+    pub fn face_index(&self) -> usize {
+        self.face_index
     }
 
     /// Borrow the raw font bytes.

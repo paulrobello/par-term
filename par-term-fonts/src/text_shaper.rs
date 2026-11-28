@@ -114,7 +114,10 @@ pub struct ShapedRun {
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 struct ShapeCacheKey {
     text: String,
+    /// Which loaded font: differs for different fonts.
     font_index: usize,
+    /// Which face of that font's data: differs for faces of one collection.
+    face_index: usize,
     enable_ligatures: bool,
     enable_kerning: bool,
     script: Option<String>,
@@ -214,22 +217,29 @@ impl TextShaper {
     /// # Arguments
     /// * `text` - The text to shape
     /// * `font_data` - The font data (TrueType/OpenType)
-    /// * `font_index` - Font index for cache key
+    /// * `font_index` - Which loaded font `font_data` is. Identifies the
+    ///   font in the shape cache, so it must differ for different fonts.
+    /// * `face_index` - Which face of `font_data` to shape: 0 for a
+    ///   single-face file, the face's position in the file for a font
+    ///   collection (`.ttc`).
     /// * `options` - Shaping options
     ///
     /// # Returns
-    /// A `ShapedRun` containing the shaped glyphs and metadata
+    /// A `ShapedRun` containing the shaped glyphs and metadata. When
+    /// `face_index` names no face of `font_data`, the run has no glyphs.
     pub fn shape_text(
         &mut self,
         text: &str,
         font_data: &[u8],
         font_index: usize,
+        face_index: usize,
         options: ShapingOptions,
     ) -> Arc<ShapedRun> {
         // Check cache first
         let cache_key = ShapeCacheKey {
             text: text.to_string(),
             font_index,
+            face_index,
             enable_ligatures: options.enable_ligatures,
             enable_kerning: options.enable_kerning,
             script: options.script.clone(),
@@ -245,16 +255,18 @@ impl TextShaper {
         let clusters = self.detect_grapheme_clusters(text);
         let cluster_boundaries: Vec<usize> = clusters.iter().map(|(idx, _)| *idx).collect();
 
-        // Create the harfrust font reference and shaper data from font data.
-        // The face index is deliberately 0, as it was under rustybuzz:
-        // `font_index` selects the cache entry only.
-        let (font, shaper_data) = match FontRef::from_index(font_data, 0) {
-            Ok(font) => {
+        // The face named by `face_index`. A face that does not exist, or
+        // bytes that are not a font, shape nothing.
+        let face = u32::try_from(face_index)
+            .ok()
+            .and_then(|i| FontRef::from_index(font_data, i).ok());
+        let (font, shaper_data) = match face {
+            Some(font) => {
                 let data = ShaperData::new(&font);
                 (font, data)
             }
-            Err(_) => {
-                // If font parsing fails, return empty shaped run
+            None => {
+                // No such face, or not a font: return an empty shaped run
                 let run = Arc::new(ShapedRun {
                     text: text.to_string(),
                     glyphs: vec![],

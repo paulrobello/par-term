@@ -425,39 +425,29 @@ impl FontManager {
         styled_count + self.range_fonts.len() + self.fallbacks.len()
     }
 
-    /// Get Arc reference to font data for a font index.
-    fn get_font_data_arc(&self, font_index: usize) -> SharedFontBytes {
-        match font_index {
-            0 => Arc::clone(&self.primary.data),
-            1 => self
-                .bold
-                .as_ref()
-                .map(|f| Arc::clone(&f.data))
-                .unwrap_or_else(|| Arc::clone(&self.primary.data)),
-            2 => self
-                .italic
-                .as_ref()
-                .map(|f| Arc::clone(&f.data))
-                .unwrap_or_else(|| Arc::clone(&self.primary.data)),
-            3 => self
-                .bold_italic
-                .as_ref()
-                .map(|f| Arc::clone(&f.data))
-                .unwrap_or_else(|| Arc::clone(&self.primary.data)),
-            idx if idx >= 4 => {
-                let range_offset = idx - 4;
+    /// The face index and shared bytes of the font at `font_index`, which is
+    /// an index into this manager's fonts (not a face inside the file).
+    ///
+    /// `font_index` 0-3 selects the primary, bold, italic and bold-italic
+    /// styles; 4 and up select range fonts and then fallbacks. Each falls
+    /// back to the primary font when the requested one is not loaded.
+    fn font_at(&self, font_index: usize) -> Option<(usize, SharedFontBytes)> {
+        let font = match font_index {
+            0 => Some(&self.primary),
+            1 => self.bold.as_ref().or(Some(&self.primary)),
+            2 => self.italic.as_ref().or(Some(&self.primary)),
+            3 => self.bold_italic.as_ref().or(Some(&self.primary)),
+            idx => {
+                let range_offset = idx.checked_sub(4)?;
                 if range_offset < self.range_fonts.len() {
-                    Arc::clone(&self.range_fonts[range_offset].font.data)
+                    Some(&self.range_fonts[range_offset].font)
                 } else {
-                    let fallback_offset = range_offset - self.range_fonts.len();
-                    self.fallbacks
-                        .get(fallback_offset)
-                        .map(|fd| Arc::clone(&fd.data))
-                        .unwrap_or_else(|| Arc::clone(&self.primary.data))
+                    let fallback_offset = range_offset.checked_sub(self.range_fonts.len())?;
+                    self.fallbacks.get(fallback_offset)
                 }
             }
-            _ => Arc::clone(&self.primary.data),
-        }
+        };
+        font.map(|f| (f.face_index(), Arc::clone(&f.data)))
     }
 
     /// Shape text using the appropriate font.
@@ -471,9 +461,7 @@ impl FontManager {
         options: ShapingOptions,
     ) -> Arc<ShapedRun> {
         let font_index = self.get_styled_font_index(bold, italic);
-        let font_data_arc = self.get_font_data_arc(font_index);
-        self.text_shaper
-            .shape_text(text, font_data_arc.as_ref().as_ref(), font_index, options)
+        self.shape_text_with_font_index(text, font_index, options)
     }
 
     /// Shape text using a specific font index.
@@ -483,9 +471,16 @@ impl FontManager {
         font_index: usize,
         options: ShapingOptions,
     ) -> Arc<ShapedRun> {
-        let font_data_arc = self.get_font_data_arc(font_index);
-        self.text_shaper
-            .shape_text(text, font_data_arc.as_ref().as_ref(), font_index, options)
+        let (face_index, font_data_arc) = self
+            .font_at(font_index)
+            .unwrap_or_else(|| (self.primary.face_index(), Arc::clone(&self.primary.data)));
+        self.text_shaper.shape_text(
+            text,
+            font_data_arc.as_ref().as_ref(),
+            font_index,
+            face_index,
+            options,
+        )
     }
 
     /// Clear the text shaping cache.
@@ -542,6 +537,7 @@ impl FontManager {
                     grapheme,
                     font_data,
                     range_font.font_index,
+                    range_font.font.face_index(),
                     options,
                 );
 
@@ -561,12 +557,15 @@ impl FontManager {
 
         // Try styled font
         let font_index = self.get_styled_font_index(bold, italic);
-        let font_data_arc = self.get_font_data_arc(font_index);
+        let (face_index, font_data_arc) = self
+            .font_at(font_index)
+            .unwrap_or_else(|| (self.primary.face_index(), Arc::clone(&self.primary.data)));
         let options = ShapingOptions::default();
         let shaped = self.text_shaper.shape_text(
             grapheme,
             font_data_arc.as_ref().as_ref(),
             font_index,
+            face_index,
             options,
         );
 
@@ -586,9 +585,13 @@ impl FontManager {
         for (idx, fallback) in self.fallbacks.iter().enumerate() {
             let font_idx = fallback_start_index + idx;
             let options = ShapingOptions::default();
-            let shaped = self
-                .text_shaper
-                .shape_text(grapheme, fallback.bytes(), font_idx, options);
+            let shaped = self.text_shaper.shape_text(
+                grapheme,
+                fallback.bytes(),
+                font_idx,
+                fallback.face_index(),
+                options,
+            );
 
             if !shaped.glyphs.is_empty() && shaped.glyphs[0].glyph_id != 0 {
                 log::debug!(

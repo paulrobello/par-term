@@ -9,6 +9,7 @@
 //! the shaper, and the "no ligatures" cases prove the option turns it off.
 
 use par_term_fonts::{ShapingOptions, TextShaper};
+use std::sync::Arc;
 
 const FONT: &[u8] = include_bytes!("../fonts/DejaVuSansMono.ttf");
 
@@ -17,7 +18,7 @@ type Golden = (u32, u32, f32);
 
 fn shape(text: &str, options: ShapingOptions) -> (Vec<Golden>, f32) {
     let mut shaper = TextShaper::new();
-    let run = shaper.shape_text(text, FONT, 0, options);
+    let run = shaper.shape_text(text, FONT, 0, 0, options);
     (
         run.glyphs
             .iter()
@@ -167,7 +168,7 @@ fn empty_text_shapes_to_no_glyphs() {
 #[test]
 fn unparsable_font_data_shapes_to_no_glyphs() {
     let mut shaper = TextShaper::new();
-    let run = shaper.shape_text("abc", b"not a font at all", 0, ShapingOptions::default());
+    let run = shaper.shape_text("abc", b"not a font at all", 0, 0, ShapingOptions::default());
     assert!(run.glyphs.is_empty());
     assert_eq!(run.total_advance, 0.0);
 }
@@ -197,5 +198,79 @@ fn an_unknown_script_hint_falls_back_to_inference() {
     assert_eq!(
         glyphs.iter().map(|g| g.0).collect::<Vec<_>>(),
         vec![3042, 3, 3043]
+    );
+}
+
+/// The repo font has one face, so face 0 is the only valid index for it.
+/// The fourth argument of `shape_text` is the face index inside the font
+/// data, and any other value names a face that does not exist.
+#[test]
+fn a_face_that_does_not_exist_shapes_nothing() {
+    for face in [1usize, 5, usize::MAX] {
+        let mut shaper = TextShaper::new();
+        let run = shaper.shape_text("fi", FONT, 0, face, ShapingOptions::default());
+        assert!(
+            run.glyphs.is_empty(),
+            "face {face} does not exist in a single-face font, yet shaped {:?}",
+            run.glyphs
+        );
+        assert_eq!(run.total_advance, 0.0, "advance for face {face}");
+    }
+}
+
+#[test]
+fn face_zero_still_shapes_the_single_face_font() {
+    // The existing golden cases all pass 0; this states the pairing with
+    // the test above explicitly.
+    let (glyphs, _) = shape("fi", ShapingOptions::default());
+    assert_eq!(glyphs.iter().map(|g| g.0).collect::<Vec<_>>(), vec![3042]);
+}
+
+/// The shape cache is keyed on the face as well as the text, so a run shaped
+/// against one face is never returned for a request against another.
+#[test]
+fn the_cache_does_not_return_one_faces_run_for_another_face() {
+    let mut shaper = TextShaper::new();
+    let valid = shaper.shape_text("fi", FONT, 0, 0, ShapingOptions::default());
+
+    // Same text, same options, different face: must not be the cached run.
+    let missing = shaper.shape_text("fi", FONT, 0, 1, ShapingOptions::default());
+    assert!(
+        missing.glyphs.is_empty(),
+        "the cached face 0 run was returned for face 1"
+    );
+
+    // And the cached face 0 run is still served correctly afterwards.
+    let again = shaper.shape_text("fi", FONT, 0, 0, ShapingOptions::default());
+    assert!(Arc::ptr_eq(&valid, &again), "face 0 should stay cached");
+}
+
+/// Every single-face font is face 0, so the cache cannot be keyed on the
+/// face alone: two different fonts would share one entry and the second
+/// would be drawn with the first's glyphs. `font_index` is what tells
+/// fonts apart, and this pins that it still does.
+#[test]
+fn two_fonts_with_the_same_face_number_do_not_share_a_cache_entry() {
+    const OTHER: &[u8] = b"not a font, but a different font_index";
+    let mut shaper = TextShaper::new();
+    let options = ShapingOptions::default();
+
+    let real = shaper.shape_text("fi", FONT, 0, 0, options.clone());
+    assert_eq!(real.glyphs.len(), 1);
+
+    // A different font_index with the same face number: the second font
+    // is not a font at all, so it must shape nothing rather than return
+    // the first font's cached run.
+    let other = shaper.shape_text("fi", OTHER, 1, 0, options.clone());
+    assert!(
+        other.glyphs.is_empty(),
+        "font 1 returned font 0's cached run"
+    );
+
+    // And the same face of the same font is still served from the cache.
+    let again = shaper.shape_text("fi", FONT, 0, 0, options);
+    assert!(
+        Arc::ptr_eq(&real, &again),
+        "font 0 face 0 should stay cached"
     );
 }

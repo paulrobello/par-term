@@ -121,7 +121,7 @@ fn test_text_shaper_default() {
 fn test_text_shaper_shape_with_embedded_font() {
     let mut shaper = TextShaper::new();
     let options = ShapingOptions::default();
-    let result = shaper.shape_text("Hello", TEST_FONT, 0, options);
+    let result = shaper.shape_text("Hello", TEST_FONT, 0, 0, options);
     assert!(!result.glyphs.is_empty(), "Should produce shaped glyphs");
     assert_eq!(result.text, "Hello");
     assert!(result.total_advance > 0.0, "Should have positive advance");
@@ -133,10 +133,10 @@ fn test_text_shaper_caching() {
     let options = ShapingOptions::default();
 
     // Shape the same text twice
-    let _result1 = shaper.shape_text("test", TEST_FONT, 0, options.clone());
+    let _result1 = shaper.shape_text("test", TEST_FONT, 0, 0, options.clone());
     assert_eq!(shaper.cache_size(), 1, "Should have 1 cached entry");
 
-    let _result2 = shaper.shape_text("test", TEST_FONT, 0, options);
+    let _result2 = shaper.shape_text("test", TEST_FONT, 0, 0, options);
     assert_eq!(
         shaper.cache_size(),
         1,
@@ -148,7 +148,7 @@ fn test_text_shaper_caching() {
 fn test_text_shaper_clear_cache() {
     let mut shaper = TextShaper::new();
     let options = ShapingOptions::default();
-    let _ = shaper.shape_text("test", TEST_FONT, 0, options);
+    let _ = shaper.shape_text("test", TEST_FONT, 0, 0, options);
     assert_eq!(shaper.cache_size(), 1);
     shaper.clear_cache();
     assert_eq!(shaper.cache_size(), 0, "Cache should be empty after clear");
