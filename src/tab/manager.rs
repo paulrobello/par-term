@@ -198,66 +198,56 @@ impl TabManager {
 
     /// Close one tab through the fast-shutdown path.
     ///
-    /// The tab and its panes are marked `shutdown_fast` and their PTYs
-    /// pre-killed, so the inline drop is immediate, and the terminal
-    /// `Arc`s plus session loggers are released on background threads:
-    /// the LAST Arc's drop runs `TerminalManager::drop` →
-    /// `PtySession::drop`, which waits on the reader thread (up to its
-    /// 2 s timeout per session) — unbounded blocking work that must
-    /// never run on the UI thread. Mux teardown calls this because
-    /// detach and daemon death close every mux tab at once, multiplying
-    /// that wait. Same return contract as [`Self::close_tab`].
+    /// Remove the tab and stop refresh tasks on the caller. Log finalization,
+    /// PTY kill/reap, and release of the tab's terminal references run on a
+    /// background worker. Same return contract as [`Self::close_tab`].
     pub fn close_tab_fast(&mut self, id: TabId) -> bool {
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
-            tab.stop_refresh_task();
-            let mut terminal_arcs = vec![Arc::clone(&tab.terminal)];
-            let mut session_loggers = vec![Arc::clone(&tab.session_logger)];
-            if let Some(ref mut pm) = tab.pane_manager {
-                for pane in pm.all_panes_mut() {
-                    pane.stop_refresh_task();
-                    session_loggers.push(Arc::clone(&pane.session_logger));
-                    terminal_arcs.push(Arc::clone(&pane.terminal));
-                    pane.shutdown_fast = true;
+        let Some((mut tab, is_empty)) = self.remove_tab(id) else {
+            return self.tabs.is_empty();
+        };
+        tab.stop_refresh_task();
+        let mut terminal_arcs = vec![Arc::clone(&tab.terminal)];
+        let mut session_loggers = vec![Arc::clone(&tab.session_logger)];
+        if let Some(ref mut pm) = tab.pane_manager {
+            for pane in pm.all_panes_mut() {
+                pane.stop_refresh_task();
+                session_loggers.push(Arc::clone(&pane.session_logger));
+                terminal_arcs.push(Arc::clone(&pane.terminal));
+                pane.shutdown_fast = true;
+            }
+        }
+        tab.shutdown_fast = true;
+
+        // Release every Tab/Pane reference before the worker can drop its
+        // copies. Otherwise the last Arc could still be dropped here.
+        drop(tab);
+
+        #[cfg(test)]
+        let before_pty_cleanup = tests::BEFORE_PTY_CLEANUP.take();
+        spawn_tab_cleanup(move || {
+            #[cfg(test)]
+            if let Some(hook) = before_pty_cleanup {
+                hook();
+            }
+
+            for logger_arc in session_loggers {
+                // Taking the logger also breaks the v3 exporter cycle:
+                // terminal callback -> logger slot -> exporter -> terminal.
+                let logger = logger_arc.lock().take();
+                if let Some(mut logger) = logger {
+                    logger.stop().warn_on_err("session logger stop");
                 }
             }
-            tab.shutdown_fast = true;
-
-            // Pre-kill the PTYs (SIGKILL, non-blocking) so the background
-            // drops finish quickly.
             for arc in &terminal_arcs {
                 if let Ok(mut term) = arc.try_write()
                     && term.is_running()
                 {
-                    let _ = term.kill();
+                    term.kill().warn_on_err("mux pty kill");
                 }
             }
-
-            // Fire-and-forget cleanup, exactly like the window-close fast
-            // path (`WindowState::perform_shutdown`): logger stop flushes
-            // buffered I/O and the Arc drops may wait on reader threads —
-            // both belong off the UI thread, in parallel per session.
-            std::thread::Builder::new()
-                .name("mux-logger-cleanup".into())
-                .spawn(move || {
-                    for logger_arc in session_loggers {
-                        if let Some(ref mut logger) = *logger_arc.lock() {
-                            logger.stop().warn_on_err("session logger stop");
-                        }
-                    }
-                })
-                .warn_on_err("mux session logger cleanup thread spawn");
-            for (i, arc) in terminal_arcs.into_iter().enumerate() {
-                std::thread::Builder::new()
-                    .name(format!("mux-pty-cleanup-{i}"))
-                    .spawn(move || drop(arc))
-                    .warn_on_err("mux pty cleanup thread spawn");
-            }
-        }
-
-        // The tab drops inline below with `shutdown_fast` set — Tab::drop
-        // returns immediately; active-tab switching and renumbering are
-        // close_tab's.
-        self.close_tab(id)
+            drop(terminal_arcs);
+        });
+        is_empty
     }
 
     /// Remove a tab by ID without dropping it, returning the live Tab.
@@ -570,6 +560,28 @@ impl TabManager {
     }
 }
 
+fn spawn_tab_cleanup(cleanup: impl FnOnce() + Send + 'static) {
+    // Builder::spawn drops the closure on failure. Keep the cleanup job
+    // separately so that failure cannot skip logger finalization or PTY kill.
+    let pending = Arc::new(parking_lot::Mutex::new(Some(cleanup)));
+    let worker_pending = Arc::clone(&pending);
+    if let Err(err) = std::thread::Builder::new()
+        .name("mux-tab-cleanup".into())
+        .spawn(move || {
+            let cleanup = worker_pending.lock().take();
+            if let Some(cleanup) = cleanup {
+                cleanup();
+            }
+        })
+    {
+        log::warn!("Failed to start mux tab cleanup worker: {err}; cleaning up inline");
+        let cleanup = pending.lock().take();
+        if let Some(cleanup) = cleanup {
+            cleanup();
+        }
+    }
+}
+
 impl Default for TabManager {
     fn default() -> Self {
         Self::new()
@@ -604,6 +616,72 @@ mod tests {
             mgr.active_tab_id = Some(*last);
         }
         mgr
+    }
+
+    thread_local! {
+        pub(super) static BEFORE_PTY_CLEANUP: std::cell::Cell<Option<Box<dyn FnOnce() + Send>>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn close_tab_fast_returns_while_terminal_cleanup_is_held() {
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::Duration;
+
+        struct ReportDrop(mpsc::Sender<thread::ThreadId>);
+        impl Drop for ReportDrop {
+            fn drop(&mut self) {
+                let _ = self.0.send(thread::current().id());
+            }
+        }
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (closed_tx, closed_rx) = mpsc::channel();
+        let (drop_tx, drop_rx) = mpsc::channel();
+        let caller = thread::spawn(move || {
+            let mut mgr = manager_with_ids(&[1, 2]);
+            let terminal = &mgr.get_tab(2).unwrap().terminal;
+            let weak = Arc::downgrade(terminal);
+            // Nothing else owns this callback: its capture drops with the stub PTY.
+            let probe = ReportDrop(drop_tx);
+            terminal.blocking_read().set_output_callback(move |_| {
+                let _keep_capture = &probe;
+            });
+            BEFORE_PTY_CLEANUP.set(Some(Box::new(move || {
+                let _ = entered_tx.send(thread::current().id());
+                let _ = release_rx.recv();
+            })));
+
+            let was_last = mgr.close_tab_fast(2);
+            closed_tx
+                .send((was_last, mgr.tab_count(), mgr.active_tab_id(), weak))
+                .unwrap();
+        });
+
+        // Timeouts bound failures. The success condition is channel ordering,
+        // independent of actual PTY teardown time.
+        let deadline = Duration::from_secs(5);
+        let worker = entered_rx.recv_timeout(deadline).expect("cleanup entered");
+        let closed = closed_rx.recv_timeout(deadline);
+        let drop_while_held = drop_rx.try_recv();
+        drop(release_tx);
+        let caller_id = caller.thread().id();
+        caller.join().expect("close caller finished");
+
+        let (was_last, tab_count, active, terminal) =
+            closed.expect("close must return before cleanup is released");
+        assert!(!was_last);
+        assert_eq!(tab_count, 1);
+        assert_eq!(active, Some(1));
+        assert_eq!(drop_while_held, Err(mpsc::TryRecvError::Empty));
+        assert_ne!(worker, caller_id);
+        assert_eq!(
+            drop_rx.recv_timeout(deadline).expect("terminal dropped"),
+            worker
+        );
+        assert!(terminal.upgrade().is_none());
     }
 
     fn titles(mgr: &TabManager) -> Vec<String> {
