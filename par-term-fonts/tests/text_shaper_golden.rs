@@ -274,3 +274,48 @@ fn two_fonts_with_the_same_face_number_do_not_share_a_cache_entry() {
         "font 0 face 0 should stay cached"
     );
 }
+
+/// A real two-face collection, built by `scripts/build_two_face_ttc.py` from
+/// the repo font and Hack Regular (both freely licensed; see the LICENSE
+/// files beside the fonts). Its faces have different metrics, so shaping
+/// the same text against each must give different results.
+const COLLECTION: &[u8] = include_bytes!("../fonts/TwoFace.ttc");
+
+#[test]
+fn two_faces_of_one_collection_shape_differently() {
+    let text = "WWWWW office fi";
+    let options = ShapingOptions::default();
+    let mut shaper = TextShaper::new();
+    let face_zero = shaper.shape_text(text, COLLECTION, 0, 0, options.clone());
+    let face_one = shaper.shape_text(text, COLLECTION, 0, 1, options.clone());
+
+    assert!(
+        !face_zero.glyphs.is_empty() && !face_one.glyphs.is_empty(),
+        "both faces exist and shape the text: face 0 {} glyphs, face 1 {}",
+        face_zero.glyphs.len(),
+        face_one.glyphs.len()
+    );
+    assert_ne!(
+        face_zero.total_advance, face_one.total_advance,
+        "the two faces have different metrics, so the advances differ"
+    );
+    assert!(
+        !Arc::ptr_eq(&face_zero, &face_one),
+        "two faces must not share one cached run"
+    );
+
+    // Face 0 of the collection is the repo font, byte for byte, so it
+    // shapes exactly as the standalone file does.
+    let standalone = shaper.shape_text(text, FONT, 1, 0, options);
+    let ids = |run: &par_term_fonts::ShapedRun| {
+        run.glyphs
+            .iter()
+            .map(|g| (g.glyph_id, g.cluster, g.x_advance))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&face_zero), ids(&standalone));
+
+    // A collection with two faces has no face 2.
+    let missing = shaper.shape_text(text, COLLECTION, 0, 2, ShapingOptions::default());
+    assert!(missing.glyphs.is_empty(), "face 2 does not exist");
+}
