@@ -26,6 +26,8 @@ pub(super) struct RenderEguiParams<'a> {
     pub(super) scrollback_len: usize,
     pub(super) any_modal_visible: bool,
     pub(super) show_scrollbar: bool,
+    /// Keep the status bar aligned with the reserved scrollbar strip.
+    pub(super) reserve_scrollbar_strip: bool,
 }
 
 impl WindowState {
@@ -47,6 +49,7 @@ impl WindowState {
             scrollback_len,
             any_modal_visible,
             show_scrollbar,
+            reserve_scrollbar_strip,
         } = params;
         let egui_start = std::time::Instant::now();
 
@@ -239,6 +242,7 @@ impl WindowState {
                             &self.config.load(),
                             session_vars,
                             self.is_fullscreen,
+                            reserve_scrollbar_strip,
                         );
                         if status_bar_action
                             == Some(crate::status_bar::StatusBarAction::ShowUpdateDialog)

@@ -125,6 +125,13 @@ pub(super) fn gather_panes(input: PaneGatherInput<'_>) -> Option<PaneGatherOutpu
     // edge stays free for the scrollbar. The tmux gateway pushes the full
     // width, so its tabs keep the full content area.
     let mux_tab = mux_attached && tab_is_daemon_driven;
+    // The daemon's grid always excludes the strip (mux_client_grid),
+    // whatever the scrollbar is doing, so a par-mux tab's layout keeps it.
+    let scrollbar_inset = if mux_tab {
+        sizing.scrollbar_width
+    } else {
+        scrollbar_inset
+    };
     let mut layout = layout_panes(
         pane_manager,
         config,

@@ -86,6 +86,18 @@ impl WindowState {
     // Scrollbar visibility
     // ========================================================================
 
+    /// Whether a scrollbar can be drawn for the active tab: it has scrollback.
+    ///
+    /// The layout reserves the scrollbar strip on this, not on
+    /// [`Self::should_show_scrollbar`]. With autohide the bar shows and hides
+    /// while the scrollback stays, and reserving by visibility would change
+    /// the column count each way, reflowing the terminal on every reveal.
+    pub(crate) fn scrollbar_can_appear(&self) -> bool {
+        self.tab_manager
+            .active_tab()
+            .is_some_and(|t| t.active_cache().scrollback_len > 0)
+    }
+
     /// Determine if scrollbar should be visible based on autohide setting and recent activity
     pub(crate) fn should_show_scrollbar(&self) -> bool {
         let tab = match self.tab_manager.active_tab() {

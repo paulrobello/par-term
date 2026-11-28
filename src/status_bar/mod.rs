@@ -161,6 +161,22 @@ pub struct StatusBarUI {
     theme_load_count: usize,
 }
 
+/// Left or right inner margin of the status bar frame, in points.
+pub(crate) const STATUS_BAR_H_MARGIN: f32 = 8.0;
+
+/// Content width of the status bar in a window `window_width` points wide:
+/// the window minus the frame margins, and minus the scrollbar column only
+/// while a scrollbar is on screen. With none, the bar runs to the window
+/// edge like the cell grid does.
+pub(crate) fn bar_content_width(config: &Config, window_width: f32, scrollbar_shown: bool) -> f32 {
+    let scrollbar_reserved = if scrollbar_shown {
+        config.scrollbar.scrollbar_width + 2.0
+    } else {
+        0.0
+    };
+    (window_width - scrollbar_reserved - STATUS_BAR_H_MARGIN * 2.0).max(0.0)
+}
+
 impl StatusBarUI {
     /// Create a new status bar UI.
     pub fn new() -> Self {
@@ -404,6 +420,7 @@ impl StatusBarUI {
         config: &Config,
         session_vars: &SessionVariables,
         is_fullscreen: bool,
+        scrollbar_shown: bool,
     ) -> (f32, Option<StatusBarAction>) {
         if !config.status_bar.status_bar_enabled || self.should_hide(config, is_fullscreen) {
             return (0.0, None);
@@ -463,12 +480,10 @@ impl StatusBarUI {
         // Use an egui::Area with a fixed size so the status bar stops before
         // the scrollbar column.  TopBottomPanel always spans the full window
         // width and ignores every attempt to narrow it.
-        let h_margin: f32 = 8.0; // left + right inner margin per side
+        let h_margin: f32 = STATUS_BAR_H_MARGIN; // left + right inner margin per side
         let v_margin: f32 = 2.0; // top + bottom inner margin per side
-        let scrollbar_reserved = config.scrollbar.scrollbar_width + 2.0;
         let viewport = ctx.input(|i| i.viewport_rect());
-        // Content width is the frame width minus both horizontal margins.
-        let content_width = (viewport.width() - scrollbar_reserved - h_margin * 2.0).max(0.0);
+        let content_width = bar_content_width(config, viewport.width(), scrollbar_shown);
         let content_height = (bar_height - v_margin * 2.0).max(0.0);
 
         let bar_pos = match config.status_bar.status_bar_position {

@@ -27,6 +27,7 @@ impl crate::app::window_state::WindowState {
         let is_tmux_gateway = self.is_gateway_active();
         let is_tmux_connected = self.is_tmux_connected();
         let show_scrollbar = self.should_show_scrollbar();
+        let scrollbar_can_appear = self.scrollbar_can_appear();
         let cursor_opacity = self.cursor_anim.cursor_opacity;
         let status_bar_height =
             crate::tmux_status_bar_ui::TmuxStatusBarUI::height(&config, is_tmux_connected);
@@ -78,10 +79,12 @@ impl crate::app::window_state::WindowState {
                 effective_pane_padding,
                 cursor_opacity,
                 pane_count,
-                PaneLayoutOptions {
-                    scrollbar_inset: sizing.scrollbar_width,
+                PaneLayoutOptions::new(
+                    sizing.scrollbar_width,
+                    scrollbar_can_appear,
+                    pane_count,
                     mux_attached,
-                },
+                ),
                 &self.copy_mode,
             )
         }) else {

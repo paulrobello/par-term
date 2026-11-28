@@ -83,7 +83,7 @@ fn click(bar: &mut StatusBarUI, config: &Config, pos: Pos2) -> Option<StatusBarA
 
     for pressed in [None, None, Some(true), Some(false)] {
         ctx.begin_pass(frame(pos, pressed));
-        action = bar.render(&ctx, config, &session, false).1;
+        action = bar.render(&ctx, config, &session, false, true).1;
         ctx.end_pass().textures_delta.clear();
     }
     action
@@ -202,7 +202,7 @@ fn click_at_width(
     };
     for pressed in [None, None, Some(true), Some(false)] {
         ctx.begin_pass(frame(pos, pressed));
-        action = bar.render(&ctx, config, &session, false).1;
+        action = bar.render(&ctx, config, &session, false, true).1;
         ctx.end_pass().textures_delta.clear();
     }
     action
@@ -252,5 +252,33 @@ fn narrow_window_hides_every_segment_nothing_clickable() {
         click_at_width(&mut bar, &config, 8.0, RIGHT_CLICK),
         None,
         "hidden right widget must not be clickable"
+    );
+}
+
+/// The status bar frame's right edge in a window `width` points wide: the
+/// content width plus the frame's margin on each side.
+fn bar_right_edge(config: &Config, width: f32, scrollbar_shown: bool) -> f32 {
+    let margin = crate::status_bar::STATUS_BAR_H_MARGIN;
+    crate::status_bar::bar_content_width(config, width, scrollbar_shown) + margin * 2.0
+}
+
+#[test]
+fn status_bar_reaches_the_window_edge_without_a_scrollbar() {
+    let config = Config::default();
+    assert_eq!(
+        bar_right_edge(&config, 1200.0, false),
+        1200.0,
+        "no scrollbar on screen: the bar spans the window"
+    );
+}
+
+#[test]
+fn status_bar_stops_short_of_a_visible_scrollbar() {
+    let config = Config::default();
+    let reserved = config.scrollbar.scrollbar_width + 2.0;
+    assert_eq!(
+        bar_right_edge(&config, 1200.0, true),
+        1200.0 - reserved,
+        "a scrollbar is on screen: the bar leaves its column free"
     );
 }

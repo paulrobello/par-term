@@ -59,6 +59,28 @@ pub(super) struct PaneLayoutOptions {
     pub(super) mux_attached: bool,
 }
 
+impl PaneLayoutOptions {
+    /// The width reservations for this frame.
+    ///
+    /// The scrollbar strip is reserved only where a scrollbar can be drawn
+    /// over the cells. A single pane without scrollback needs none, so
+    /// its grid runs to the window edge; reserving the strip there left an
+    /// empty band between the last column and the window edge. Split panes
+    /// always keep it so a focus change never changes their column count.
+    pub(super) fn new(
+        scrollbar_width: f32,
+        scrollbar_can_appear: bool,
+        pane_count: usize,
+        mux_attached: bool,
+    ) -> Self {
+        let reserve = pane_count > 1 || scrollbar_can_appear;
+        Self {
+            scrollbar_inset: if reserve { scrollbar_width } else { 0.0 },
+            mux_attached,
+        }
+    }
+}
+
 /// What one frame gathered for the active tab's panes.
 #[derive(Default)]
 pub(super) struct PaneGatherOutput {
@@ -386,6 +408,100 @@ mod copy_mode_cursor_tests {
         );
         assert_eq!(copy_mode.screen_cursor_pos(0), Some(expected));
         assert_eq!(gather_cursor(&mut tab, &copy_mode), Some(expected));
+    }
+
+    /// The cell grid's right edge, relative to the pane's right edge, and the
+    /// grid's column count.
+    fn grid_right_edge(tab: &mut crate::tab::Tab, options: PaneLayoutOptions) -> (f32, usize) {
+        let pane = gather_pane_render_data(
+            tab,
+            &Config::default(),
+            &sizing_80x24(),
+            0.0,
+            1.0,
+            1,
+            options,
+            &CopyModeState::new(),
+        )
+        .expect("pane data")
+        .pane_data
+        .remove(0);
+        let grid_right =
+            pane.viewport.x + pane.viewport.content_offset_x + pane.grid_size.0 as f32 * 8.0;
+        (
+            pane.viewport.x + pane.viewport.width - grid_right,
+            pane.grid_size.0,
+        )
+    }
+
+    /// A single pane with the scrollbar hidden fills the pane: the grid ends
+    /// at the pane's right edge and takes every column that fits.
+    #[test]
+    fn single_pane_without_scrollbar_runs_to_the_pane_edge() {
+        let (mut tab, _sb_len) = tab_with_fed_pane();
+        let (gap, cols) = grid_right_edge(&mut tab, PaneLayoutOptions::new(15.0, false, 1, false));
+        assert_eq!(cols, 80, "640 px at 8 px per cell fits 80 columns");
+        assert!(
+            gap < 8.0,
+            "the grid must end within one cell of the pane edge, was {gap} px short"
+        );
+    }
+
+    /// Split panes keep the strip so a focus change never reflows them.
+    #[test]
+    fn split_panes_keep_the_scrollbar_strip_without_a_scrollbar() {
+        let (mut tab, _sb_len) = tab_with_fed_pane();
+        let options = PaneLayoutOptions::new(15.0, false, 2, false);
+        assert_eq!(options.scrollbar_inset, 15.0);
+        let (gap, cols) = grid_right_edge(&mut tab, options);
+        assert_eq!(cols, 80 - 2, "the strip is reserved in split mode");
+        assert!(gap >= 15.0, "split panes reserve the strip, gap was {gap}");
+    }
+
+    /// With the scrollbar on screen the strip stays reserved so the bar does
+    /// not cover the last columns.
+    #[test]
+    fn single_pane_with_scrollbar_keeps_the_strip() {
+        let options = PaneLayoutOptions::new(15.0, true, 1, false);
+        assert_eq!(options.scrollbar_inset, 15.0);
+    }
+
+    /// A par-mux tab is drawn with the daemon's grid, which always excludes
+    /// the scrollbar strip. Its pane keeps the matching reduced layout with
+    /// no scrollbar on screen, so its cells start at the pane's left edge
+    /// where the daemon's positions put them.
+    #[test]
+    fn mux_tab_keeps_the_daemon_layout_without_a_scrollbar() {
+        let (mut tab, _sb_len) = tab_with_fed_pane();
+        tab.tmux.tmux_pane_id = Some(0);
+        // The daemon's grid for a 640 px window: 80 columns less the 2 that
+        // the 15 px scrollbar strip reserves.
+        let term = TerminalManager::new_with_scrollback(78, 24, 200).expect("terminal");
+        let pm = tab.pane_manager.as_mut().expect("pane manager");
+        let pane_id = pm.focused_pane_id().expect("focused pane");
+        pm.get_pane_mut(pane_id).expect("pane").terminal = Arc::new(RwLock::new(term));
+
+        let mut sizing = sizing_80x24();
+        sizing.scrollbar_width = 15.0;
+        let pane = gather_pane_render_data(
+            &mut tab,
+            &Config::default(),
+            &sizing,
+            0.0,
+            1.0,
+            1,
+            PaneLayoutOptions::new(15.0, false, 1, true),
+            &CopyModeState::new(),
+        )
+        .expect("pane data")
+        .pane_data
+        .remove(0);
+
+        assert_eq!(pane.grid_size.0, 78, "drawn with the daemon's grid");
+        assert_eq!(
+            pane.viewport.content_offset_x, 0.0,
+            "the grid must start at the pane's left edge"
+        );
     }
 
     /// A copy-mode cursor moved into scrollback stays visible at

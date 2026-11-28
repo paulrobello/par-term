@@ -68,6 +68,7 @@ impl WindowState {
             .and_then(|t| t.pane_manager.as_ref())
             .map(|pm| pm.pane_count())
             .unwrap_or(0);
+        let scrollbar_can_appear = self.scrollbar_can_appear();
         // In split mode, add half the divider width as a mandatory base so content
         // doesn't render under the divider line, plus the user-configured extra padding.
         // Single-pane and tmux-gateway modes use zero padding (no dividers present).
@@ -219,6 +220,7 @@ impl WindowState {
                 scrollback_len,
                 any_modal_visible,
                 show_scrollbar,
+                reserve_scrollbar_strip: scrollbar_can_appear || active_pane_count > 1,
             })
         } else {
             None
@@ -280,13 +282,16 @@ impl WindowState {
                         effective_pane_padding,
                         self.cursor_anim.cursor_opacity,
                         pane_count,
-                        // Always pass scrollbar width in split-pane mode so all
-                        // panes have a stable column count regardless of focus or
-                        // scrollback state — prevents layout reflow on pane click.
-                        pane_render::PaneLayoutOptions {
-                            scrollbar_inset: sizing.scrollbar_width,
+                        // Split panes always keep the strip so all of them
+                        // have a stable column count regardless of focus or
+                        // scrollback state — prevents layout reflow on pane
+                        // click.
+                        pane_render::PaneLayoutOptions::new(
+                            sizing.scrollbar_width,
+                            scrollbar_can_appear,
+                            pane_count,
                             mux_attached,
-                        },
+                        ),
                         &self.copy_mode,
                     )
                 });
