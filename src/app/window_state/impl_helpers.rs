@@ -35,8 +35,18 @@ impl WindowState {
     ///
     /// Prefer this over the inline `if let Some(window) = &self.window { window.request_redraw() }`
     /// pattern (AUD-032).
+    ///
+    /// No-ops while the window is idle-quiesced (O1): every self-driven
+    /// redraw request is gated here. Events that exit quiesce stamp the
+    /// idle state first (see `handle_window_event`), so their redraws pass;
+    /// cross-thread `window.request_redraw()` callers (the per-tab refresh
+    /// task) bypass this gate by design — they are the PTY-output exit.
     #[inline]
     pub(crate) fn request_redraw(&self) {
+        if self.focus_state.idle.is_quiesced() {
+            crate::debug_trace!("REDRAW", "request_redraw suppressed (idle quiesce)");
+            return;
+        }
         if let Some(window) = &self.window {
             crate::debug_trace!("REDRAW", "request_redraw called");
             window.request_redraw();

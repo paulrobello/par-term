@@ -26,6 +26,12 @@ impl ApplicationHandler<AppEvent> for WindowManager {
                     self.windows.len()
                 );
                 for window_state in self.windows.values_mut() {
+                    // An OS-driven display change is external activity: exit
+                    // quiesce so the reconfigure's redraw passes the gate.
+                    window_state
+                        .focus_state
+                        .idle
+                        .note_activity(Instant::now(), "display configuration changed");
                     window_state.force_surface_reconfigure();
                 }
                 display_change_gate().clear();
@@ -561,11 +567,10 @@ impl ApplicationHandler<AppEvent> for WindowManager {
         {
             wake_requests.push(WakeRequest {
                 needs_poll: false,
-                wake_at,
-                // The Settings window may be slept through until its own
-                // repaint is due, but not past it.
-                #[cfg(target_os = "macos")]
-                idle_sleep_cap: Some(wake_at),
+                wake_at: Some(wake_at),
+                // The Settings window is a plain timed repaint; it never
+                // settles into the O1 idle `Wait` (its own wake is due now).
+                wait_for_event: false,
             });
         }
 

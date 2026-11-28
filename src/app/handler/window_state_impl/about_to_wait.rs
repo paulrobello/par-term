@@ -24,22 +24,28 @@ mod poll_tasks;
 #[cfg(test)]
 mod poll_tasks_tests;
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::app::handler::wake::WakeRequest;
 use crate::app::window_state::WindowState;
+use crate::tab::TabId;
 
 use poll_tasks::{DrainOutcome, FrameBudget, TaskEffects, WakeSchedule};
 
-/// macOS only: longest explicit sleep taken per idle iteration when the window
-/// is focused. `WaitUntil` does not stop the loop from spinning there (see
-/// `crate::app::handler::wake`), so an idle iteration sleeps instead.
+use crate::app::window_state::idle_state::QuiesceChange;
+
+/// macOS only: shortest deadline an idle focused window arms per iteration.
+/// `WaitUntil` does not stop the loop from spinning there (see
+/// `crate::app::handler::wake`), so idle iterations re-arm this deadline to
+/// bound the spin. Armed as a `WaitUntil` deadline, not a main-thread sleep
+/// (ARC-002): an input event or a cross-thread redraw request interrupts it.
 #[cfg(target_os = "macos")]
-const FOCUSED_IDLE_SPIN_SLEEP_MS: u64 = 50;
+const FOCUSED_IDLE_WAKE_CAP_MS: u64 = 50;
 
 /// macOS only: the same cap for an unfocused window.
 #[cfg(target_os = "macos")]
-pub(super) const UNFOCUSED_IDLE_SPIN_SLEEP_MS: u64 = 100;
+pub(super) const UNFOCUSED_IDLE_WAKE_CAP_MS: u64 = 100;
 
 impl WindowState {
     /// Process per-window updates in about_to_wait.
@@ -56,9 +62,26 @@ impl WindowState {
         }
         trace_loop_gap(self);
 
+        let now = Instant::now();
+        let quiesce_change = self.focus_state.idle.update(now);
+        if quiesce_change == QuiesceChange::Entered {
+            // Baseline each tab's output generation at entry so PTY or mux
+            // output arriving while quiesced exits the state (the refresh
+            // task's redraw alone cannot — see `handle_window_event`).
+            let gens = collect_output_gens(self);
+            self.focus_state.idle.set_output_baseline(gens);
+        }
+        let mut quiesced = self.focus_state.idle.is_quiesced();
+        if quiesced {
+            let gens = collect_output_gens(self);
+            if self.focus_state.idle.output_surpassed(&gens) {
+                self.focus_state.idle.note_activity(now, "pty output");
+                quiesced = false;
+            }
+        }
+
         let drain = drain_queues(self);
 
-        let now = Instant::now();
         let mut schedule = WakeSchedule::new(now);
         let budget = frame_budget(self, now);
 
@@ -66,17 +89,40 @@ impl WindowState {
         let delay_for_throughput = throughput_delay(self, &mut schedule);
         let should_delay_render = delay_for_throughput || delay_for_flicker;
 
-        tick_cursor_blink(self, budget, &mut schedule);
-        tick_overlay_timers(self, budget, &mut schedule);
-        tick_background_shader(self, budget, &mut schedule);
-        let effects = poll_tasks::run_poll_tasks(self, &drain, budget, &mut schedule);
-        if let Some(next_anti_idle) = self.handle_anti_idle(now) {
-            schedule.wake_by(next_anti_idle);
-        }
+        // O1 quiesce: with no input for 60s every self-driven wake source
+        // stops — no blink, timer, shader, poll-task, or anti-idle wake, and
+        // no redraw request. The loop then blocks in `ControlFlow::Wait`
+        // (see `trigger_and_report`) until the next external event, which
+        // exits quiesce and renders. Nothing here re-arms a wake, so a
+        // quiesced window cannot wake itself.
+        let effects = if quiesced {
+            poll_tasks::TaskEffects::default()
+        } else {
+            tick_cursor_blink(self, budget, &mut schedule);
+            tick_overlay_timers(self, budget, &mut schedule);
+            // PTY output flowing since the last iteration asks for `Poll`:
+            // on macOS a `WaitUntil` deadline starves cross-thread
+            // `RedrawRequested` delivery (the same contract as the
+            // file-transfer progress row), so streaming output would render
+            // at timer cadence instead of frame cadence. Poll only while the
+            // output edge keeps arriving; a quiet terminal drops back to the
+            // deadline caps.
+            let gens = collect_output_gens(self);
+            let output_flowing = self.focus_state.idle.output_surpassed(&gens);
+            self.focus_state.idle.set_output_baseline(gens);
+            tick_background_shader(self, budget, &mut schedule);
+            let mut effects = poll_tasks::run_poll_tasks(self, &drain, budget, &mut schedule);
+            effects.needs_poll |= output_flowing;
+            if let Some(next_anti_idle) = self.handle_anti_idle(now) {
+                schedule.wake_by(next_anti_idle);
+            }
+            self_heal_redraw(self, budget, &mut schedule);
+            effects
+        };
 
-        self_heal_redraw(self, budget, &mut schedule);
         Some(trigger_and_report(
             self,
+            budget,
             should_delay_render,
             effects,
             schedule,
@@ -418,43 +464,93 @@ fn self_heal_redraw(ws: &mut WindowState, budget: FrameBudget, schedule: &mut Wa
 /// bypass the delay), then report the cadence.
 ///
 /// `needs_poll`: `WaitUntil` prevents `RedrawRequested` delivery on macOS
-/// while PTY events keep the loop busy. `idle_sleep_cap`: on macOS
-/// `WaitUntil` does not stop the loop from spinning (see
-/// `crate::app::handler::wake`), so an idle window offers an explicit sleep:
-/// only a cap, the reducer sleeps once for the shortest span any window
-/// tolerates. The cap is independent of `max_fps`: tying it to the frame
-/// interval wakes idle focused windows at render cadence.
+/// while PTY events keep the loop busy. While quiesced (O1) no redraw is
+/// requested and no deadline is offered: the window's `wait_for_event`
+/// request blocks the loop in `ControlFlow::Wait` until the next external
+/// event exits quiesce.
+///
+/// macOS only: the idle cap arms a short `WaitUntil` deadline (not the old
+/// main-thread sleep, ARC-002) so idle spin stays bounded while an input
+/// event or a cross-thread redraw request can still interrupt the wait. The
+/// cap is independent of `max_fps`: tying it to the frame interval wakes
+/// idle focused windows at render cadence.
 fn trigger_and_report(
     ws: &mut WindowState,
+    budget: FrameBudget,
     should_delay_render: bool,
     effects: TaskEffects,
-    schedule: WakeSchedule,
+    mut schedule: WakeSchedule,
 ) -> WakeRequest {
     #[cfg(target_os = "macos")]
     let mut redraw_requested = false;
-    if ws.focus_state.needs_redraw && (!should_delay_render || effects.bypass_render_delay) {
-        ws.request_redraw();
-        ws.focus_state.needs_redraw = false;
-        #[cfg(target_os = "macos")]
-        {
-            redraw_requested = true;
+    let quiesced = ws.focus_state.idle.is_quiesced();
+    let batch_allows = !should_delay_render || effects.bypass_render_delay;
+    if ws.focus_state.needs_redraw && batch_allows {
+        if quiesced {
+            // Suppressed, not consumed: `needs_redraw` stays set so the
+            // pending frame draws on the next event (which exits quiesce).
+            return WakeRequest {
+                needs_poll: false,
+                wake_at: None,
+                wait_for_event: true,
+            };
+        }
+        // Only request a frame the FPS gate will actually render. A request
+        // the gate rejects is delivered again immediately by winit (macOS
+        // redraw delivery preempts `WaitUntil`), and each delivery re-armed
+        // the request — a hot spin between reject and re-request that the
+        // removed `thread::sleep` used to bound (ARC-002). Throttled instead
+        // by arming the gate-open deadline; interaction and progress UI
+        // (`bypass_render_delay`) keep drawing regardless of the gate.
+        if budget.can_render || effects.bypass_render_delay {
+            ws.request_redraw();
+            ws.focus_state.needs_redraw = false;
+            #[cfg(target_os = "macos")]
+            {
+                redraw_requested = true;
+            }
+        } else if let Some(last_render) = ws.focus_state.last_render_time {
+            schedule.wake_by(last_render + budget.frame_interval);
         }
     }
 
     #[cfg(target_os = "macos")]
-    let idle_sleep_cap = (!ws.focus_state.needs_redraw && !redraw_requested).then(|| {
-        let max_idle_spin_sleep = if ws.focus_state.is_focused {
-            FOCUSED_IDLE_SPIN_SLEEP_MS
+    if !quiesced && !ws.focus_state.needs_redraw && !redraw_requested {
+        let max_idle_wake = if ws.focus_state.is_focused {
+            FOCUSED_IDLE_WAKE_CAP_MS
         } else {
-            UNFOCUSED_IDLE_SPIN_SLEEP_MS
+            UNFOCUSED_IDLE_WAKE_CAP_MS
         };
-        schedule.now + Duration::from_millis(max_idle_spin_sleep)
-    });
+        schedule.wake_by(schedule.now + Duration::from_millis(max_idle_wake));
+    }
+
+    let (needs_poll, wake_at) = if quiesced {
+        (false, None)
+    } else {
+        (effects.needs_poll, Some(schedule.next_wake))
+    };
 
     WakeRequest {
-        needs_poll: effects.needs_poll,
-        wake_at: schedule.next_wake,
-        #[cfg(target_os = "macos")]
-        idle_sleep_cap,
+        needs_poll,
+        wake_at,
+        wait_for_event: quiesced,
     }
+}
+
+/// Observe every tab's live output generation the way `handle_anti_idle`
+/// does: the focused pane's terminal (the daemon mirror in a mux tab), with
+/// a fallback to the tab terminal. `try_read` only — a lock miss carries the
+/// entry baseline, never a false exit; the next delivered event rescans.
+fn collect_output_gens(ws: &WindowState) -> BTreeMap<TabId, u64> {
+    let mut gens = BTreeMap::new();
+    for tab in ws.tab_manager.tabs() {
+        let terminal = tab
+            .pane_manager()
+            .and_then(|pm| pm.focused_pane().map(|pane| pane.terminal.clone()))
+            .unwrap_or_else(|| tab.terminal.clone());
+        if let Ok(term) = terminal.try_read() {
+            gens.insert(tab.id, term.update_generation());
+        }
+    }
+    gens
 }

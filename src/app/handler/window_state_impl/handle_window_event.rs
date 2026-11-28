@@ -20,6 +20,19 @@ impl WindowState {
     ) -> bool {
         use winit::keyboard::{Key, NamedKey};
 
+        // Delivered events are external activity (O1 idle state) — except
+        // `RedrawRequested`: a redraw is also what egui's own repaint
+        // requests surface as, and treating those as activity would keep a
+        // quiesced window awake forever. PTY output exits quiesce through
+        // the terminal-generation scan in `about_to_wait` instead. The
+        // stamp runs BEFORE anything in this dispatch can request a redraw,
+        // so the gate on `request_redraw` cannot swallow it.
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            self.focus_state
+                .idle
+                .note_activity(std::time::Instant::now(), "event received");
+        }
+
         // Key presses route through the overlay stack first (UX.md OV2):
         // the top overlay owns the key, its toggle chord closes it, Escape
         // closes only it, and a key an open overlay does not use never
@@ -48,15 +61,22 @@ impl WindowState {
             (false, false)
         } else if let (Some(egui_state), Some(window)) = (&mut self.egui.state, &self.window) {
             let event_response = egui_state.on_window_event(window, &event);
-            // Request redraw if egui needs it (e.g., text input in modals)
-            if event_response.repaint {
-                window.request_redraw();
-            }
             (event_response.consumed, event_response.repaint)
         } else {
             (false, false)
         };
-        let _ = egui_needs_repaint; // Used above, silence unused warning
+        // Request redraw if egui needs it (e.g., text input in modals).
+        // Never re-request because of a `RedrawRequested` delivery itself:
+        // egui-winit 0.37 answers that event with `repaint: true`, so the
+        // unguarded `window.request_redraw()` here re-armed the very delivery
+        // that produced it — a self-sustaining redraw cycle (ARC-002's
+        // ~74k deliveries/sec idle spin once the bounding sleep was gone).
+        // Routed through the gated `request_redraw` so any remaining egui
+        // repaint demand cannot wake a quiesced window either.
+        let is_redraw_delivery = matches!(event, WindowEvent::RedrawRequested);
+        if egui_needs_repaint && !is_redraw_delivery {
+            self.request_redraw();
+        }
 
         // Debug: Log when egui consumes events but we ignore it
         let any_ui_visible = self.any_modal_ui_visible();
@@ -146,6 +166,14 @@ impl WindowState {
             WindowEvent::RedrawRequested => {
                 // Skip rendering if shutting down
                 if self.is_shutting_down {
+                    return false;
+                }
+
+                // A stale delivery while quiesced draws nothing: rendering
+                // would submit once and refill the driver pool. The event
+                // that genuinely ends quiesce (input, PTY output via the
+                // generation scan) clears the state first.
+                if self.focus_state.idle.is_quiesced() {
                     return false;
                 }
 

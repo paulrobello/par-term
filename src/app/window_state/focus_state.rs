@@ -58,6 +58,10 @@ pub(crate) struct FocusState {
     /// ahead of the per-request approval; the capture itself runs only after
     /// that approval and its GPU readback stays on the event-loop thread.
     pub(crate) screenshot_last_capture: Option<Instant>,
+    /// Idle-quiesce decision state (O1, `idle_state` module): suspend every
+    /// self-driven wake source after 60 s without input so the GPU driver
+    /// pool decays. Lives here with the other redraw-throttling decisions.
+    pub(crate) idle: super::idle_state::IdleState,
 }
 
 impl Default for FocusState {
@@ -77,6 +81,7 @@ impl Default for FocusState {
             pending_focus_tab_switch: None,
             osc52_last_poll: None,
             screenshot_last_capture: None,
+            idle: super::idle_state::IdleState::new(Instant::now()),
         }
     }
 }

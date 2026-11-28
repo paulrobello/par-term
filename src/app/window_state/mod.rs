@@ -68,6 +68,7 @@ pub(crate) mod debug_state;
 mod egui_state;
 mod focus_state;
 pub(crate) mod frame_state;
+pub(crate) mod idle_state;
 mod impl_agent;
 mod impl_helpers;
 mod impl_init;

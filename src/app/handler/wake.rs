@@ -15,14 +15,20 @@
 //! 2. **`Poll` wins over any deadline.** A file transfer needs `Poll` on macOS
 //!    for `RedrawRequested` to be delivered at all, so one window needing it
 //!    settles the question.
-//! 3. **On macOS the loop sleeps once, and only when every window is idle.**
-//!    `ControlFlow::WaitUntil` does not stop the loop from spinning there:
-//!    measured 2026-11-24 on macOS 27 with winit 0.30, an idle prompt ran about
-//!    50,000 iterations per second and redrew continuously, with one core busy.
-//!    An idle window therefore offers an explicit sleep, capped per window, and
-//!    the reducer sleeps once for the shortest span any window tolerates. Run
-//!    per window it stacked (N windows slept N times per iteration), and an
-//!    idle window's sleep throttled a busy one that had just asked for `Poll`.
+//! 3. **An idle macOS window arms a short deadline, not a thread sleep.**
+//!    `ControlFlow::WaitUntil` does not stop the loop from spinning there
+//!    (measured 2026-11-24 on macOS 27 with winit 0.30: an idle prompt ran
+//!    ~50,000 iterations per second and redrew continuously, one core busy),
+//!    so an idle window still arms a short 50/100ms deadline to bound the
+//!    spin. It is armed as a `WaitUntil` deadline, NOT as a main-thread
+//!    `thread::sleep`: the sleep blocked the thread that would service
+//!    externally triggered frames, capping streaming output near 20 FPS and
+//!    adding up to 50ms of echo latency (ARC-002, card 01a20fe7). A deadline
+//!    lets an input event or a cross-thread redraw request interrupt the wait.
+//! 4. **A quiesced window (O1 idle state) asks for `Wait`.** With every
+//!    self-driven wake source suspended, its request carries no deadline;
+//!    when every window has settled, the loop blocks in `ControlFlow::Wait`
+//!    until an event arrives instead of polling.
 
 use std::time::Instant;
 
@@ -33,23 +39,28 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 pub(crate) struct WakeRequest {
     /// This window needs `ControlFlow::Poll` rather than a timed wait.
     pub(crate) needs_poll: bool,
-    /// The earliest instant this window must be woken.
-    pub(crate) wake_at: Instant,
-    /// macOS only: the latest instant this window is willing to be slept
-    /// through, or `None` when it has a frame in flight and must not be slept
-    /// through at all.
-    #[cfg(target_os = "macos")]
-    pub(crate) idle_sleep_cap: Option<Instant>,
+    /// The earliest instant this window must be woken, or `None` when the
+    /// window has settled and offers no deadline (O1 idle quiesce).
+    pub(crate) wake_at: Option<Instant>,
+    /// Every self-driven wake source on this window is suspended: with no
+    /// deadline to offer, the loop may block until an event arrives instead
+    /// of polling.
+    pub(crate) wait_for_event: bool,
 }
 
 /// The single control-flow decision for one loop iteration.
+///
+/// `Poll` is `wake_at: None` with `wait_for_event: false` (a deadline-free
+/// iteration that still owns the cadence, or an explicit `needs_poll`
+/// window), `Wait` is `None` with `wait_for_event: true` (every window
+/// quiesced), and `WaitUntil(t)` otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WakeDecision {
-    /// The deadline to pass to `ControlFlow::WaitUntil`, or `None` for `Poll`.
+    /// The deadline to pass to `ControlFlow::WaitUntil`, or `None` for
+    /// `Poll` / `Wait`.
     pub(crate) wake_at: Option<Instant>,
-    /// macOS only: how long to sleep before returning to the loop, if at all.
-    #[cfg(target_os = "macos")]
-    pub(crate) sleep_until: Option<Instant>,
+    /// Every window has settled (O1 quiesce): block until an event arrives.
+    pub(crate) wait_for_event: bool,
 }
 
 /// Fold every window's request into the one decision the event loop applies.
@@ -57,56 +68,43 @@ pub(crate) struct WakeDecision {
 /// Returns `None` when no window reported: an empty window list, or every
 /// window shutting down. The existing control flow is then left alone.
 pub(crate) fn reduce_wake_requests(requests: &[WakeRequest]) -> Option<WakeDecision> {
-    let first = requests.first()?;
+    let _first = requests.first()?;
 
     if requests.iter().any(|r| r.needs_poll) {
         // Polling is already the busiest cadence there is; sleeping on top of
         // it would defeat the reason a window asked for it.
         return Some(WakeDecision {
             wake_at: None,
-            #[cfg(target_os = "macos")]
-            sleep_until: None,
+            wait_for_event: false,
         });
     }
 
-    let wake_at = requests
-        .iter()
-        .map(|r| r.wake_at)
-        .fold(first.wake_at, Instant::min);
+    let wake_at = requests.iter().filter_map(|r| r.wake_at).min();
 
-    #[cfg(target_os = "macos")]
-    // One window with a frame in flight keeps the whole loop awake: the sleep
-    // blocks the thread that would service it.
-    let sleep_until = requests.iter().try_fold(wake_at, |earliest, r| {
-        r.idle_sleep_cap.map(|cap| earliest.min(cap))
-    });
+    // Wait only when every window has settled. One window with a deadline
+    // (or one that needs polling) owns the cadence for the whole loop.
+    let wait_for_event = requests.iter().all(|r| r.wait_for_event) && wake_at.is_none();
 
     Some(WakeDecision {
-        wake_at: Some(wake_at),
-        #[cfg(target_os = "macos")]
-        sleep_until,
+        wake_at,
+        wait_for_event,
     })
 }
 
 /// Apply a reduced decision to the event loop.
 ///
-/// The sleep is measured against the current instant rather than the one each
-/// window captured, so work done between collecting the requests and arriving
-/// here (script servicing, tab moves, window closes) shortens the sleep instead
-/// of being added to it.
+/// The macOS idle cap is armed as a `WaitUntil` deadline, so an input event
+/// or a cross-thread redraw request can interrupt the wait; the old
+/// main-thread `thread::sleep` (ARC-002) could not be interrupted and delayed
+/// every externally triggered frame by up to 50ms.
 pub(crate) fn apply_wake_decision(event_loop: &ActiveEventLoop, decision: WakeDecision) {
-    #[cfg(target_os = "macos")]
-    if let Some(sleep_until) = decision.sleep_until {
-        let duration = sleep_until.saturating_duration_since(Instant::now());
-        if duration > std::time::Duration::from_millis(1) {
-            std::thread::sleep(duration);
-        }
-    }
+    let control_flow = match decision.wake_at {
+        Some(wake_at) => ControlFlow::WaitUntil(wake_at),
+        None if decision.wait_for_event => ControlFlow::Wait,
+        None => ControlFlow::Poll,
+    };
 
-    match decision.wake_at {
-        Some(wake_at) => event_loop.set_control_flow(ControlFlow::WaitUntil(wake_at)),
-        None => event_loop.set_control_flow(ControlFlow::Poll),
-    }
+    event_loop.set_control_flow(control_flow);
 }
 
 #[cfg(test)]
@@ -114,21 +112,18 @@ mod tests {
     use super::{WakeRequest, reduce_wake_requests};
     use std::time::{Duration, Instant};
 
-    /// `cap_ms`: how far the window tolerates being slept through (macOS only);
-    /// `None` for a window with a frame in flight.
-    fn request(base: Instant, ms: u64, needs_poll: bool, cap_ms: Option<u64>) -> WakeRequest {
-        #[cfg(not(target_os = "macos"))]
-        let _ = cap_ms;
+    /// `settled`: every self-driven wake source on the window is suspended,
+    /// so the request carries no deadline and the loop may block on events.
+    fn request(base: Instant, ms: Option<u64>, needs_poll: bool, settled: bool) -> WakeRequest {
         WakeRequest {
             needs_poll,
-            wake_at: base + Duration::from_millis(ms),
-            #[cfg(target_os = "macos")]
-            idle_sleep_cap: cap_ms.map(|cap| base + Duration::from_millis(cap)),
+            wake_at: ms.map(|ms| base + Duration::from_millis(ms)),
+            wait_for_event: settled,
         }
     }
 
-    fn at(base: Instant, ms: u64) -> Instant {
-        base + Duration::from_millis(ms)
+    fn at(base: Instant, ms: u64) -> Option<Instant> {
+        Some(base + Duration::from_millis(ms))
     }
 
     #[test]
@@ -143,33 +138,33 @@ mod tests {
     fn the_deadline_is_the_minimum_not_the_last_window() {
         let base = Instant::now();
         let decision = reduce_wake_requests(&[
-            request(base, 100, false, Some(100)),
-            request(base, 1000, false, Some(1000)),
-            request(base, 500, false, Some(500)),
+            request(base, Some(100), false, false),
+            request(base, Some(1000), false, false),
+            request(base, Some(500), false, false),
         ])
         .expect("a decision for three windows");
 
-        assert_eq!(decision.wake_at, Some(at(base, 100)));
+        assert_eq!(decision.wake_at, at(base, 100));
     }
 
     #[test]
     fn the_minimum_holds_whatever_the_iteration_order() {
         let base = Instant::now();
         let soonest = reduce_wake_requests(&[
-            request(base, 30, false, Some(900)),
-            request(base, 900, false, Some(900)),
+            request(base, Some(30), false, false),
+            request(base, Some(900), false, false),
         ])
         .expect("a decision for two windows")
         .wake_at;
         let reversed = reduce_wake_requests(&[
-            request(base, 900, false, Some(900)),
-            request(base, 30, false, Some(900)),
+            request(base, Some(900), false, false),
+            request(base, Some(30), false, false),
         ])
         .expect("a decision for two windows")
         .wake_at;
 
         assert_eq!(soonest, reversed);
-        assert_eq!(soonest, Some(at(base, 30)));
+        assert_eq!(soonest, at(base, 30));
     }
 
     #[test]
@@ -178,78 +173,47 @@ mod tests {
 
         for requests in [
             vec![
-                request(base, 1000, true, None),
-                request(base, 50, false, Some(50)),
+                request(base, Some(1000), true, false),
+                request(base, Some(50), false, false),
             ],
             vec![
-                request(base, 50, false, Some(50)),
-                request(base, 1000, true, None),
+                request(base, Some(50), false, false),
+                request(base, Some(1000), true, false),
             ],
         ] {
             let decision = reduce_wake_requests(&requests).expect("a decision for two windows");
             assert_eq!(decision.wake_at, None, "Poll must win over any deadline");
-            #[cfg(target_os = "macos")]
-            // An idle sibling's sleep previously throttled the polling window.
-            assert_eq!(decision.sleep_until, None, "Poll must not be slept through");
+            assert!(!decision.wait_for_event, "Poll must not be blocked");
         }
     }
 
-    #[cfg(target_os = "macos")]
+    /// O1 quiesce: every window settled means the loop blocks in `Wait`
+    /// until an event arrives, instead of polling a settled window list.
     #[test]
-    fn the_loop_sleeps_only_when_every_window_is_idle() {
+    fn every_window_settled_blocks_until_an_event() {
         let base = Instant::now();
-
-        let all_idle = reduce_wake_requests(&[
-            request(base, 900, false, Some(50)),
-            request(base, 900, false, Some(100)),
+        let decision = reduce_wake_requests(&[
+            request(base, None, false, true),
+            request(base, None, false, true),
         ])
-        .expect("a decision for two idle windows");
-        assert!(all_idle.sleep_until.is_some());
+        .expect("a decision for two settled windows");
 
-        let one_busy = reduce_wake_requests(&[
-            request(base, 900, false, Some(50)),
-            request(base, 900, false, None),
-        ])
-        .expect("a decision for an idle and a busy window");
-        assert_eq!(
-            one_busy.sleep_until, None,
-            "a window with a frame in flight must not be slept through"
-        );
+        assert_eq!(decision.wake_at, None);
+        assert!(decision.wait_for_event);
     }
 
-    #[cfg(target_os = "macos")]
+    /// One window still working owns the cadence: its deadline wakes the
+    /// loop and the settled sibling is slept through at that cadence.
     #[test]
-    fn the_sleep_stops_at_the_earliest_cap_or_deadline() {
+    fn one_active_window_owns_the_cadence_over_a_settled_sibling() {
         let base = Instant::now();
-
-        // Tightest cap wins.
-        let capped = reduce_wake_requests(&[
-            request(base, 900, false, Some(100)),
-            request(base, 900, false, Some(50)),
+        let decision = reduce_wake_requests(&[
+            request(base, None, false, true),
+            request(base, Some(900), false, false),
         ])
-        .expect("a decision for two windows");
-        assert_eq!(capped.sleep_until, Some(at(base, 50)));
+        .expect("a decision for a settled and an active window");
 
-        // A wake deadline sooner than every cap wins instead.
-        let deadline = reduce_wake_requests(&[
-            request(base, 20, false, Some(100)),
-            request(base, 900, false, Some(50)),
-        ])
-        .expect("a decision for two windows");
-        assert_eq!(deadline.sleep_until, Some(at(base, 20)));
-        assert_eq!(deadline.wake_at, Some(at(base, 20)));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_single_window_is_unchanged_by_the_reduction() {
-        // The one-window case must behave exactly as the per-window code did:
-        // sleep until min(next_wake, cap), then WaitUntil(next_wake).
-        let base = Instant::now();
-        let decision =
-            reduce_wake_requests(&[request(base, 1000, false, Some(50))]).expect("a decision");
-
-        assert_eq!(decision.wake_at, Some(at(base, 1000)));
-        assert_eq!(decision.sleep_until, Some(at(base, 50)));
+        assert_eq!(decision.wake_at, at(base, 900));
+        assert!(!decision.wait_for_event);
     }
 }

@@ -543,6 +543,11 @@ impl WindowManager {
                     return StepOutcome::Failed("chord: no terminal window yet".into());
                 };
                 let ws = self.windows.get_mut(&id).expect("id from keys()");
+                // A scripted chord is synthetic input (the real key path):
+                // it must exit O1 idle quiesce like any delivered key.
+                ws.focus_state
+                    .idle
+                    .note_activity(std::time::Instant::now(), "ui-test chord");
                 Self::inject_chord(ws, chord)
             }
             UiTestAction::TypeText { type_text } => {
@@ -550,6 +555,9 @@ impl WindowManager {
                     return StepOutcome::Failed("type_text: no terminal window yet".into());
                 };
                 let ws = self.windows.get_mut(&id).expect("id from keys()");
+                ws.focus_state
+                    .idle
+                    .note_activity(std::time::Instant::now(), "ui-test text");
                 ws.egui
                     .pending_events
                     .push(egui::Event::Text(type_text.clone()));
@@ -571,6 +579,9 @@ impl WindowManager {
                     return StepOutcome::Failed("press: no terminal window yet".into());
                 };
                 let ws = self.windows.get_mut(&id).expect("id from keys()");
+                ws.focus_state
+                    .idle
+                    .note_activity(std::time::Instant::now(), "ui-test key press");
                 ws.egui.pending_events.push(egui::Event::Key {
                     key: egui_key,
                     physical_key: None,

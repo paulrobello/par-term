@@ -23,9 +23,6 @@ use std::time::{Duration, Instant};
 use crate::app::file_transfers::FileTransferState;
 use crate::app::window_state::WindowState;
 
-#[cfg(target_os = "macos")]
-use super::UNFOCUSED_IDLE_SPIN_SLEEP_MS;
-
 /// What the drain phase reports that a gate needs to read.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct DrainOutcome {
@@ -129,13 +126,9 @@ pub(super) fn apply_task(
     match task.wake {
         Wake::None => {}
         Wake::FrameInterval => schedule.wake_by(now + budget.frame_interval),
-        // On macOS this span is also the longest an unfocused idle window
-        // sleeps, so the two must stay one constant.
-        #[cfg(target_os = "macos")]
-        Wake::IdleSpin => {
-            schedule.wake_by(now + Duration::from_millis(UNFOCUSED_IDLE_SPIN_SLEEP_MS))
-        }
-        #[cfg(not(target_os = "macos"))]
+        // The unfocused idle-spin cadence on macOS is also this span (see
+        // `UNFOCUSED_IDLE_WAKE_CAP_MS`): cheap enough to poll a queue that
+        // nothing else wakes the loop for.
         Wake::IdleSpin => schedule.wake_by(now + Duration::from_millis(100)),
         Wake::After(span) => schedule.wake_by(now + span),
     }
