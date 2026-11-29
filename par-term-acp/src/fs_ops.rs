@@ -799,7 +799,11 @@ mod tests {
     }
 
     /// SEC-016: `/etc` must stay refused through the public entry point even
-    /// after canonicalization maps it to `/private/etc` on macOS.
+    /// after canonicalization maps it to `/private/etc` on macOS. Unix-only:
+    /// on Windows the path resolves to the drive root (`C:\etc\hosts`), the
+    /// literal `/etc` blocklist root never matches, and the read fails with
+    /// os error 3 before the refusal can mention "Access denied".
+    #[cfg(unix)]
     #[test]
     fn etc_is_refused_through_the_public_path_after_canonicalization() {
         let err = read_file_with_range("/etc/hosts", None, None)
