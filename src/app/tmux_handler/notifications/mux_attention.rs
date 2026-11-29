@@ -60,6 +60,47 @@ pub(crate) fn next_attention(
     Some(order[next])
 }
 
+/// Whether `tab` mirrors a daemon window while `attached`: the same rule as
+/// `WindowState::mux_window_for_tab`, over the two values it reads, so the
+/// refresh can ask while it holds other mux state mutably.
+fn mux_window_in(attached: bool, windows: &crate::tmux::TmuxSync, tab: TabId) -> bool {
+    attached && windows.get_window(tab).is_some()
+}
+
+/// Set `view` to what `attached`, `session` and `attention` imply for the tab
+/// `tab`, and report whether it changed.
+///
+/// The agents are gathered into `scratch` and compared with the stored view
+/// before anything is allocated, so a tab whose inputs are unchanged keeps its
+/// view and its agents buffer as they are (ARC-017). This runs for every tab
+/// on every frame.
+fn sync_mux_view(
+    view: &mut TabMuxView,
+    tab: TabId,
+    attached: bool,
+    session: Option<&str>,
+    attention: &[AttentionTarget],
+    scratch: &mut Vec<(crate::pane::PaneId, AgentAttention)>,
+) -> bool {
+    scratch.clear();
+    scratch.extend(
+        attention
+            .iter()
+            .filter(|a| a.tab == tab)
+            .map(|a| (a.pane, a.attention)),
+    );
+    let session = attached.then_some(session).flatten();
+    if view.attached == attached && view.session.as_deref() == session && view.agents == scratch[..]
+    {
+        return false;
+    }
+    view.attached = attached;
+    view.session = session.map(str::to_string);
+    view.agents.clear();
+    view.agents.extend_from_slice(scratch);
+    true
+}
+
 impl WindowState {
     /// Every mapped roster agent with its attention state.
     fn roster_attention(&self) -> Vec<AttentionTarget> {
@@ -82,32 +123,27 @@ impl WindowState {
 
     /// Refresh every tab's par-mux view from the roster (UX.md V2/V3).
     /// Cheap (the roster is a handful of entries); runs once per frame
-    /// before the tab bar and pane titles draw.
+    /// before the tab bar and pane titles draw. A tab whose inputs are
+    /// unchanged keeps the view it already holds (ARC-017).
     pub(crate) fn refresh_tab_mux_views(&mut self) {
         let attention = self.roster_attention();
-        let session = self.tmux_state.tmux_session_name.clone();
-        let attached_windows: Vec<TabId> = self
-            .tab_manager
-            .tabs()
-            .iter()
-            .map(|t| t.id)
-            .filter(|id| self.mux_window_for_tab(*id).is_some())
-            .collect();
+        // Borrowed field by field: the scratch is written while the session
+        // name and the window map are read, and a borrow of the whole mux
+        // state would conflict with itself.
+        let mux = &mut self.tmux_state;
+        let attached = mux.transport.is_some();
+        let windows = &mux.tmux_sync;
+        let session = mux.tmux_session_name.as_deref();
+        let scratch = &mut mux.mux_view_scratch;
         for tab in self.tab_manager.tabs_mut() {
-            let attached = attached_windows.contains(&tab.id);
-            let agents = attention
-                .iter()
-                .filter(|a| a.tab == tab.id)
-                .map(|a| (a.pane, a.attention))
-                .collect();
-            let view = TabMuxView {
-                attached,
-                session: attached.then(|| session.clone()).flatten(),
-                agents,
-            };
-            if tab.mux_view != view {
-                tab.mux_view = view;
-            }
+            sync_mux_view(
+                &mut tab.mux_view,
+                tab.id,
+                mux_window_in(attached, windows, tab.id),
+                session,
+                &attention,
+                scratch,
+            );
         }
     }
 
@@ -240,5 +276,96 @@ mod tests {
             "from a pane not in the list, start at the top"
         );
         assert_eq!(next_attention(&[], Some(1)), None);
+    }
+
+    /// ARC-017: a tab's mux view is replaced only when it would differ from
+    /// the one it already holds. Break it catches: a view going stale (an
+    /// input changed and the view was not updated) or being reallocated every
+    /// frame while nothing changed.
+    #[test]
+    fn mux_view_is_rebuilt_only_when_its_inputs_change() {
+        let mut scratch = Vec::new();
+        let attention = [
+            t(1, 10, A::Working),
+            t(1, 11, A::Blocked),
+            t(2, 20, A::Question),
+        ];
+
+        // Nothing stored yet: a view is built and it counts as a change.
+        let mut view = TabMuxView::default();
+        assert!(sync_mux_view(
+            &mut view,
+            1,
+            true,
+            Some("work"),
+            &attention,
+            &mut scratch
+        ));
+        assert!(view.attached);
+        assert_eq!(view.session.as_deref(), Some("work"));
+        assert_eq!(view.agents, vec![(10, A::Working), (11, A::Blocked)]);
+
+        // Same inputs: no change, and the stored agents are the same
+        // allocation, not a fresh equal one.
+        let before = view.agents.as_ptr();
+        assert!(!sync_mux_view(
+            &mut view,
+            1,
+            true,
+            Some("work"),
+            &attention,
+            &mut scratch
+        ));
+        assert_eq!(
+            view.agents.as_ptr(),
+            before,
+            "unchanged view must not be reallocated"
+        );
+
+        // Each input on its own is enough to rebuild.
+        assert!(sync_mux_view(
+            &mut view,
+            1,
+            false,
+            Some("work"),
+            &attention,
+            &mut scratch
+        ));
+        assert!(!view.attached);
+        assert_eq!(view.session, None, "a detached tab carries no session name");
+        assert!(sync_mux_view(
+            &mut view,
+            1,
+            true,
+            Some("other"),
+            &attention,
+            &mut scratch
+        ));
+        assert_eq!(view.session.as_deref(), Some("other"));
+        assert!(sync_mux_view(
+            &mut view,
+            1,
+            true,
+            Some("other"),
+            &[t(1, 10, A::DoneUnseen)],
+            &mut scratch
+        ));
+        assert_eq!(view.agents, vec![(10, A::DoneUnseen)]);
+
+        // A tab with no agents and nothing stored for it is unchanged.
+        let mut bare = TabMuxView {
+            attached: true,
+            session: Some("other".to_string()),
+            agents: Vec::new(),
+        };
+        assert!(!sync_mux_view(
+            &mut bare,
+            99,
+            true,
+            Some("other"),
+            &attention,
+            &mut scratch
+        ));
+        assert!(bare.agents.is_empty());
     }
 }
