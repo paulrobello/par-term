@@ -136,6 +136,21 @@ impl PaneNode {
         }
     }
 
+    /// Push every pane id in this subtree onto `ids`, in tree order.
+    ///
+    /// `all_panes` allocates a vector at each level of the tree; this walks
+    /// the same order into a buffer the caller keeps, so a per-frame caller
+    /// allocates nothing.
+    pub fn push_pane_ids(&self, ids: &mut Vec<PaneId>) {
+        match self {
+            PaneNode::Leaf(pane) => ids.push(pane.id),
+            PaneNode::Split { first, second, .. } => {
+                first.push_pane_ids(ids);
+                second.push_pane_ids(ids);
+            }
+        }
+    }
+
     /// Get all mutable panes in this subtree
     pub fn all_panes_mut(&mut self) -> Vec<&mut Pane> {
         match self {
@@ -290,15 +305,19 @@ impl PaneNode {
         }
     }
 
-    /// Collect all divider rectangles in the pane tree
+    /// Write all divider rectangles in the pane tree into `dividers`,
+    /// replacing what it held.
     ///
-    /// Returns a list of DividerRect structures that can be used for:
-    /// - Rendering divider lines between panes
-    /// - Hit testing for mouse drag resize
-    pub fn collect_dividers(&self, bounds: PaneBounds, divider_width: f32) -> Vec<DividerRect> {
-        let mut dividers = Vec::new();
-        self.collect_dividers_recursive(bounds, divider_width, &mut dividers);
-        dividers
+    /// The caller keeps the buffer, so a per-frame caller reuses it instead
+    /// of allocating a new list each time.
+    pub fn collect_dividers(
+        &self,
+        bounds: PaneBounds,
+        divider_width: f32,
+        dividers: &mut Vec<DividerRect>,
+    ) {
+        dividers.clear();
+        self.collect_dividers_recursive(bounds, divider_width, dividers);
     }
 
     /// Recursive helper for collecting dividers

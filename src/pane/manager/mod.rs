@@ -104,6 +104,12 @@ pub struct PaneManager {
     pub(super) min_pane_px: Option<(f32, f32)>,
     /// The preset last applied by `apply_preset`, for `cycle_layout`.
     pub(super) layout_preset: Option<LayoutPreset>,
+    /// Buffers the render path refills each frame with this tree's pane ids
+    /// and dividers, so describing an unchanged layout allocates nothing
+    /// (ARC-017). Scratch only: empty between frames means nothing.
+    pub(super) layout_ids: Vec<PaneId>,
+    pub(super) layout_numbers: Vec<PaneId>,
+    pub(super) layout_dividers: Vec<crate::pane::DividerRect>,
 }
 
 impl PaneManager {
@@ -121,6 +127,9 @@ impl PaneManager {
             previous_focused_pane_id: None,
             min_pane_px: None,
             layout_preset: None,
+            layout_ids: Vec::new(),
+            layout_numbers: Vec::new(),
+            layout_dividers: Vec::new(),
         }
     }
 
@@ -585,6 +594,46 @@ mod tests {
         manager.focused_pane_id = Some(1);
         manager.next_pane_id = 3;
         manager
+    }
+
+    /// ARC-017: the divider list can be written into a buffer the caller
+    /// keeps between frames, and such a buffer is replaced rather than
+    /// appended to. Break it catches: a reused buffer returning the previous
+    /// layout's dividers again, or any divider once the panes are zoomed.
+    #[test]
+    fn dividers_written_into_a_reused_buffer_replace_what_was_there() {
+        // DividerRect has no equality, so a divider is compared by its rect.
+        let rect = |d: &crate::pane::DividerRect| (d.x, d.y, d.width, d.height, d.is_horizontal);
+
+        let mut manager = manager_with_two_panes("/one", "/two");
+        let bounds = PaneBounds::new(0.0, 0.0, 800.0, 600.0);
+        manager.set_bounds(bounds);
+
+        let mut buffer = Vec::new();
+        manager.write_dividers(&mut buffer);
+        assert_eq!(buffer.len(), 1, "one split makes one divider");
+        let first = buffer[0];
+
+        // Stale content from an unrelated use of the buffer must not survive.
+        buffer.extend([first, first, first]);
+        manager.write_dividers(&mut buffer);
+        assert_eq!(
+            buffer.len(),
+            1,
+            "a reused buffer holds only the current dividers"
+        );
+        assert_eq!(rect(&buffer[0]), rect(&first));
+
+        // It agrees with the allocating accessor.
+        let allocated = manager.get_dividers();
+        assert_eq!(buffer.len(), allocated.len());
+        assert_eq!(rect(&buffer[0]), rect(&allocated[0]));
+
+        // A zoomed pane covers every divider.
+        manager.toggle_zoom();
+        assert!(manager.is_zoomed());
+        manager.write_dividers(&mut buffer);
+        assert!(buffer.is_empty(), "no divider is drawn while zoomed");
     }
 
     #[test]

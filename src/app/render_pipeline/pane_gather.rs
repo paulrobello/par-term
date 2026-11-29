@@ -50,7 +50,7 @@ struct PaneGatherContext<'a> {
     tab_terminal: &'a Arc<RwLock<TerminalManager>>,
     session_logger: &'a SharedSessionLogger,
     mux_view: &'a TabMuxView,
-    layout: PaneLayout,
+    layout: PaneLayout<'a>,
     style: PaneStyle,
     tab_scroll_offset: usize,
     /// A tmux/par-mux display tab: its panes' sizes belong to the daemon layout.
@@ -61,8 +61,11 @@ struct PaneGatherContext<'a> {
 }
 
 /// Where the active tab's panes sit this frame.
-struct PaneLayout {
-    pane_ids: Vec<PaneId>,
+///
+/// The two id lists borrow buffers the pane manager keeps between frames, so
+/// an unchanged layout allocates nothing to describe itself (ARC-017).
+struct PaneLayout<'a> {
+    pane_ids: &'a [PaneId],
     dividers: Vec<DividerRect>,
     layout_right_edge: f32,
     content_right_edge: f32,
@@ -70,7 +73,7 @@ struct PaneLayout {
     focused_pane_id: Option<PaneId>,
     zoomed_pane: Option<PaneId>,
     /// Tree-order ids over every pane, so a zoomed pane keeps its number.
-    pane_numbers: Vec<PaneId>,
+    pane_numbers: &'a [PaneId],
 }
 
 /// Config-derived constants every pane is drawn with.
@@ -133,6 +136,11 @@ pub(super) fn gather_panes(input: PaneGatherInput<'_>) -> Option<PaneGatherOutpu
     } else {
         scrollbar_inset
     };
+    // The layout's lists are built in buffers the pane manager keeps between
+    // frames. They are taken out here, because the layout and the manager are
+    // used side by side below (ARC-017).
+    let (mut layout_ids, mut layout_numbers, mut layout_dividers) =
+        pane_manager.take_layout_buffers();
     let mut layout = layout_panes(
         pane_manager,
         config,
@@ -141,7 +149,12 @@ pub(super) fn gather_panes(input: PaneGatherInput<'_>) -> Option<PaneGatherOutpu
         pane_count,
         scrollbar_inset,
         mux_tab,
+        &mut layout_ids,
+        &mut layout_numbers,
+        &mut layout_dividers,
     );
+    // The dividers are drawn from the output; the rest of the layout is read
+    // by the per-pane loop below.
     let dividers = std::mem::take(&mut layout.dividers);
     let (inactive_opacity, inactive_brightness) = inactive_pane_dim(config);
     let ctx = PaneGatherContext {
@@ -175,12 +188,18 @@ pub(super) fn gather_panes(input: PaneGatherInput<'_>) -> Option<PaneGatherOutpu
         dividers,
         ..Default::default()
     };
-    for pane_id in &ctx.layout.pane_ids {
-        let Some(pane) = pane_manager.get_pane_mut(*pane_id) else {
-            continue;
-        };
-        gather_pane(&ctx, pane, &mut out);
+    {
+        for pane_id in ctx.layout.pane_ids {
+            let Some(pane) = pane_manager.get_pane_mut(*pane_id) else {
+                continue;
+            };
+            gather_pane(&ctx, pane, &mut out);
+        }
     }
+    // The layout is gone, so the id buffers are no longer borrowed. They go
+    // back with their contents and capacity, and the next frame refills them
+    // without allocating.
+    pane_manager.return_layout_buffers(layout_ids, layout_numbers, layout_dividers);
     Some(out)
 }
 
@@ -190,7 +209,7 @@ pub(super) fn gather_panes(input: PaneGatherInput<'_>) -> Option<PaneGatherOutpu
 /// `scrollbar_inset` from its own column calculation. Two competing resize
 /// calls here would cause SIGWINCH storms.
 #[allow(clippy::too_many_arguments)] // The layout reads every frame-wide input once
-fn layout_panes(
+fn layout_panes<'a>(
     pm: &mut PaneManager,
     config: &Config,
     sizing: &RendererSizing,
@@ -198,7 +217,10 @@ fn layout_panes(
     pane_count: usize,
     scrollbar_inset: f32,
     mux_tab: bool,
-) -> PaneLayout {
+    pane_ids: &'a mut Vec<PaneId>,
+    pane_numbers: &'a mut Vec<PaneId>,
+    dividers: &mut Vec<DividerRect>,
+) -> PaneLayout<'a> {
     let effective_padding = if pane_count > 1 && config.window.hide_window_padding_on_split {
         0.0
     } else {
@@ -242,28 +264,30 @@ fn layout_panes(
         ),
     );
     pm.set_bounds(bounds);
+    // A zoomed pane is drawn alone (A1); the hidden panes keep running.
+    // V7: tree-order numbers over every pane, so a zoomed pane keeps the
+    // number it has unzoomed (the identify overlay uses the same order).
+    pm.write_pane_ids(pane_numbers, pane_ids);
+    if !(config.panes.show_pane_numbers && pm.pane_count() > 1) {
+        pane_numbers.clear();
+    }
+    pm.write_dividers(dividers);
+    let tab_pane_count = pm.pane_count();
+    let zoomed_pane = pm.zoomed_pane_id();
+
     // The pane(s) whose right edge is right-most border the reserved strip.
-    let layout_right_edge = pm
-        .visible_panes()
+    let layout_right_edge = pane_ids
         .iter()
+        .filter_map(|id| pm.get_pane(*id))
         .map(|p| p.bounds.x + p.bounds.width)
         .fold(bounds.x, f32::max);
 
-    // A zoomed pane is drawn alone (A1); the hidden panes keep running.
-    let pane_ids: Vec<_> = pm.visible_panes().iter().map(|p| p.id).collect();
-    let tab_pane_count = pm.pane_count();
-    let zoomed_pane = pm.zoomed_pane_id();
-    // V7: tree-order numbers over every pane, so a zoomed pane keeps the
-    // number it has unzoomed (the identify overlay uses the same order).
-    let pane_numbers: Vec<_> = if config.panes.show_pane_numbers && tab_pane_count > 1 {
-        pm.all_panes().iter().map(|p| p.id).collect()
-    } else {
-        Vec::new()
-    };
-
     PaneLayout {
+        // The id lists are borrowed, so their buffers keep their capacity for
+        // the next frame. The dividers leave the gather as an owned list, so
+        // this one allocation stays.
         pane_ids,
-        dividers: pm.get_dividers(),
+        dividers: std::mem::take(dividers),
         layout_right_edge,
         content_right_edge: bounds.x + content_width,
         tab_pane_count,

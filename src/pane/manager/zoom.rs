@@ -92,6 +92,50 @@ impl PaneManager {
         }
     }
 
+    /// Write every pane id in tree order into `all`, and the ids of the panes
+    /// that are drawn into `visible`, replacing what each held.
+    ///
+    /// The same sets `all_panes` and `visible_panes` allocate for, in buffers
+    /// the render path keeps between frames (ARC-017).
+    pub fn write_pane_ids(&self, all: &mut Vec<PaneId>, visible: &mut Vec<PaneId>) {
+        all.clear();
+        if let Some(root) = self.root.as_ref() {
+            root.push_pane_ids(all);
+        }
+        visible.clear();
+        match self.zoomed_pane_id {
+            // A zoomed pane is drawn alone, and it is in the tree, so it is
+            // in `all`.
+            Some(zoomed) if all.contains(&zoomed) => visible.push(zoomed),
+            _ => visible.extend_from_slice(all),
+        }
+    }
+
+    /// Take the three buffers the render path refills each frame, leaving
+    /// empty ones behind. The render path uses them beside this manager, which
+    /// it could not do while they were borrowed from it.
+    pub(crate) fn take_layout_buffers(
+        &mut self,
+    ) -> (Vec<PaneId>, Vec<PaneId>, Vec<crate::pane::DividerRect>) {
+        (
+            std::mem::take(&mut self.layout_ids),
+            std::mem::take(&mut self.layout_numbers),
+            std::mem::take(&mut self.layout_dividers),
+        )
+    }
+
+    /// Give back the buffers taken by [`Self::take_layout_buffers`].
+    pub(crate) fn return_layout_buffers(
+        &mut self,
+        ids: Vec<PaneId>,
+        numbers: Vec<PaneId>,
+        dividers: Vec<crate::pane::DividerRect>,
+    ) {
+        self.layout_ids = ids;
+        self.layout_numbers = numbers;
+        self.layout_dividers = dividers;
+    }
+
     /// The visible pane under a pixel position (zoom-aware hit test).
     pub fn visible_pane_at(&self, x: f32, y: f32) -> Option<&Pane> {
         self.visible_panes()
@@ -181,6 +225,47 @@ mod tests {
         pm.next_pane_id = 4;
         pm.set_bounds(PaneBounds::new(0.0, 0.0, 800.0, 600.0));
         pm
+    }
+
+    /// ARC-017: the pane ids the layout needs are written into buffers the
+    /// caller keeps between frames, and the buffers are replaced rather than
+    /// appended to. `all_panes` allocates at every level of the tree, twice
+    /// over, on every frame. Break it catches: a reused buffer returning
+    /// ids from the previous layout, or the wrong set while zoomed.
+    #[test]
+    fn pane_ids_written_into_reused_buffers_replace_what_was_there() {
+        let mut pm = three_panes();
+        let mut all = Vec::new();
+        let mut visible = Vec::new();
+
+        pm.write_pane_ids(&mut all, &mut visible);
+        assert_eq!(all, [1, 2, 3], "tree order");
+        assert_eq!(visible, [1, 2, 3], "nothing zoomed, so every pane is drawn");
+
+        // Stale content must not survive a refill.
+        all.extend([90, 91, 92, 93]);
+        visible.extend([90, 91]);
+        pm.write_pane_ids(&mut all, &mut visible);
+        assert_eq!(all, [1, 2, 3]);
+        assert_eq!(visible, [1, 2, 3]);
+
+        // Each agrees with the allocating accessors it replaces.
+        let expected_all: Vec<PaneId> = pm.all_panes().iter().map(|p| p.id).collect();
+        let expected_visible: Vec<PaneId> = pm.visible_panes().iter().map(|p| p.id).collect();
+        assert_eq!(all, expected_all);
+        assert_eq!(visible, expected_visible);
+
+        // A zoomed pane is drawn alone; the numbering keeps every pane.
+        pm.toggle_zoom();
+        pm.write_pane_ids(&mut all, &mut visible);
+        assert_eq!(visible, [1], "only the zoomed pane is drawn");
+        assert_eq!(all, [1, 2, 3], "the numbers still cover every pane");
+
+        // Unzooming restores the full set without growing either buffer.
+        pm.unzoom();
+        pm.write_pane_ids(&mut all, &mut visible);
+        assert_eq!(visible, [1, 2, 3]);
+        assert_eq!(all, [1, 2, 3]);
     }
 
     #[test]

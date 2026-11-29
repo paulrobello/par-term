@@ -82,14 +82,25 @@ impl PaneManager {
 
     /// Get all divider rectangles in the pane tree
     pub fn get_dividers(&self) -> Vec<DividerRect> {
+        let mut dividers = Vec::new();
+        self.write_dividers(&mut dividers);
+        dividers
+    }
+
+    /// Write all divider rectangles into `dividers`, replacing what it held.
+    ///
+    /// The render path keeps its buffer between frames, so describing an
+    /// unchanged layout allocates nothing (ARC-017).
+    pub fn write_dividers(&self, dividers: &mut Vec<DividerRect>) {
         // A zoomed pane covers every divider: none is drawn or draggable.
         if self.zoomed_pane_id.is_some() {
-            return Vec::new();
+            dividers.clear();
+            return;
         }
-        self.root
-            .as_ref()
-            .map(|r| r.collect_dividers(self.total_bounds, self.divider_width))
-            .unwrap_or_default()
+        match self.root.as_ref() {
+            Some(root) => root.collect_dividers(self.total_bounds, self.divider_width, dividers),
+            None => dividers.clear(),
+        }
     }
 
     /// Find a divider at the given position
