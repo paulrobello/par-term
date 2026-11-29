@@ -3954,7 +3954,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-render"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4030,7 +4030,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-terminal"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "log",
  "par-term-config",
