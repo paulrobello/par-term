@@ -457,3 +457,36 @@ fn wide_fixture_rows_need_two_columns_per_character() {
         );
     }
 }
+
+/// ARC-017: the gather builds a pane's title from the frame snapshot, so the
+/// render path never takes a terminal lock just to read a title.
+///
+/// A source-level check, because the break it catches cannot be seen from a
+/// test: `TerminalManager::get_title` and `shell_integration_cwd` each block
+/// on the `pty_session` lock and then take a core-terminal *write* lock to
+/// read, per pane, per frame. A unit test with an uncontended terminal would
+/// pass with those calls restored, and the cost would only show as render
+/// stalls under load. The snapshot already carries both values.
+#[test]
+fn the_render_path_reads_no_pane_title_through_a_terminal_lock() {
+    for file in [
+        "src/app/render_pipeline/pane_gather.rs",
+        "src/app/render_pipeline/pane_render.rs",
+        "src/app/render_pipeline/gather_data.rs",
+        "src/app/render_pipeline/gather_phases.rs",
+        "src/app/render_pipeline/gpu_submit.rs",
+    ] {
+        let source = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("read {file}: {e}"));
+        for locked_call in [
+            ".get_title()",
+            ".shell_integration_cwd()",
+            "pane.get_title(",
+        ] {
+            assert!(
+                !source.contains(locked_call),
+                "{file} calls `{locked_call}` on the render path; read the value from the \
+                 frame snapshot instead"
+            );
+        }
+    }
+}

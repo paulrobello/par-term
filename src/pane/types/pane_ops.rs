@@ -110,31 +110,21 @@ impl Pane {
 
     /// Get the title for this pane (user-set name, else OSC or CWD)
     pub fn get_title(&self) -> String {
-        if self.user_named {
-            return self.title.clone();
-        }
-        if let Ok(term) = self.terminal.try_read() {
-            let osc_title = term.get_title();
-            if !osc_title.is_empty() {
-                return osc_title;
-            }
-            if let Some(cwd) = term.shell_integration_cwd() {
-                // Abbreviate home directory to ~
-                let abbreviated = if let Some(home) = dirs::home_dir() {
-                    cwd.replace(&home.to_string_lossy().to_string(), "~")
-                } else {
-                    cwd
-                };
-                // Use just the last component for brevity
-                if let Some(last) = abbreviated.rsplit('/').next()
-                    && !last.is_empty()
-                {
-                    return last.to_string();
-                }
-                return abbreviated;
-            }
-        }
-        format!("Pane {}", self.id)
+        let (osc_title, cwd) = if self.user_named {
+            (String::new(), None)
+        } else if let Ok(term) = self.terminal.try_read() {
+            (term.get_title(), term.shell_integration_cwd())
+        } else {
+            (String::new(), None)
+        };
+        resolve_pane_title(
+            self.user_named,
+            &self.title,
+            &osc_title,
+            cwd.as_deref(),
+            dirs::home_dir().as_deref(),
+            self.id,
+        )
     }
 
     /// Start the refresh polling task for this pane
@@ -226,5 +216,161 @@ impl Pane {
             }
         }
         resized
+    }
+}
+
+/// The pane title rule: the user-set name, else the OSC title, else the last
+/// component of the working directory, else `Pane <id>`.
+///
+/// A pure function of values the frame snapshot carries, so the render path
+/// can build a title without a terminal lock (ARC-017). `home` abbreviates the
+/// working directory to `~` before its last component is taken.
+pub(crate) fn resolve_pane_title(
+    user_named: bool,
+    name: &str,
+    osc_title: &str,
+    cwd: Option<&str>,
+    home: Option<&std::path::Path>,
+    id: crate::pane::PaneId,
+) -> String {
+    if user_named {
+        return name.to_string();
+    }
+    if !osc_title.is_empty() {
+        return osc_title.to_string();
+    }
+    if let Some(cwd) = cwd {
+        let home = home.map(|p| p.to_string_lossy().into_owned());
+        let abbreviated = match home {
+            Some(home) if !home.is_empty() => cwd.replace(&home, "~"),
+            _ => cwd.to_string(),
+        };
+        // Use just the last component for brevity
+        return match abbreviated.rsplit('/').next() {
+            Some(last) if !last.is_empty() => last.to_string(),
+            _ => abbreviated,
+        };
+    }
+    format!("Pane {id}")
+}
+
+/// A pane's decorated title, kept across frames (ARC-017).
+///
+/// Decorating allocates and formats on every frame although its inputs change
+/// rarely, so the last input set is kept beside the result and the result is
+/// reused while they are equal.
+#[derive(Default)]
+pub(crate) struct PaneTitleCache {
+    input: Option<(
+        String,
+        bool,
+        Option<usize>,
+        Option<crate::tab::pane_badges::AgentAttention>,
+    )>,
+    title: String,
+}
+
+impl PaneTitleCache {
+    /// The decorated title for a pane whose source title is `title`. `zoomed`,
+    /// `number` and `agent` are this frame's layout values.
+    pub(crate) fn title(
+        &mut self,
+        title: &str,
+        zoomed: bool,
+        number: Option<usize>,
+        agent: Option<crate::tab::pane_badges::AgentAttention>,
+    ) -> &str {
+        if self.input.as_ref().is_none_or(|(kept, z, n, a)| {
+            kept.as_str() != title || *z != zoomed || *n != number || *a != agent
+        }) {
+            self.title = crate::tab::pane_badges::decorate_pane_title_with_agent(
+                title.to_string(),
+                zoomed,
+                number,
+                agent,
+            );
+            self.input = Some((title.to_string(), zoomed, number, agent));
+        }
+        &self.title
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PaneTitleCache, resolve_pane_title};
+    use crate::tab::pane_badges::AgentAttention;
+
+    /// ARC-017: the decorated pane title is rebuilt only when one of its
+    /// inputs changes. Break it catches: an unchanged pane allocating a new
+    /// title every frame, or a changed input (title, number, zoom, agent)
+    /// reusing the stale one.
+    #[test]
+    fn pane_title_cache_reuses_unchanged_titles_and_rebuilds_on_any_input_change() {
+        let mut cache = PaneTitleCache::default();
+
+        let zoom_badge = "\u{f065}";
+        let blocked = "\u{f111}";
+        let first = cache.title("vim", false, Some(2), None);
+        assert_eq!(first, "2: vim");
+        assert!(std::ptr::eq(
+            first,
+            cache.title("vim", false, Some(2), None)
+        ));
+
+        assert_eq!(
+            cache.title("vim", true, Some(2), None),
+            format!("{zoom_badge} 2: vim")
+        );
+        assert_eq!(cache.title("vim", false, None, None), "vim");
+        assert_eq!(
+            cache.title("vim", false, Some(2), Some(AgentAttention::Blocked)),
+            format!("{blocked} 2: vim")
+        );
+        assert_eq!(cache.title("emacs", false, Some(2), None), "2: emacs");
+    }
+
+    /// ARC-017: the pane title rule, as a pure function of the values the
+    /// frame snapshot already carries, so the render path needs no extra
+    /// terminal lock to build it. Break it catches: a source winning that
+    /// should not (a stale OSC title over a user name, a cwd over a title),
+    /// a wrong abbreviation, or the wrong fallback.
+    #[test]
+    fn resolve_pane_title_prefers_name_then_osc_title_then_cwd_then_id() {
+        let home = Some(std::path::Path::new("/Users/someone"));
+        // A user-set name wins over everything the terminal reports.
+        assert_eq!(
+            resolve_pane_title(true, "editor", "", Some("/tmp"), home, 7),
+            "editor"
+        );
+        // OSC title beats the directory.
+        assert_eq!(
+            resolve_pane_title(false, "", "vim ~/notes", Some("/tmp"), home, 7),
+            "vim ~/notes"
+        );
+        // An empty OSC title falls through to the directory's last component.
+        assert_eq!(
+            resolve_pane_title(false, "", "", Some("/tmp/projects/app"), home, 7),
+            "app"
+        );
+        // The last component is used even when the home prefix is abbreviated.
+        assert_eq!(
+            resolve_pane_title(false, "", "", Some("/Users/someone/projects"), home, 7),
+            "projects"
+        );
+        // The directory itself is the root, so there is no last component to shorten to.
+        assert_eq!(resolve_pane_title(false, "", "", Some("/"), home, 7), "/");
+        // Nothing reported: the id is the fallback.
+        assert_eq!(resolve_pane_title(false, "", "", None, home, 7), "Pane 7");
+        // A trailing slash leaves an empty last component, so the whole
+        // abbreviated path is shown. Existing behaviour, recorded as is.
+        assert_eq!(
+            resolve_pane_title(false, "", "", Some("/srv/www/"), home, 7),
+            "/srv/www/"
+        );
+        // The home directory itself abbreviates to "~".
+        assert_eq!(
+            resolve_pane_title(false, "", "", Some("/Users/someone"), home, 7),
+            "~"
+        );
     }
 }

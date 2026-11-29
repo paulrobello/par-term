@@ -10,11 +10,12 @@ use super::pane_render::{PaneGatherOutput, PaneRenderData, inactive_pane_dim, pa
 use super::types::RendererSizing;
 use crate::config::{Cell, Config, PaneTitlePosition, ScrollbackMark, color_u8_to_f32};
 use crate::copy_mode::CopyModeState;
+use crate::pane::resolve_pane_title;
 use crate::pane::{DividerRect, Pane, PaneBounds, PaneId, PaneManager};
 use crate::selection::SelectionMode;
 use crate::session_logger::{SharedSessionLogger, record_slot_resize};
 use crate::tab::Tab;
-use crate::tab::pane_badges::{TabMuxView, decorate_pane_title_with_agent};
+use crate::tab::pane_badges::TabMuxView;
 use par_term_emu_core_rust::graphics::TerminalGraphic;
 use par_term_render::cell_renderer::PaneViewport;
 use par_term_render::renderer::PaneTitleInfo;
@@ -284,12 +285,15 @@ fn gather_pane(ctx: &PaneGatherContext<'_>, pane: &mut Pane, out: &mut PaneGathe
     if is_focused {
         out.focused_viewport = Some(viewport);
     }
+
+    // Taken before the title: the title is built from this snapshot, so it
+    // needs no terminal lock of its own (ARC-017).
+    let (snapshot, snapshot_fresh) = take_frame_snapshot(pane);
     if ctx.style.show_titles {
         out.pane_titles
-            .push(title_for(ctx, pane, bounds, is_focused));
+            .push(title_for(ctx, pane, &snapshot, bounds, is_focused));
     }
 
-    let (snapshot, snapshot_fresh) = take_frame_snapshot(pane);
     let (cells, cells_stale) = cells_for(
         is_focused,
         pane,
@@ -507,9 +511,14 @@ fn viewport_for(
     viewport
 }
 
+/// The pane's title bar for this frame.
+///
+/// The title text comes from the frame snapshot, and is rebuilt only when the
+/// source title or one of the decorations changed since the last frame.
 fn title_for(
     ctx: &PaneGatherContext<'_>,
-    pane: &Pane,
+    pane: &mut Pane,
+    snapshot: &TerminalFrameSnapshot,
     bounds: PaneBounds,
     is_focused: bool,
 ) -> PaneTitleInfo {
@@ -518,21 +527,32 @@ fn title_for(
         PaneTitlePosition::Top => bounds.y,
         PaneTitlePosition::Bottom => bounds.y + bounds.height - style.title_height,
     };
+    let zoomed = ctx.layout.zoomed_pane == Some(pane.id);
+    let number = ctx
+        .layout
+        .pane_numbers
+        .iter()
+        .position(|id| *id == pane.id)
+        .map(|i| i + 1);
+    let agent = ctx.mux_view.pane_agent(pane.id);
+    let source = resolve_pane_title(
+        pane.user_named,
+        &pane.title,
+        &snapshot.title,
+        snapshot.cwd.as_deref(),
+        dirs::home_dir().as_deref(),
+        pane.id,
+    );
     PaneTitleInfo {
         x: bounds.x,
         y: title_y,
         width: bounds.width,
         height: style.title_height,
-        title: decorate_pane_title_with_agent(
-            pane.get_title(),
-            ctx.layout.zoomed_pane == Some(pane.id),
-            ctx.layout
-                .pane_numbers
-                .iter()
-                .position(|id| *id == pane.id)
-                .map(|i| i + 1),
-            ctx.mux_view.pane_agent(pane.id),
-        ),
+        title: pane
+            .cache
+            .pane_title
+            .title(&source, zoomed, number, agent)
+            .to_string(),
         focused: is_focused,
         text_color: style.title_text_color,
         bg_color: style.title_bg_color,

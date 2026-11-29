@@ -21,3 +21,4 @@ pub use types::{
     DividerRect, LaunchCommand, NavigationDirection, Pane, PaneBackground, PaneBounds, PaneId,
     PaneNode, RestartState, SplitDirection,
 };
+pub(crate) use types::{PaneTitleCache, resolve_pane_title};

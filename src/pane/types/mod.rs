@@ -30,3 +30,4 @@ pub use common::{
 pub use launch::LaunchCommand;
 pub use pane::Pane;
 pub use pane_node::{PaneNode, split_child_bounds};
+pub(crate) use pane_ops::{PaneTitleCache, resolve_pane_title};

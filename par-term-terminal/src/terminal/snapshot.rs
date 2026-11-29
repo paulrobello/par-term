@@ -36,6 +36,8 @@ pub struct TerminalFrameSnapshot {
     pub scrollback_len: usize,
     /// Terminal title (OSC 0/1/2).
     pub title: String,
+    /// Working directory reported by shell integration (OSC 7).
+    pub cwd: Option<String>,
     /// Marks-visible state version (bumped on prompt/command/clear changes).
     pub marks_version: u64,
     /// Graphics visible on the active screen, animation frames merged.
@@ -83,6 +85,7 @@ impl TerminalManager {
             alt_screen_active: term.is_alt_screen_active(),
             scrollback_len: term.active_grid().scrollback_len(),
             title: term.title().to_string(),
+            cwd: term.shell_integration().cwd().map(String::from),
             marks_version: self.scrollback_metadata.marks_version(),
             graphics: build_graphics_with_animations(&term),
             scrollback_graphics: build_scrollback_graphics(&term),
@@ -246,6 +249,28 @@ mod tests {
             );
             assert_eq!(manager.scrollback_marks().len(), 1);
         }
+    }
+
+    /// ARC-017: the frame snapshot carries the shell-integration working
+    /// directory, so the render path builds a pane title from the snapshot
+    /// instead of taking a blocking lock and a core-terminal write lock to
+    /// read it (`shell_integration_cwd`). Break it catches: the snapshot
+    /// reporting no cwd, or a different one, so a pane falls back to
+    /// "Pane N" or a stale directory.
+    #[test]
+    fn snapshot_carries_the_shell_integration_cwd() {
+        let manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
+        let before = manager.try_frame_snapshot().expect("snapshot");
+        assert_eq!(before.cwd, None, "no OSC 7 has arrived yet");
+
+        manager.process_data(b"\x1b]7;file://host/Users/someone/projects\x07");
+        let after = manager.try_frame_snapshot().expect("snapshot");
+        assert_eq!(after.cwd.as_deref(), Some("/Users/someone/projects"));
+        assert_eq!(
+            manager.shell_integration_cwd().as_deref(),
+            after.cwd.as_deref(),
+            "the snapshot must agree with the blocking accessor"
+        );
     }
 
     #[test]

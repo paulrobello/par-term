@@ -57,6 +57,8 @@ pub struct RenderCache {
     pub(crate) pane_marks_version: u64,
     pub(crate) pane_marks: Arc<[crate::config::ScrollbackMark]>,
     pub(crate) pane_metadata_generation: u64,
+    /// The decorated title and the inputs it was built from (ARC-017).
+    pub(crate) pane_title: super::PaneTitleCache,
 }
 
 impl RenderCache {
@@ -84,6 +86,7 @@ impl RenderCache {
             pane_marks_version: 0,
             pane_marks: Arc::default(),
             pane_metadata_generation: 0,
+            pane_title: super::PaneTitleCache::default(),
         }
     }
 
