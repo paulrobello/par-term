@@ -3746,6 +3746,7 @@ dependencies = [
  "par-term-emu-core-rust",
  "par-term-fonts",
  "par-term-input",
+ "par-term-integrations",
  "par-term-keybindings",
  "par-term-mcp",
  "par-term-mux",
@@ -3905,6 +3906,16 @@ dependencies = [
  "par-term-config",
  "par-term-emu-core-rust",
  "winit",
+]
+
+[[package]]
+name = "par-term-integrations"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "log",
+ "par-term-config",
+ "tempfile",
 ]
 
 [[package]]

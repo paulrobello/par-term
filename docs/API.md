@@ -28,6 +28,7 @@ This index is maintained by hand as a navigation aid over the crates' public sur
 - [par-term-tmux](#par-term-tmux)
 - [par-term-mux](#par-term-mux)
 - [par-term-update](#par-term-update)
+- [par-term-integrations](#par-term-integrations)
 - [par-term-badge](#par-term-badge)
 - [par-term-acp](#par-term-acp)
 - [par-term-ssh](#par-term-ssh)
@@ -610,6 +611,22 @@ Self-update and release tracking. Types are exported via submodule re-exports.
 | `get_download_urls(api_url)` | Fetch binary and checksum URLs from the GitHub API. |
 
 ---
+
+## par-term-integrations
+
+Installers and migrations that set par-term up in the user's environment: shell integration scripts, the agent skill, shell quoting for dropped paths, and the migration of the legacy config directory. The root crate re-exports each module under its original name (`par_term::shell_integration_installer`, `par_term::skill_installer`, `par_term::shell_quote`, `par_term::config_migration`).
+
+| Module | Function / Type | Description |
+|------|------|-------------|
+| `shell_integration_installer` | `install` | Install the integration scripts and add them to the detected shell's rc file. Returns what was installed. |
+| `shell_integration_installer` | `uninstall` | Remove the integration scripts and their rc-file lines. |
+| `shell_integration_installer` | `is_installed` | Whether the integration is installed. |
+| `shell_integration_installer` | `detected_shell` | The user's shell type, detected from `$SHELL`. |
+| `skill_installer` | `install_agent_skill` | Install the bundled agent skill for the detected coding agents. |
+| `skill_installer` | `par_mux_binary_candidates` | Where the `par-mux` binary is looked up, in order: next to the par-term executable, then on `PATH`. |
+| `shell_quote` | `quote_path` | Quote one path for the configured shell. |
+| `shell_quote` | `quote_paths` | Quote several paths and join them with spaces. |
+| `config_migration` | `migrate_legacy_config_dir` | Move a pre-XDG config directory to the XDG location. Nothing moves when both sides hold a config. `PAR_TERM_NO_MIGRATE` (any non-empty value) skips it, for harnesses whose `XDG_CONFIG_HOME` points at a scratch dir. |
 
 ## par-term-badge
 

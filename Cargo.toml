@@ -1,5 +1,5 @@
 [workspace]
-members = ["par-term-acp", "par-term-badge", "par-term-config", "par-term-fonts", "par-term-input", "par-term-keybindings", "par-term-mcp", "par-term-mux", "par-term-render", "par-term-scripting", "par-term-settings-ui", "par-term-ssh", "par-term-terminal", "par-term-tmux", "par-term-update"]
+members = ["par-term-acp", "par-term-badge", "par-term-config", "par-term-fonts", "par-term-input", "par-term-integrations", "par-term-keybindings", "par-term-mcp", "par-term-mux", "par-term-render", "par-term-scripting", "par-term-settings-ui", "par-term-ssh", "par-term-terminal", "par-term-tmux", "par-term-update"]
 
 # Shared package metadata inherited by every member (ARC-106, audit 2026-11-27).
 # Per-crate `version` and `description` stay literal for independent publishing.
@@ -172,6 +172,9 @@ par-term-badge = { path = "par-term-badge", version = "0.1.0" }
 
 # Font management and text shaping
 par-term-fonts = { path = "par-term-fonts", version = "0.4.0" }
+
+# Shell integration, agent skill and config migration installers
+par-term-integrations = { path = "par-term-integrations", version = "0.1.0" }
 
 # Terminal manager (PTY, shell integration, scrollback)
 par-term-terminal = { path = "par-term-terminal", version = "0.9.0" }

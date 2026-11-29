@@ -176,6 +176,7 @@ Layer 2 — Depend on par-term-config (bump after Layer 1):
   par-term-input        → par-term-config  [+ emu-core]
   par-term-keybindings  → par-term-config
   par-term-badge       → par-term-config
+  par-term-integrations → par-term-config  (shell/skill installers, config migration)
   par-term-scripting    → par-term-config  [+ emu-core]
   par-term-terminal     → par-term-config  [+ emu-core]
   par-term-tmux         → par-term-config  [+ emu-core]

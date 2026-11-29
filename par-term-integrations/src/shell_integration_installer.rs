@@ -19,21 +19,22 @@
 //! surfaced to the caller for display. New code added to this module should
 //! follow the same pattern.
 
-use crate::LogErr;
-use crate::config::{Config, ShellType};
+use par_term_config::atomic_save::save_string_atomic_preserving_mode;
+use par_term_config::{Config, ShellType};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 // Embedded shell integration scripts
-const BASH_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.bash");
-const ZSH_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.zsh");
-const FISH_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.fish");
-const POWERSHELL_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.ps1");
+const BASH_SCRIPT: &str = include_str!("../../shell_integration/par_term_shell_integration.bash");
+const ZSH_SCRIPT: &str = include_str!("../../shell_integration/par_term_shell_integration.zsh");
+const FISH_SCRIPT: &str = include_str!("../../shell_integration/par_term_shell_integration.fish");
+const POWERSHELL_SCRIPT: &str =
+    include_str!("../../shell_integration/par_term_shell_integration.ps1");
 
 // Embedded file transfer utility scripts
-const PT_DL_SCRIPT: &str = include_str!("../shell_integration/pt-dl");
-const PT_UL_SCRIPT: &str = include_str!("../shell_integration/pt-ul");
-const PT_IMGCAT_SCRIPT: &str = include_str!("../shell_integration/pt-imgcat");
+const PT_DL_SCRIPT: &str = include_str!("../../shell_integration/pt-dl");
+const PT_UL_SCRIPT: &str = include_str!("../../shell_integration/pt-ul");
+const PT_IMGCAT_SCRIPT: &str = include_str!("../../shell_integration/pt-imgcat");
 
 /// Marker comments for identifying our additions to RC files
 const MARKER_START: &str = "# >>> par-term shell integration >>>";
@@ -142,8 +143,9 @@ pub fn install(shell: Option<ShellType>) -> Result<InstallResult, String> {
     if shell == ShellType::PowerShell {
         if let Some(doc) = dirs::document_dir() {
             let five_one = doc.join("WindowsPowerShell").join("profile.ps1");
-            add_to_rc_file(&five_one, ShellType::PowerShell)
-                .warn_on_err("PowerShell rc-file integration");
+            if let Err(e) = add_to_rc_file(&five_one, ShellType::PowerShell) {
+                log::warn!("PowerShell rc-file integration failed: {e}");
+            }
         }
     }
 
@@ -201,8 +203,10 @@ pub fn uninstall() -> Result<UninstallResult, String> {
 
     // Remove bin directory with file transfer utilities
     let bin_dir = integration_dir.join("bin");
-    if bin_dir.exists() {
-        fs::remove_dir_all(&bin_dir).warn_on_err("integration bin dir removal");
+    if bin_dir.exists()
+        && let Err(e) = fs::remove_dir_all(&bin_dir)
+    {
+        log::warn!("integration bin dir removal failed: {e}");
     }
 
     Ok(result)
@@ -344,7 +348,7 @@ fn add_to_rc_file(rc_file: &Path, shell: ShellType) -> Result<(), String> {
 /// state files, an rc file belongs to the user and may legitimately be
 /// group-readable.
 fn write_rc_file(rc_file: &Path, contents: &str) -> Result<(), String> {
-    crate::atomic_save::save_string_atomic_preserving_mode(rc_file, contents)
+    save_string_atomic_preserving_mode(rc_file, contents)
         .map_err(|e| format!("Failed to write {:?}: {:#}", rc_file, e))
 }
 

@@ -52,6 +52,7 @@ graph TD
         Tmux[par-term-tmux<br>tmux Control Mode]
         Update[par-term-update<br>Self-Update System]
         Badge[par-term-badge<br>Profile Badge]
+        Integrations[par-term-integrations<br>Installers & Migration]
     end
 
     subgraph "Layer 3 — Composite Crates"
@@ -69,6 +70,7 @@ graph TD
     Config --> Tmux
     Config --> Update
     Config --> Badge
+    Config --> Integrations
 
     Fonts --> Render
     Config --> Render
@@ -133,7 +135,7 @@ One crate forms the root of the internal dependency graph. All Layer 2 crates de
 
 ### Layer 2 — Feature Crates
 
-These ten crates each depend on `par-term-config` and implement a distinct feature area. They can be built in parallel after Layer 1 is ready.
+These eleven crates each depend on `par-term-config` and implement a distinct feature area. They can be built in parallel after Layer 1 is ready.
 
 | Crate | Responsibility |
 |-------|---------------|
@@ -144,6 +146,7 @@ These ten crates each depend on `par-term-config` and implement a distinct featu
 | `par-term-scripting` | Observer pattern implementation for event-driven automation. Integrates with `par-term-emu-core-rust`'s terminal event observer trait to trigger shell callbacks and automation scripts on terminal output events. |
 | `par-term-terminal` | `TerminalManager` — the thread-safe wrapper around `PtySession` from `par-term-emu-core-rust`. Manages the PTY process, scrollback extraction, clipboard OSC 52, hyperlink tracking, and inline graphics metadata. |
 | `par-term-tmux` | tmux control mode integration: session lifecycle, bidirectional state sync between par-term panes and tmux windows/panes, and control protocol command builders. Bridges the core library's control mode parser to par-term's pane system. |
+| `par-term-integrations` | Installers that set par-term up in the user's environment: shell integration scripts (bash, zsh, fish, PowerShell) and their `pt-dl`/`pt-ul`/`pt-imgcat` helpers, the agent skill, shell quoting for dropped paths, and the legacy config-directory migration. Depends only on `par-term-config`. |
 | `par-term-badge` | Profile badge: the state behind the badge text, `\(name)` format interpolation, and the egui overlay that draws it in the window's top-right corner. No dependency on the app's window state. |
 | `par-term-update` | Self-update system: fetches release manifests, compares semantic versions, downloads and verifies binary archives (SHA-256 and Ed25519 `.minisig` signatures), and extracts updates in place. Tracks last-check timestamps against the configured `UpdateCheckFrequency`. |
 
@@ -182,6 +185,7 @@ Quick lookup table with each crate's primary public types and where they are con
 | `par-term-ssh` | `SshHost`, `SshHostSource`, `discover_local_hosts` | `par-term` (quick connect UI) |
 | `par-term-terminal` | `TerminalManager`, `ScrollbackMetadata` | `par-term` |
 | `par-term-tmux` | `TmuxSession`, `TmuxSync`, `TmuxCommand` | `par-term`, `par-term-mux` |
+| `par-term-integrations` | `shell_integration_installer::{install, uninstall, detected_shell}`, `skill_installer::install_agent_skill`, `shell_quote::quote_path`, `config_migration::migrate_legacy_config_dir` | `par-term` (CLI install, settings, mux hook installer) |
 | `par-term-badge` | `BadgeState`, `SessionVariables`, `BadgeInsets`, `render_badge` | `par-term` |
 | `par-term-update` | `UpdateChecker`, `Manifest`, `UpdateInfo` | `par-term` |
 
@@ -197,7 +201,8 @@ Step 1 — Bump par-term-config
   Update references in: par-term-fonts, par-term-input, par-term-keybindings,
                         par-term-mcp, par-term-scripting, par-term-settings-ui,
                         par-term-terminal, par-term-tmux, par-term-update,
-                        par-term-render, par-term-mux, par-term-badge, Cargo.toml (root)
+                        par-term-render, par-term-mux, par-term-badge,
+                        par-term-integrations, Cargo.toml (root)
 
 Step 2 — Bump Layer 0 crates (any order, no cross-deps)
   par-term-acp
@@ -214,6 +219,7 @@ Step 3 — Bump Layer 2 crates (any order within the step)
   par-term-tmux
   par-term-update
   par-term-badge
+  par-term-integrations
   Update references in: par-term-render/Cargo.toml (for par-term-fonts),
                         par-term-mux/Cargo.toml (for par-term-tmux),
                         par-term-settings-ui/Cargo.toml (for par-term-keybindings

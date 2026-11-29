@@ -75,7 +75,8 @@ pub mod command_history;
 pub mod command_history_ui;
 pub mod command_palette;
 pub mod config;
-pub mod config_migration;
+/// Installers and migrations — re-exported from `par-term-integrations`.
+pub use par_term_integrations::config_migration;
 pub mod copy_mode;
 pub mod crash_triage;
 pub mod font_metrics;
@@ -119,9 +120,12 @@ pub mod shader_install_ui;
 pub mod shader_installer;
 pub mod shader_lint;
 pub mod shader_watcher;
-pub mod shell_integration_installer;
-pub mod shell_quote;
-pub mod skill_installer;
+/// Installers and migrations — re-exported from `par-term-integrations`.
+pub use par_term_integrations::shell_integration_installer;
+/// Installers and migrations — re-exported from `par-term-integrations`.
+pub use par_term_integrations::shell_quote;
+/// Installers and migrations — re-exported from `par-term-integrations`.
+pub use par_term_integrations::skill_installer;
 pub mod smart_selection;
 pub mod snippets;
 pub mod ssh_connect_ui;

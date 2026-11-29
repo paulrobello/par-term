@@ -2,7 +2,7 @@
 //!
 //! Provides functions to properly quote or escape file paths for use in shell commands.
 
-use crate::config::DroppedFileQuoteStyle;
+use par_term_config::DroppedFileQuoteStyle;
 use std::path::Path;
 
 /// Characters that require quoting/escaping in shell contexts.
