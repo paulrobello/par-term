@@ -23,7 +23,11 @@ pub(crate) use types::{FileTransferState, PendingSave, RecentTransfer, TransferI
 pub(crate) use types::ActiveUpload;
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use par_term_config::FileTransferConfirmation;
+use types::{PendingTransfer, PendingUpload, TransferApproval, TransferOrigin};
 
 use par_term_emu_core_rust::terminal::file_transfer::{
     FileTransferSummary, TransferDirection, TransferStatus,
@@ -107,6 +111,61 @@ fn transfer_to_info(s: &FileTransferSummary) -> TransferInfo {
     }
 }
 
+fn transfer_approved(result: rfd::MessageDialogResult) -> bool {
+    result == rfd::MessageDialogResult::Yes
+}
+
+fn dialog_text(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut label: String = chars.by_ref().take(120).collect();
+    if chars.next().is_some() {
+        label.push('…');
+    }
+    format!("{label:?}")
+        .replace('<', "\\u{3c}")
+        .replace('>', "\\u{3e}")
+        .replace('&', "\\u{26}")
+}
+
+fn confirmation_required(policy: FileTransferConfirmation, direction: TransferDirection) -> bool {
+    use FileTransferConfirmation::{Both, Downloads, Uploads};
+    matches!(
+        (policy, direction),
+        (Both, _) | (Downloads, TransferDirection::Download) | (Uploads, TransferDirection::Upload)
+    )
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn zenity_available(path: Option<&std::ffi::OsStr>) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    path.is_some_and(|path| {
+        std::env::split_paths(path).any(|dir| {
+            dir.join("zenity").metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+        })
+    })
+}
+
+static TRANSFER_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
+
+struct TransferDialogLease(&'static AtomicBool);
+
+impl TransferDialogLease {
+    fn acquire(gate: &'static AtomicBool) -> Option<Self> {
+        gate.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| Self(gate))
+    }
+}
+
+impl Drop for TransferDialogLease {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 impl WindowState {
     /// Poll terminal for file transfer events each frame.
     ///
@@ -124,15 +183,10 @@ impl WindowState {
         if let Some(last) = self.file_transfer_state.last_core_poll
             && last.elapsed() < TRANSFER_POLL_INTERVAL
         {
+            self.process_transfer_dialogs();
             return;
         }
         self.file_transfer_state.last_core_poll = Some(std::time::Instant::now());
-
-        let tab = if let Some(t) = self.tab_manager.active_tab() {
-            t
-        } else {
-            return;
-        };
 
         // Always clear active_transfers before rebuilding — this must happen outside
         // the try_lock block so it's reset even when the terminal is locked by the
@@ -142,7 +196,9 @@ impl WindowState {
         // try_lock: intentional — file transfer polling in about_to_wait (sync event loop).
         // On miss: active_transfers stays cleared (cleared above) and no transfer progress
         // is shown for this frame. The overlay will be repopulated on the next poll.
-        if let Ok(term) = tab.terminal.try_read() {
+        if let Some(tab) = self.tab_manager.active_tab()
+            && let Ok(term) = tab.terminal.try_read()
+        {
             // 1. Update active transfers for overlay (terminal-side transfers like downloads)
             let summaries = term.transfer_summaries();
             self.file_transfer_state
@@ -229,6 +285,7 @@ impl WindowState {
                     if let Err(reason) = self.file_transfer_state.queue_pending_save(PendingSave {
                         filename: filename.clone(),
                         data: ft.data,
+                        origin: TransferOrigin::capture(tab, &term),
                     }) {
                         crate::debug_info!(
                             "FILE_TRANSFER",
@@ -296,7 +353,12 @@ impl WindowState {
                 for _format in upload_requests {
                     // SEC-015: cap the picker queue so a remote cannot stack
                     // file pickers the user never asked for.
-                    if let Err(reason) = self.file_transfer_state.queue_pending_upload() {
+                    if let Err(reason) =
+                        self.file_transfer_state
+                            .queue_pending_upload(PendingUpload {
+                                origin: TransferOrigin::capture(tab, &term),
+                            })
+                    {
                         crate::debug_info!("FILE_TRANSFER", "upload request dropped: {}", reason);
                         self.deliver_notification(
                             "Upload Request Dropped",
@@ -324,34 +386,130 @@ impl WindowState {
         self.drain_prepared_uploads();
         self.poll_active_uploads();
 
-        // 7. Process pending save/upload dialogs (outside the terminal lock)
-        // Delay save dialogs briefly so the transfer overlay has time to render
-        // before the blocking native dialog steals focus.
-        if !self.file_transfer_state.dialog_open {
-            let save_ready = self.file_transfer_state.pending_saves.front().is_some()
-                && self
-                    .file_transfer_state
-                    .last_completion_time
-                    .is_some_and(|t| {
-                        t.elapsed() >= std::time::Duration::from_millis(SAVE_DIALOG_DELAY_MS)
-                    });
+        self.process_transfer_dialogs();
+    }
 
-            if save_ready {
-                if let Some(pending) = self.file_transfer_state.pop_pending_save() {
-                    self.process_save_dialog(pending);
-                    // Refresh recent transfer timers so overlay stays visible
-                    // after the blocking dialog returns
+    fn process_transfer_dialogs(&mut self) {
+        if self.file_transfer_state.dialog_open {
+            return;
+        }
+        self.file_transfer_state
+            .discard_closed_requests(&self.tab_manager);
+        if self.file_transfer_state.approval.is_some() {
+            if let Some((request, allowed, _approval)) =
+                self.file_transfer_state.take_resolved_approval()
+            {
+                self.finish_transfer_dialog(request, allowed);
+            }
+            return;
+        }
+
+        let (direction, origin, filename) = if let Some(save) =
+            self.file_transfer_state.pending_saves.front()
+        {
+            if self
+                .file_transfer_state
+                .last_completion_time
+                .is_some_and(|time| time.elapsed().as_millis() < u128::from(SAVE_DIALOG_DELAY_MS))
+            {
+                self.request_redraw();
+                return;
+            }
+            (
+                TransferDirection::Download,
+                &save.origin,
+                Some(save.filename.as_str()),
+            )
+        } else if self.file_transfer_state.preparing_uploads.is_empty()
+            && self.file_transfer_state.active_uploads.is_empty()
+            && let Some(upload) = self.file_transfer_state.pending_uploads.front()
+        {
+            (TransferDirection::Upload, &upload.origin, None)
+        } else {
+            return;
+        };
+
+        let Some(lease) = TransferDialogLease::acquire(&TRANSFER_DIALOG_OPEN) else {
+            return;
+        };
+        let policy = self.config.load().security.file_transfer_confirmation;
+        if confirmation_required(policy, direction) {
+            #[cfg(target_os = "linux")]
+            if !zenity_available(std::env::var_os("PATH").as_deref()) {
+                if let Some(request) = self.file_transfer_state.pop_pending_transfer(direction) {
+                    self.finish_transfer_dialog(request, false);
+                }
+                self.show_toast("File transfer denied. Install zenity and make it available on par-term's PATH to show the approval dialog.");
+                return;
+            }
+            let source = origin.source();
+            let description = if let Some(name) = filename {
+                format!(
+                    "{source} sent {}. Allow opening a save dialog for this download?",
+                    dialog_text(name)
+                )
+            } else {
+                format!(
+                    "{source} requested an upload. Allow opening a file picker? No file has been selected. If you select one, it will be sent to that terminal."
+                )
+            };
+            self.request_transfer_approval(direction, description, lease);
+        } else {
+            let _lease = lease;
+            if let Some(request) = self.file_transfer_state.pop_pending_transfer(direction) {
+                self.finish_transfer_dialog(request, true);
+            }
+        }
+    }
+
+    fn request_transfer_approval(
+        &mut self,
+        direction: TransferDirection,
+        description: String,
+        lease: TransferDialogLease,
+    ) {
+        let (tx, decision) = std::sync::mpsc::sync_channel(1);
+        let lease = Arc::new(lease);
+        let worker_lease = Arc::clone(&lease);
+        let window = self.window.as_ref().map(Arc::downgrade);
+        self.file_transfer_state.approval = Some(TransferApproval::new(direction, decision, lease));
+        self.runtime.spawn(async move {
+            let result = rfd::AsyncMessageDialog::new()
+                .set_title("Terminal file transfer approval")
+                .set_description(description)
+                .set_level(rfd::MessageLevel::Warning)
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                .await;
+            drop(worker_lease);
+            let _ = tx.send(transfer_approved(result));
+            if let Some(window) = window.and_then(|window| window.upgrade()) {
+                window.request_redraw();
+            }
+        });
+    }
+
+    fn finish_transfer_dialog(&mut self, request: PendingTransfer, allowed: bool) {
+        match request {
+            PendingTransfer::Download(save) => {
+                if allowed && save.origin.resolve(&self.tab_manager).is_some() {
+                    self.process_save_dialog(save);
                     let now = std::time::Instant::now();
-                    for t in &mut self.file_transfer_state.recent_transfers {
-                        t.completed_at = now;
+                    for transfer in &mut self.file_transfer_state.recent_transfers {
+                        transfer.completed_at = now;
                     }
                     self.file_transfer_state.last_completion_time = Some(now);
                 }
-            } else if self.file_transfer_state.pending_saves.front().is_some() {
-                // Keep redrawing while waiting for the delay
-                self.request_redraw();
-            } else if let Some(pending) = self.file_transfer_state.pending_uploads.pop_front() {
-                self.process_upload_dialog(pending);
+            }
+            PendingTransfer::Upload(upload) => {
+                if upload.origin.resolve(&self.tab_manager).is_none() {
+                    return;
+                }
+                if allowed {
+                    self.process_upload_dialog(upload);
+                } else {
+                    self.cancel_upload(&upload.origin);
+                }
             }
         }
     }
@@ -430,6 +588,9 @@ impl WindowState {
 
     /// Show a native save dialog for a completed download and write the file.
     fn process_save_dialog(&mut self, pending: PendingSave) {
+        let Some(terminal) = pending.origin.resolve(&self.tab_manager) else {
+            return;
+        };
         // SEC-010: `set_file_name` is joined onto the dialog directory, so the
         // name must be a bare basename. Enforced here at the sink as well as at
         // ingest, because this is the call `rfd` actually resolves.
@@ -448,7 +609,8 @@ impl WindowState {
 
         self.file_transfer_state.dialog_open = true;
 
-        let default_dir = self.resolve_download_directory();
+        let default_dir = self.resolve_download_directory(&terminal);
+        drop(terminal);
 
         let mut dialog = rfd::FileDialog::new().set_file_name(&safe_name);
 
@@ -460,6 +622,9 @@ impl WindowState {
 
         self.file_transfer_state.dialog_open = false;
 
+        if pending.origin.resolve(&self.tab_manager).is_none() {
+            return;
+        }
         if let Some(path) = result {
             match std::fs::write(&path, &pending.data) {
                 Ok(()) => {
@@ -508,7 +673,10 @@ impl WindowState {
     }
 
     /// Resolve the default download directory based on config settings.
-    fn resolve_download_directory(&self) -> Option<PathBuf> {
+    fn resolve_download_directory(
+        &self,
+        terminal: &tokio::sync::RwLock<par_term_terminal::TerminalManager>,
+    ) -> Option<PathBuf> {
         match &self.config.load().download_save_location {
             DownloadSaveLocation::Downloads => dirs::download_dir(),
             DownloadSaveLocation::LastUsed => self
@@ -522,8 +690,7 @@ impl WindowState {
                 // Try to get CWD from shell integration
                 // try_lock: intentional — getting download save path in sync event loop.
                 // On miss: falls through to the Downloads fallback below. Acceptable UX.
-                if let Some(tab) = self.tab_manager.active_tab()
-                    && let Ok(term) = tab.terminal.try_read()
+                if let Ok(term) = terminal.try_read()
                     && let Some(cwd) = term.shell_integration_cwd()
                 {
                     // SEC-010: the shell-integration CWD comes from OSC 7, which
@@ -560,6 +727,42 @@ impl WindowState {
 #[cfg(test)]
 mod tests {
     use super::sanitize_download_filename;
+
+    #[cfg(unix)]
+    #[test]
+    fn zenity_preflight_requires_an_executable_on_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().as_os_str();
+        assert!(!super::zenity_available(Some(path)));
+        let file = dir.path().join("zenity");
+        std::fs::write(&file, b"fixture").unwrap();
+        assert!(!super::zenity_available(Some(path)));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(super::zenity_available(Some(path)));
+    }
+
+    #[test]
+    fn approval_policy_covers_each_direction_independently() {
+        use super::{FileTransferConfirmation as Mode, TransferDirection, confirmation_required};
+
+        for (mode, download, upload) in [
+            (Mode::Never, false, false),
+            (Mode::Downloads, true, false),
+            (Mode::Uploads, false, true),
+            (Mode::Both, true, true),
+        ] {
+            assert_eq!(
+                confirmation_required(mode, TransferDirection::Download),
+                download
+            );
+            assert_eq!(
+                confirmation_required(mode, TransferDirection::Upload),
+                upload
+            );
+        }
+    }
 
     #[test]
     fn traversal_and_absolute_names_reduce_to_a_basename() {

@@ -6,7 +6,9 @@ use crate::SettingsUI;
 use crate::format_timestamp;
 use crate::search::SearchTag;
 use crate::section::{INPUT_WIDTH, keyword_section};
-use par_term_config::{DownloadSaveLocation, LogLevel, UpdateCheckFrequency};
+use par_term_config::{
+    DownloadSaveLocation, FileTransferConfirmation, LogLevel, UpdateCheckFrequency,
+};
 use std::collections::HashSet;
 
 // ============================================================================
@@ -267,6 +269,27 @@ pub(crate) fn show_file_transfers_section(
         true,
         collapsed,
         |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Confirm file transfers:");
+                let confirmation = &mut settings.config.security.file_transfer_confirmation;
+                let before = *confirmation;
+                egui::ComboBox::from_id_salt("file_transfer_confirmation")
+                    .selected_text(confirmation.display_name())
+                    .show_ui(ui, |ui| {
+                        for mode in FileTransferConfirmation::ALL {
+                            ui.selectable_value(confirmation, mode, mode.display_name());
+                        }
+                    })
+                    .response
+                    .on_hover_text("Ask before opening a file picker for terminal-initiated transfers. The picker still requires a file selection.")
+                    .search_tag(&["file_transfer_confirmation"]);
+                if before != *confirmation {
+                    settings.has_changes = true;
+                    *changes_this_frame = true;
+                }
+            });
+            ui.add_space(8.0);
+
             ui.label("Configure where downloaded files are saved.");
             ui.add_space(8.0);
 

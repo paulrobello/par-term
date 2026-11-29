@@ -405,6 +405,7 @@ impl WindowState {
         };
 
         if let Some(tab) = self.tab_manager.get_tab_mut(tab_id) {
+            tab.invalidate_transfer_origins();
             tab.is_hidden = true;
         }
 
@@ -571,6 +572,7 @@ impl WindowState {
                     let index = self.tab_manager.active_tab_index().unwrap_or(0);
 
                     if let Some((mut hidden_tab, is_empty)) = self.tab_manager.remove_tab(tab_id) {
+                        hidden_tab.invalidate_transfer_origins();
                         // Stop refresh task to prevent invisible redraws
                         hidden_tab.stop_refresh_task();
 

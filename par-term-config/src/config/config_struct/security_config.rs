@@ -6,7 +6,31 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Environment variable substitution allowlist and plain-HTTP profile fetching.
+/// Which terminal-initiated transfers require approval before a picker opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileTransferConfirmation {
+    Never,
+    Downloads,
+    #[default]
+    Uploads,
+    Both,
+}
+
+impl FileTransferConfirmation {
+    pub const ALL: [Self; 4] = [Self::Never, Self::Downloads, Self::Uploads, Self::Both];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Never => "Never",
+            Self::Downloads => "Downloads",
+            Self::Uploads => "Uploads",
+            Self::Both => "Both",
+        }
+    }
+}
+
+/// Security policies for configuration and terminal-initiated file transfers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
     /// Allow all environment variables in config `${VAR}` substitution.
@@ -32,6 +56,10 @@ pub struct SecurityConfig {
     /// still be logged in that case.
     #[serde(default = "crate::defaults::bool_false")]
     pub allow_http_profiles: bool,
+
+    /// Which terminal-initiated transfers need confirmation before opening a file picker.
+    #[serde(default)]
+    pub file_transfer_confirmation: FileTransferConfirmation,
 }
 
 impl Default for SecurityConfig {
@@ -39,6 +67,7 @@ impl Default for SecurityConfig {
         Self {
             allow_all_env_vars: crate::defaults::bool_false(),
             allow_http_profiles: crate::defaults::bool_false(),
+            file_transfer_confirmation: FileTransferConfirmation::default(),
         }
     }
 }

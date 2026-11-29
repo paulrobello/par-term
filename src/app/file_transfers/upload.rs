@@ -4,7 +4,7 @@
 //!
 //! Contains:
 //! - `process_upload_dialog` — show native file picker and spawn background upload thread
-//! - `cancel_upload_direct`  — write abort sequence directly to the PTY
+//! - `cancel_upload` — queue an abort on the requesting PTY
 //! - `create_tgz_archive`    — build an iTerm2-compatible tar.gz payload
 
 use crate::LogErr;
@@ -14,8 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 
-use super::format_bytes;
-use super::types::{ActiveUpload, PendingUpload, PreparedUpload, PreparingUpload};
+use super::types::{ActiveUpload, PendingUpload, PreparedUpload, PreparingUpload, TransferOrigin};
 use crate::app::window_state::WindowState;
 
 /// Coalesce the upload writer loop: one terminal-lock acquisition per batch
@@ -32,7 +31,8 @@ impl WindowState {
     ///   of it ran on the main thread before the writer thread spawned)
     /// - The response_buffer deadlock (reader thread blocked waiting for PTY input)
     /// - UI freezing from large synchronous PTY writes
-    pub(super) fn process_upload_dialog(&mut self, _pending: PendingUpload) {
+    pub(super) fn process_upload_dialog(&mut self, pending: PendingUpload) {
+        let origin = pending.origin;
         self.file_transfer_state.dialog_open = true;
 
         let result = rfd::FileDialog::new().pick_file();
@@ -41,7 +41,7 @@ impl WindowState {
 
         let Some(path) = result else {
             crate::debug_info!("FILE_TRANSFER", "Upload file picker cancelled");
-            self.cancel_upload_direct();
+            self.cancel_upload(&origin);
             return;
         };
 
@@ -50,21 +50,11 @@ impl WindowState {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "unknown".to_string());
 
-        // Captured before preparation starts so the writer targets the pane
-        // that requested the upload even if the user switches tabs mid-prep.
-        let Some(terminal_arc) = self.with_active_tab(|tab| Arc::clone(&tab.terminal)) else {
-            self.cancel_upload_direct();
+        if origin.resolve(&self.tab_manager).is_none() {
             return;
-        };
-
-        let Some(tx) = self.file_transfer_state.prepared_tx.clone().or_else(|| {
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.file_transfer_state.prepared_rx = Some(rx);
-            Some(tx)
-        }) else {
-            self.cancel_upload_direct();
-            return;
-        };
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.file_transfer_state.prepared_rx = Some(rx);
 
         self.file_transfer_state
             .preparing_uploads
@@ -73,52 +63,43 @@ impl WindowState {
             });
 
         let prep_name = filename.clone();
+        let worker_origin = origin.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("upload-prep-{}", filename))
             .spawn(move || {
-                let fail = |message: String| {
+                if !worker_origin.is_open() {
                     let _ = tx.send(PreparedUpload::Failed {
-                        filename: prep_name.clone(),
-                        message,
+                        filename: prep_name,
+                        message: "Requesting terminal closed".into(),
+                        origin: worker_origin,
                     });
-                };
-                match std::fs::read(&path) {
-                    Ok(data) => {
-                        let file_size = data.len();
-                        crate::debug_info!(
-                            "FILE_TRANSFER",
-                            "Uploading file: {} ({})",
-                            prep_name,
-                            format_bytes(file_size)
-                        );
-                        match create_tgz_archive(&path, &data) {
-                            Ok(tgz_data) => {
-                                use base64::Engine;
-                                let encoded =
-                                    base64::engine::general_purpose::STANDARD.encode(&tgz_data);
-                                let response = format!("{}\n", encoded).into_bytes();
-                                let _ = tx.send(PreparedUpload::Ready {
-                                    filename: prep_name,
-                                    file_size,
-                                    total_wire_bytes: response.len(),
-                                    response,
-                                    terminal: terminal_arc,
-                                });
-                            }
-                            Err(e) => fail(format!("Failed to create archive: {}", e)),
-                        }
-                    }
-                    Err(e) => fail(format!("Failed to read file: {}", e)),
+                    return;
                 }
+                let prepared = match prepare_upload(&path) {
+                    Ok((file_size, response)) => PreparedUpload::Ready {
+                        filename: prep_name,
+                        file_size,
+                        total_wire_bytes: response.len(),
+                        response,
+                        origin: worker_origin,
+                    },
+                    Err(message) => PreparedUpload::Failed {
+                        filename: prep_name,
+                        message,
+                        origin: worker_origin,
+                    },
+                };
+                let _ = tx.send(prepared);
             });
 
         if spawned.is_err() {
             self.file_transfer_state.preparing_uploads.pop();
+            self.file_transfer_state.prepared_rx = None;
             self.deliver_notification(
                 "Upload Failed",
                 "Could not start the upload preparation thread",
             );
-            self.cancel_upload_direct();
+            self.cancel_upload(&origin);
             return;
         }
 
@@ -138,11 +119,15 @@ impl WindowState {
                     file_size,
                     total_wire_bytes,
                     response,
-                    terminal,
+                    origin,
                 }) => {
                     self.file_transfer_state
                         .preparing_uploads
                         .retain(|p| p.filename != filename);
+                    let Some(terminal) = origin.resolve(&self.tab_manager) else {
+                        continue;
+                    };
+                    let terminal = Arc::downgrade(&terminal);
                     let bytes_written = Arc::new(AtomicUsize::new(0));
                     let completed = Arc::new(AtomicBool::new(false));
                     let error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -157,59 +142,85 @@ impl WindowState {
                     });
 
                     // Background thread to write the prepared payload to the PTY.
-                    std::thread::Builder::new()
+                    let spawned = std::thread::Builder::new()
                         .name(format!("upload-{}", filename))
                         .spawn(move || {
-                            let terminal_arc = terminal;
                             let mut offset = 0;
                             while offset < response.len() {
                                 let end = (offset + UPLOAD_WRITE_BATCH_BYTES).min(response.len());
-                                // Acceptable risk: blocking_read() from std thread (not Tokio).
-                                // See docs/CONCURRENCY.md for mutex strategy.
-                                let term = terminal_arc.blocking_read();
-                                let write_result = term.write(&response[offset..end]);
-                                drop(term);
-                                match write_result {
+                                let Some(terminal) = terminal.upgrade() else {
+                                    break;
+                                };
+                                let term = terminal.blocking_read();
+                                match origin.write_batch(&term, &response[offset..end]) {
                                     Ok(()) => {
                                         offset = end;
                                         bytes_written.store(offset, Ordering::Relaxed);
                                     }
                                     Err(e) => {
-                                        *error.lock() = Some(format!("PTY write failed: {}", e));
-                                        completed.store(true, Ordering::Relaxed);
-                                        return;
+                                        *error.lock() = Some(e);
+                                        break;
                                     }
                                 }
                             }
+                            if offset < response.len() && error.lock().is_none() {
+                                *error.lock() = Some("Requesting terminal closed".into());
+                            }
                             completed.store(true, Ordering::Relaxed);
-                        })
-                        .ok();
+                        });
+                    if spawned.is_err() {
+                        self.file_transfer_state.active_uploads.pop();
+                        self.deliver_notification(
+                            "Upload Failed",
+                            "Could not start the upload writer",
+                        );
+                    }
                 }
-                Ok(PreparedUpload::Failed { filename, message }) => {
+                Ok(PreparedUpload::Failed {
+                    filename,
+                    message,
+                    origin,
+                }) => {
                     self.file_transfer_state
                         .preparing_uploads
                         .retain(|p| p.filename != filename);
-                    self.deliver_notification("Upload Failed", &message);
-                    self.cancel_upload_direct();
+                    if origin.resolve(&self.tab_manager).is_some() {
+                        self.deliver_notification("Upload Failed", &message);
+                        self.cancel_upload(&origin);
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     self.file_transfer_state.prepared_rx = Some(rx);
                     return;
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.file_transfer_state.preparing_uploads.clear();
+                    return;
+                }
             }
         }
     }
 
-    /// Cancel an upload by writing abort directly to the PTY.
-    pub(super) fn cancel_upload_direct(&self) {
-        self.with_active_tab(|tab| {
-            // Acceptable risk: blocking_lock() from sync winit event loop.
-            // See docs/CONCURRENCY.md for mutex strategy.
-            let term = tab.terminal.blocking_read();
-            term.write(b"abort\n").warn_on_err("PTY abort write");
-        });
+    /// An abort is best effort. Refusing consent must not wait on PTY I/O.
+    pub(super) fn cancel_upload(&self, origin: &TransferOrigin) {
+        if let Some(terminal) = origin.resolve(&self.tab_manager)
+            && let Ok(term) = terminal.try_read()
+        {
+            origin.enqueue_abort(&term).warn_on_err("PTY abort enqueue");
+        }
     }
+}
+
+fn prepare_upload(path: &Path) -> Result<(usize, Vec<u8>), String> {
+    use base64::Engine;
+
+    let data = std::fs::read(path).map_err(|e| format!("Failed to read file: {e}"))?;
+    let tgz =
+        create_tgz_archive(path, &data).map_err(|e| format!("Failed to create archive: {e}"))?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&tgz);
+    let mut response = encoded.into_bytes();
+    response.push(b'\n');
+    Ok((data.len(), response))
 }
 
 /// Create a tar.gz archive containing a single file.

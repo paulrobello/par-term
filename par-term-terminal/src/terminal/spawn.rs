@@ -61,6 +61,32 @@ pub fn coprocess_env() -> std::collections::HashMap<String, String> {
 // ========================================================================
 
 impl TerminalManager {
+    fn prepare_pty_spawn(
+        &self,
+        pty: &mut par_term_emu_core_rust::pty_session::PtySession,
+    ) -> Result<()> {
+        if pty.poll_running() {
+            return Err(TerminalError::Spawn(
+                par_term_emu_core_rust::pty_error::PtyError::ProcessSpawnError(
+                    "Process is already running".into(),
+                ),
+            ));
+        }
+        self.input_queue.invalidate();
+        // The core keeps the screen and transfer state on this terminal across a restart.
+        let terminal = pty.terminal();
+        let mut terminal = terminal.write();
+        terminal.poll_upload_requests();
+        let transfers = terminal.transfer_summaries();
+        for transfer in transfers.active {
+            terminal.cancel_file_transfer(transfer.id);
+        }
+        for transfer in terminal.transfer_summaries().completed {
+            terminal.take_completed_transfer(transfer.id);
+        }
+        Ok(())
+    }
+
     /// Spawn a shell in the terminal
     ///
     /// # Errors
@@ -71,9 +97,7 @@ impl TerminalManager {
     pub fn spawn_shell(&mut self) -> Result<()> {
         log::info!("Spawning shell in PTY");
         let mut pty = self.pty_session.lock();
-        if !pty.is_running() {
-            self.input_queue.invalidate();
-        }
+        self.prepare_pty_spawn(&mut pty)?;
         pty.spawn_shell().map_err(TerminalError::Spawn)?;
         Ok(())
     }
@@ -88,9 +112,7 @@ impl TerminalManager {
     pub fn spawn_custom_shell(&mut self, command: &str) -> Result<()> {
         log::info!("Spawning custom shell: {}", command);
         let mut pty = self.pty_session.lock();
-        if !pty.is_running() {
-            self.input_queue.invalidate();
-        }
+        self.prepare_pty_spawn(&mut pty)?;
         let args: Vec<&str> = Vec::new();
         pty.spawn(command, &args).map_err(TerminalError::Spawn)?;
         Ok(())
@@ -106,9 +128,7 @@ impl TerminalManager {
     pub fn spawn_custom_shell_with_args(&mut self, command: &str, args: &[String]) -> Result<()> {
         log::info!("Spawning custom shell: {} with args: {:?}", command, args);
         let mut pty = self.pty_session.lock();
-        if !pty.is_running() {
-            self.input_queue.invalidate();
-        }
+        self.prepare_pty_spawn(&mut pty)?;
         let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         pty.spawn(command, &args_refs)
             .map_err(TerminalError::Spawn)?;
@@ -133,9 +153,7 @@ impl TerminalManager {
             env_vars
         );
         let mut pty = self.pty_session.lock();
-        if !pty.is_running() {
-            self.input_queue.invalidate();
-        }
+        self.prepare_pty_spawn(&mut pty)?;
         pty.spawn_shell_with_env(env_vars, working_dir)
             .map_err(TerminalError::Spawn)
     }
@@ -166,9 +184,7 @@ impl TerminalManager {
             .unwrap_or_default();
 
         let mut pty = self.pty_session.lock();
-        if !pty.is_running() {
-            self.input_queue.invalidate();
-        }
+        self.prepare_pty_spawn(&mut pty)?;
         pty.spawn_with_env(command, &args_refs, env_vars, working_dir)
             .map_err(TerminalError::Spawn)
     }
@@ -197,6 +213,28 @@ impl TerminalManager {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut pty = self.pty_session.lock();
         pty.write(data).map_err(TerminalError::Write)?;
+        Ok(())
+    }
+
+    /// Admit one batch under the same session lock as a PTY restart.
+    ///
+    /// # Errors
+    /// Returns a write error when the origin changed or the PTY rejects the batch.
+    pub fn write_transfer_batch(
+        &self,
+        incarnation: u64,
+        lifetime: &std::sync::Weak<()>,
+        data: &[u8],
+    ) -> Result<()> {
+        let mut pty = self.pty_session.lock();
+        if self.pty_incarnation() != incarnation || lifetime.strong_count() == 0 {
+            return Err(TerminalError::Write(
+                par_term_emu_core_rust::pty_error::PtyError::NotStartedError,
+            ));
+        }
+        pty.write(data).map_err(TerminalError::Write)?;
+        self.pty_write_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 

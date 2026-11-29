@@ -3,7 +3,12 @@
 //! Extracted from `file_transfers.rs` (R-42) to isolate type definitions from
 //! the logic and overlay rendering layers.
 
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Weak};
+use tokio::sync::RwLock;
+
+use crate::tab::{Tab, TabId, TabManager};
+use par_term_terminal::TerminalManager;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 use parking_lot::Mutex;
@@ -38,9 +43,103 @@ pub(crate) struct TransferInfo {
     pub total_bytes: Option<usize>,
 }
 
+/// The exact terminal that supplied a transfer, without owning its PTY or tab.
+#[derive(Clone, Debug)]
+pub(crate) struct TransferOrigin {
+    tab_id: TabId,
+    title: String,
+    terminal: Weak<RwLock<TerminalManager>>,
+    lifetime: Weak<()>,
+    incarnation: u64,
+}
+
+impl TransferOrigin {
+    pub(super) fn capture(tab: &Tab, term: &TerminalManager) -> Self {
+        Self {
+            tab_id: tab.id,
+            title: super::dialog_text(&tab.title),
+            terminal: Arc::downgrade(&tab.terminal),
+            lifetime: Arc::downgrade(&tab.transfer_lifetime),
+            incarnation: term.pty_incarnation(),
+        }
+    }
+
+    pub(super) fn source(&self) -> String {
+        format!("Terminal tab #{} ({})", self.tab_id, self.title)
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.lifetime.strong_count() != 0
+    }
+
+    pub(super) fn write_batch(&self, term: &TerminalManager, bytes: &[u8]) -> Result<(), String> {
+        term.write_transfer_batch(self.incarnation, &self.lifetime, bytes)
+            .map_err(|e| format!("PTY write failed: {e}"))
+    }
+
+    pub(super) fn enqueue_abort(&self, term: &TerminalManager) -> std::io::Result<()> {
+        term.enqueue_transfer_abort(self.incarnation, self.lifetime.clone())
+    }
+
+    fn matches(&self, tabs: &TabManager) -> bool {
+        tabs.get_tab(self.tab_id).is_some_and(|tab| {
+            !tab.is_hidden
+                && self
+                    .lifetime
+                    .ptr_eq(&Arc::downgrade(&tab.transfer_lifetime))
+                && self.terminal.ptr_eq(&Arc::downgrade(&tab.terminal))
+                && tab
+                    .terminal
+                    .try_read()
+                    .map_or(true, |term| self.incarnation == term.pty_incarnation())
+        })
+    }
+
+    pub(super) fn resolve(&self, tabs: &TabManager) -> Option<Arc<RwLock<TerminalManager>>> {
+        let terminal = self
+            .matches(tabs)
+            .then(|| self.terminal.upgrade())
+            .flatten()?;
+        let current = terminal
+            .try_read()
+            .is_ok_and(|term| self.incarnation == term.pty_incarnation());
+        current.then_some(terminal)
+    }
+}
+
+/// One dialog owns the unchanged head of the indicated FIFO until it resolves.
+pub(super) struct TransferApproval {
+    pub direction: Option<TransferDirection>,
+    decision: Receiver<bool>,
+    _lease: Arc<super::TransferDialogLease>,
+}
+
+impl TransferApproval {
+    pub(super) fn new(
+        direction: TransferDirection,
+        decision: Receiver<bool>,
+        lease: Arc<super::TransferDialogLease>,
+    ) -> Self {
+        Self {
+            direction: Some(direction),
+            decision,
+            _lease: lease,
+        }
+    }
+
+    pub(super) fn poll(&self) -> Option<bool> {
+        match self.decision.try_recv() {
+            Ok(allowed) => Some(allowed),
+            Err(TryRecvError::Disconnected) => Some(false),
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+}
+
 /// A completed download awaiting the save dialog
 #[derive(Debug)]
 pub(crate) struct PendingSave {
+    pub origin: TransferOrigin,
     /// Suggested filename
     pub filename: String,
     /// The downloaded data
@@ -49,7 +148,14 @@ pub(crate) struct PendingSave {
 
 /// An upload request awaiting the file picker
 #[derive(Debug)]
-pub(crate) struct PendingUpload {}
+pub(crate) struct PendingUpload {
+    pub origin: TransferOrigin,
+}
+
+pub(super) enum PendingTransfer {
+    Download(PendingSave),
+    Upload(PendingUpload),
+}
 
 /// An upload whose file is being read, archived, and base64-encoded on a
 /// background thread. Shown as an indeterminate overlay row while it runs.
@@ -69,14 +175,12 @@ pub(crate) enum PreparedUpload {
         file_size: usize,
         total_wire_bytes: usize,
         response: Vec<u8>,
-        /// The requesting tab's terminal, captured at pick time so the writer
-        /// targets the pane that asked for the upload even if the user
-        /// switches tabs while preparation runs.
-        terminal: std::sync::Arc<tokio::sync::RwLock<par_term_terminal::TerminalManager>>,
+        origin: TransferOrigin,
     },
     Failed {
         filename: String,
         message: String,
+        origin: TransferOrigin,
     },
 }
 
@@ -128,14 +232,13 @@ pub(crate) struct FileTransferState {
     /// Channel carrying finished preparations from the upload threads back
     /// to the main thread; `None` while no preparation is in flight.
     pub prepared_rx: Option<std::sync::mpsc::Receiver<PreparedUpload>>,
-    /// Clone handle for preparation threads; kept alongside `prepared_rx`.
-    pub prepared_tx: Option<std::sync::mpsc::Sender<PreparedUpload>>,
     /// Background uploads being written to the PTY
     pub active_uploads: Vec<ActiveUpload>,
     /// Recently completed transfers (shown briefly in overlay)
     pub recent_transfers: Vec<RecentTransfer>,
     /// Whether a modal dialog (save/open) is currently showing
     pub dialog_open: bool,
+    pub(super) approval: Option<TransferApproval>,
     /// When the last transfer completed (for auto-hiding the overlay)
     pub last_completion_time: Option<std::time::Instant>,
     /// Last time the core's transfer lists were polled (SEC-010). The core's
@@ -150,6 +253,57 @@ pub(crate) struct FileTransferState {
 }
 
 impl FileTransferState {
+    pub(super) fn take_resolved_approval(
+        &mut self,
+    ) -> Option<(PendingTransfer, bool, TransferApproval)> {
+        let allowed = self.approval.as_ref()?.poll()?;
+        let approval = self.approval.take()?;
+        let request = self.pop_pending_transfer(approval.direction?)?;
+        Some((request, allowed, approval))
+    }
+
+    pub(super) fn discard_closed_requests(&mut self, tabs: &TabManager) {
+        // Leave the native dialog occupied until it closes. A late answer
+        // cannot authorize the replacement queue head.
+        if let Some(approval) = &mut self.approval {
+            let origin = match approval.direction {
+                Some(TransferDirection::Download) => {
+                    self.pending_saves.front().map(|save| &save.origin)
+                }
+                Some(TransferDirection::Upload) => {
+                    self.pending_uploads.front().map(|upload| &upload.origin)
+                }
+                None => None,
+            };
+            if origin.is_none_or(|origin| !origin.matches(tabs)) {
+                approval.direction = None;
+            }
+        }
+        self.pending_saves.retain(|save| {
+            if save.origin.matches(tabs) {
+                true
+            } else {
+                self.pending_save_bytes -= save.data.len();
+                false
+            }
+        });
+        self.pending_uploads
+            .retain(|upload| upload.origin.matches(tabs));
+    }
+
+    pub(super) fn pop_pending_transfer(
+        &mut self,
+        direction: TransferDirection,
+    ) -> Option<PendingTransfer> {
+        match direction {
+            TransferDirection::Download => self.pop_pending_save().map(PendingTransfer::Download),
+            TransferDirection::Upload => self
+                .pending_uploads
+                .pop_front()
+                .map(PendingTransfer::Upload),
+        }
+    }
+
     /// Queue a completed download for its save dialog, charging it against
     /// the frontend byte budget and the queue cap (SEC-015). Past either
     /// cap the download is refused: its payload is dropped and the remote
@@ -179,14 +333,14 @@ impl FileTransferState {
 
     /// Queue an upload request for the file picker, capped at
     /// [`MAX_PENDING_UPLOADS`] (SEC-015).
-    pub fn queue_pending_upload(&mut self) -> Result<(), String> {
+    pub fn queue_pending_upload(&mut self, upload: PendingUpload) -> Result<(), String> {
         if self.pending_uploads.len() >= MAX_PENDING_UPLOADS {
             return Err(format!(
                 "upload request queue full ({} pending)",
                 MAX_PENDING_UPLOADS
             ));
         }
-        self.pending_uploads.push_back(PendingUpload {});
+        self.pending_uploads.push_back(upload);
         Ok(())
     }
 }
@@ -196,11 +350,193 @@ mod tests {
     use super::*;
 
     #[test]
+    fn closed_origin_invalidates_only_its_in_flight_approval() {
+        use super::super::TransferDialogLease;
+        use crate::tab::{Tab, TabManager};
+        use std::sync::Arc;
+
+        let mut tabs = TabManager::new();
+        tabs.push_tab_for_test(Tab::new_stub(1, 1));
+        tabs.push_tab_for_test(Tab::new_stub(2, 2));
+        let mut queue = FileTransferState::default();
+        for id in [1, 2] {
+            queue
+                .queue_pending_upload(PendingUpload {
+                    origin: capture(tabs.get_tab(id).unwrap()),
+                })
+                .unwrap();
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        static GATE: AtomicBool = AtomicBool::new(false);
+        let lease = Arc::new(TransferDialogLease::acquire(&GATE).unwrap());
+        queue.approval = Some(TransferApproval::new(TransferDirection::Upload, rx, lease));
+
+        tabs.close_tab(1);
+        queue.discard_closed_requests(&tabs);
+        assert_eq!(queue.pending_uploads.len(), 1);
+        assert!(queue.approval.is_some());
+        tx.send(true).unwrap();
+        assert!(queue.take_resolved_approval().is_none());
+        assert!(queue.approval.is_none());
+        assert_eq!(queue.pending_uploads.len(), 1);
+    }
+
+    #[test]
+    fn transfer_approval_accepts_only_yes() {
+        use rfd::MessageDialogResult::{Cancel, Custom, No, Ok, Yes};
+        assert!(super::super::transfer_approved(Yes));
+        for result in [Cancel, No, Ok, Custom("Allow".into())] {
+            assert!(!super::super::transfer_approved(result));
+        }
+    }
+
+    #[test]
+    fn upload_target_survives_tab_switch_but_not_origin_close() {
+        use crate::tab::{Tab, TabManager};
+        use std::sync::Arc;
+
+        let mut tabs = TabManager::new();
+        tabs.push_tab_for_test(Tab::new_stub(1, 1));
+        tabs.push_tab_for_test(Tab::new_stub(2, 2));
+        let requesting_terminal = Arc::clone(&tabs.active_tab().unwrap().terminal);
+        let origin = capture(tabs.active_tab().unwrap());
+
+        tabs.switch_to(2);
+        assert_eq!(tabs.active_tab_id(), Some(2));
+        assert!(Arc::ptr_eq(
+            &origin.resolve(&tabs).unwrap(),
+            &requesting_terminal
+        ));
+        tabs.close_tab(1);
+        assert!(origin.resolve(&tabs).is_none());
+        assert!(!origin.is_open());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restarted_pty_rejects_previous_origin_for_writer_and_abort() {
+        let mut tabs = TabManager::new();
+        tabs.push_tab_for_test(Tab::new_stub(1, 1));
+        let tab = tabs.active_tab().unwrap();
+        let terminal = Arc::clone(&tab.terminal);
+        {
+            let mut term = terminal.blocking_write();
+            term.spawn_custom_shell("/bin/sh").unwrap();
+        }
+        let origin = capture(tab);
+        {
+            let mut term = terminal.blocking_write();
+            term.kill().unwrap();
+            term.spawn_custom_shell("/bin/sh").unwrap();
+        }
+        let term = terminal.blocking_read();
+        let writes = term.pty_write_count();
+        assert!(origin.write_batch(&term, b"report data\n").is_err());
+        assert!(origin.enqueue_abort(&term).is_err());
+        assert_eq!(term.pty_write_count(), writes);
+        drop(term);
+        assert!(origin.resolve(&tabs).is_none());
+        assert!(capture(tab).resolve(&tabs).is_some());
+    }
+
+    #[test]
+    fn undo_close_does_not_restore_transfer_authorization() {
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let mut config = crate::config::Config::default();
+        config.session_restore.session_undo_preserve_shell = true;
+        config.session_restore.session_undo_timeout_secs = 60;
+        config.shell.confirm_close_running_jobs = false;
+        let mut window = super::super::WindowState::new(config, runtime);
+        window.tab_manager.push_tab_for_test(Tab::new_stub(1, 1));
+        window.tab_manager.push_tab_for_test(Tab::new_stub(2, 2));
+        let origin = capture(window.tab_manager.active_tab().unwrap());
+        let terminal = Arc::clone(&window.tab_manager.active_tab().unwrap().terminal);
+
+        assert!(!window.close_current_tab());
+        assert!(!origin.is_open());
+        assert!(origin.resolve(&window.tab_manager).is_none());
+        window.reopen_closed_tab();
+        assert!(Arc::ptr_eq(
+            &terminal,
+            &window.tab_manager.active_tab().unwrap().terminal
+        ));
+        assert!(!origin.is_open());
+        assert!(origin.resolve(&window.tab_manager).is_none());
+        assert!(
+            capture(window.tab_manager.active_tab().unwrap())
+                .resolve(&window.tab_manager)
+                .is_some()
+        );
+    }
+
+    fn capture(tab: &Tab) -> TransferOrigin {
+        TransferOrigin::capture(tab, &tab.terminal.blocking_read())
+    }
+
+    fn origin() -> TransferOrigin {
+        capture(&Tab::new_stub(1, 1))
+    }
+
+    #[test]
+    fn approval_wait_keeps_both_caps_and_dismissal_consumes_only_its_request() {
+        let mut state = FileTransferState::default();
+        state
+            .queue_pending_save(PendingSave {
+                origin: origin(),
+                filename: "first.txt".into(),
+                data: vec![0; MAX_PENDING_SAVE_BYTES],
+            })
+            .unwrap();
+        let (tx, decision) = std::sync::mpsc::sync_channel(1);
+        static GATE: AtomicBool = AtomicBool::new(false);
+        let lease = Arc::new(super::super::TransferDialogLease::acquire(&GATE).unwrap());
+        state.approval = Some(TransferApproval::new(
+            TransferDirection::Download,
+            decision,
+            lease,
+        ));
+        assert!(state.take_resolved_approval().is_none());
+        assert_eq!(state.pending_save_bytes, MAX_PENDING_SAVE_BYTES);
+        assert!(
+            state
+                .queue_pending_save(PendingSave {
+                    origin: origin(),
+                    filename: "next.txt".into(),
+                    data: vec![0],
+                })
+                .is_err()
+        );
+        for _ in 0..MAX_PENDING_UPLOADS {
+            state
+                .queue_pending_upload(PendingUpload { origin: origin() })
+                .unwrap();
+        }
+        assert!(
+            state
+                .queue_pending_upload(PendingUpload { origin: origin() })
+                .is_err()
+        );
+        drop(tx);
+        let (request, allowed, _approval) = state.take_resolved_approval().unwrap();
+        assert!(!allowed);
+        assert!(matches!(request, PendingTransfer::Download(save) if save.filename == "first.txt"));
+        assert_eq!(state.pending_save_bytes, 0);
+        assert_eq!(state.pending_uploads.len(), MAX_PENDING_UPLOADS);
+        assert!(state.take_resolved_approval().is_none());
+    }
+
+    #[test]
     fn pending_saves_charge_and_release_the_byte_budget() {
         let mut state = FileTransferState::default();
         let payload = vec![0u8; 1024];
         state
             .queue_pending_save(PendingSave {
+                origin: origin(),
                 filename: "a.bin".into(),
                 data: payload,
             })
@@ -217,6 +553,7 @@ mod tests {
         for i in 0..8 {
             state
                 .queue_pending_save(PendingSave {
+                    origin: origin(),
                     filename: format!("f{i}"),
                     data: vec![0u8; 8],
                 })
@@ -225,6 +562,7 @@ mod tests {
         assert!(
             state
                 .queue_pending_save(PendingSave {
+                    origin: origin(),
                     filename: "overflow".into(),
                     data: vec![0u8; 8],
                 })
@@ -235,6 +573,7 @@ mod tests {
         let _ = state.pop_pending_save();
         state
             .queue_pending_save(PendingSave {
+                origin: origin(),
                 filename: "fits-again".into(),
                 data: vec![0u8; 8],
             })
@@ -247,6 +586,7 @@ mod tests {
         let big = vec![0u8; 64 * 1024 * 1024];
         state
             .queue_pending_save(PendingSave {
+                origin: origin(),
                 filename: "half".into(),
                 data: big,
             })
@@ -255,6 +595,7 @@ mod tests {
         assert!(
             state
                 .queue_pending_save(PendingSave {
+                    origin: origin(),
                     filename: "over".into(),
                     data: second,
                 })
@@ -267,8 +608,15 @@ mod tests {
     fn pending_uploads_cap_at_the_queue_limit() {
         let mut state = FileTransferState::default();
         for _ in 0..8 {
-            state.queue_pending_upload().expect("within cap");
+            state
+                .queue_pending_upload(PendingUpload { origin: origin() })
+                .expect("within cap");
         }
-        assert!(state.queue_pending_upload().is_err(), "9th must refuse");
+        assert!(
+            state
+                .queue_pending_upload(PendingUpload { origin: origin() })
+                .is_err(),
+            "9th must refuse"
+        );
     }
 }

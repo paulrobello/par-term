@@ -64,6 +64,8 @@ pub use par_term_config::TabId;
 pub struct Tab {
     /// Unique identifier for this tab
     pub(crate) id: TabId,
+    /// Only the tab owns this token. Transfer workers hold a weak reference.
+    pub(crate) transfer_lifetime: Arc<()>,
     /// The terminal session for this tab.
     ///
     /// Uses `tokio::sync::RwLock` because `TerminalManager` is shared across async tasks
@@ -221,8 +223,15 @@ pub(super) struct TabInitParams {
     pub(super) runtime: Option<Arc<Runtime>>,
 }
 
+impl Tab {
+    pub(crate) fn invalidate_transfer_origins(&mut self) {
+        self.transfer_lifetime = Arc::new(());
+    }
+}
+
 impl Drop for Tab {
     fn drop(&mut self) {
+        self.invalidate_transfer_origins();
         if self.shutdown_fast {
             log::info!("Fast-dropping tab {} (cleanup handled externally)", self.id);
             return;

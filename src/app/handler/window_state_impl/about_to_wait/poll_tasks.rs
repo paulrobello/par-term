@@ -226,6 +226,14 @@ pub(super) const POLL_TASKS: &[PollTask] = &[
         bypass_render_delay: true,
     },
     PollTask {
+        name: "file transfer dialogs and preparation",
+        gate: file_transfer_work_pending,
+        redraw: Redraw::Never,
+        wake: Wake::IdleSpin,
+        needs_poll: false,
+        bypass_render_delay: false,
+    },
+    PollTask {
         name: "file transfer tail",
         gate: file_transfers_recent_only,
         redraw: Redraw::IfCanRender,
@@ -320,6 +328,13 @@ fn script_is_live(ws: &mut WindowState, _: &DrainOutcome) -> bool {
 /// a stalled or freshly queued upload falls through to the 1 Hz tail row.
 fn file_transfer_progress_changing(ws: &mut WindowState, _: &DrainOutcome) -> bool {
     upload_progress_changed(&mut ws.file_transfer_state)
+}
+
+fn file_transfer_work_pending(ws: &mut WindowState, _: &DrainOutcome) -> bool {
+    let state = &ws.file_transfer_state;
+    !state.pending_saves.is_empty()
+        || !state.pending_uploads.is_empty()
+        || !state.preparing_uploads.is_empty()
 }
 
 /// The overlay tail: active or recently finished transfers keep the

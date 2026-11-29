@@ -20,6 +20,7 @@ Security policy and vulnerability reporting guidelines for par-term, a cross-pla
   - [Clipboard Paste Behavior](#clipboard-paste-behavior)
   - [Custom Shader Loading](#custom-shader-loading)
   - [Scripting Protocol](#scripting-protocol)
+  - [Terminal File Transfers](#terminal-file-transfers)
 - [Best Practices](#best-practices)
 - [Related Documentation](#related-documentation)
 
@@ -153,6 +154,17 @@ Once granted:
 - **`ChangeConfig`** applies only keys on the runtime allowlist; anything else is rejected and logged.
 
 > **Recommendation**: Leave the `allow_*` flags off unless a script genuinely needs them. Granting `allow_run_command` is equivalent to giving that script the ability to run commands as you, and so is granting `allow_write_text` once `prompt_before_write_text` is turned off -- with the prompt left on, each such command is one you have read and approved.
+
+### Terminal File Transfers
+
+Programs running in a terminal, including over SSH, can request a local file upload or send a download using OSC 1337. Set `file_transfer_confirmation` under **Settings → General → Integration & Files → File Transfers** to choose which transfers require approval before par-term opens the native file picker:
+
+- `uploads` (default): Ask before an upload picker opens.
+- `downloads`: Ask before a download save dialog opens.
+- `both`: Ask before either dialog opens.
+- `never`: Skip the extra confirmation. A file selection or save destination is still required.
+
+Each approval applies only to the displayed request from the originating terminal. Download prompts show the suggested filename without directory components. Upload prompts identify the requesting tab before any file is selected. Denying or dismissing the prompt does not open a picker. Switching tabs does not redirect the transfer. Requests from closed tabs are discarded. Confirmation does not change the download queue's count or byte limits, or the upload queue's count limit.
 
 ## Best Practices
 

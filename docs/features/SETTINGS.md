@@ -140,6 +140,7 @@ No `config.yaml` keys. Actions and display only.
 
 #### File Transfers
 
+- Confirm file transfers: — `file_transfer_confirmation`
 - Download save location: — `download_save_location`
 
 ### Updates

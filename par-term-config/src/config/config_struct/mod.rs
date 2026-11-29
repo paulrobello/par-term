@@ -101,7 +101,7 @@ pub use rendering_config::RenderingConfig;
 pub use scrollback_config::ScrollbackConfig;
 pub use scrollbar_config::ScrollbarConfig;
 pub use search_config::SearchConfig;
-pub use security_config::SecurityConfig;
+pub use security_config::{FileTransferConfirmation, SecurityConfig};
 pub use selection_config::SelectionConfig;
 pub use semantic_history_config::SemanticHistoryConfig;
 pub use session_log_config::SessionLogConfig;

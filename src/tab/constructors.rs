@@ -175,6 +175,7 @@ impl Tab {
 
         Ok(Self {
             id: params.id,
+            transfer_lifetime: Arc::new(()),
             terminal,
             pane_manager: Some(pane_manager),
             title: params.title,
@@ -407,6 +408,7 @@ impl Tab {
 
         Self {
             id,
+            transfer_lifetime: Arc::new(()),
             terminal,
             pane_manager: Some(pane_manager),
             title,
@@ -457,6 +459,7 @@ impl Tab {
         );
         Self {
             id,
+            transfer_lifetime: Arc::new(()),
             terminal,
             pane_manager: Some(pane_manager),
             title: format!("Tab {}", tab_number),

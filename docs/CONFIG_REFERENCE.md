@@ -196,6 +196,7 @@ Override shader settings per-file. Keys are shader filenames (without path).
 
 | Field | Type | Default | Description | Settings |
 |-------|------|---------|-------------|--------|
+| `file_transfer_confirmation` | `enum` | `uploads` | Ask before opening a picker for terminal-initiated transfers: `never`, `downloads`, `uploads`, or `both` | General › Integration & Files › File Transfers |
 | `download_save_location` | `enum` | `downloads` | Default save location for downloaded files: `downloads`, `last_used`, `cwd`, or `!custom /path/to/dir` (a YAML tag, not a mapping) | General › Integration & Files › File Transfers |
 
 ---

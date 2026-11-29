@@ -950,3 +950,14 @@ fn d6_close_safety_defaults_match_iterm2() {
         assert_eq!(cfg.session_restore.session_undo_timeout_secs, 5);
     }
 }
+
+#[test]
+fn file_transfer_approval_is_flat_and_defaults_to_uploads() {
+    let legacy = parse("download_save_location: last_used\n");
+    assert_eq!(as_map(&legacy)["file_transfer_confirmation"], "uploads");
+    assert_eq!(as_map(&legacy)["download_save_location"], "last_used");
+    for mode in ["never", "downloads", "uploads", "both"] {
+        let config = parse(&format!("file_transfer_confirmation: {mode}\n"));
+        assert_eq!(as_map(&config)["file_transfer_confirmation"], mode);
+    }
+}

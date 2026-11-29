@@ -73,7 +73,7 @@ graph TD
 
 ## File Downloads
 
-When a remote application or shell utility sends file data using the OSC 1337 File protocol with `inline=0`, par-term intercepts the transfer and presents a native save dialog.
+When a remote application or shell utility sends file data using the OSC 1337 File protocol with `inline=0`, par-term presents a native save dialog after any required confirmation.
 
 ### Download Flow
 
@@ -100,7 +100,7 @@ The download process:
 
 1. The terminal emulator core parses the OSC 1337 `File` escape sequence from the PTY output
 2. The transfer appears in the progress overlay with a progress bar
-3. When the transfer completes, a native save dialog opens (after a brief 750 ms delay so the overlay can render) with the suggested filename
+3. When the transfer completes, par-term waits briefly for the overlay to render. After any required confirmation, the save dialog opens with the suggested filename.
 4. The default directory in the save dialog is determined by your save location preference
 5. After saving, a desktop notification confirms the download with the filename and size
 
@@ -132,7 +132,7 @@ par-term sends desktop notifications for file transfer lifecycle events:
 
 ## File Uploads
 
-When a remote application sends an OSC 1337 `RequestUpload` escape sequence, par-term shows a native file picker so you can select a local file to upload.
+When a terminal application requests an upload, par-term asks for confirmation by default before showing the native file picker. Any selected file is sent to the terminal that requested it, even if another tab is now active.
 
 ### Upload Flow
 
@@ -146,7 +146,8 @@ sequenceDiagram
     R->>T: OSC 1337 RequestUpload=format=tgz ST
     T->>P: Upload request detected
     P->>P: Desktop notification (upload requested)
-    P->>F: Open native file picker
+    P->>P: Confirm upload (default)
+    P->>F: Open native file picker after approval
     alt User selects file
         F-->>P: File path
         P->>P: Read file from disk
@@ -160,7 +161,7 @@ sequenceDiagram
 
 ### Upload Cancellation
 
-If you dismiss the file picker without selecting a file, par-term cancels the upload request. The remote application receives an abort signal, and no data is transmitted.
+If you decline the confirmation or dismiss the picker without selecting a file, par-term cancels the upload request without sending file data. It attempts to send an abort signal to the requesting terminal if it is still open.
 
 ## Progress Overlay
 
@@ -200,7 +201,7 @@ mysqldump mydb | pt-dl --name backup.sql
 
 ### pt-ul -- Upload Files
 
-`pt-ul` sends an OSC 1337 `RequestUpload` escape sequence. par-term shows a native file picker, and the selected file data is sent to the remote host as a base64-encoded tar.gz archive.
+`pt-ul` requests an upload. After any required confirmation, par-term opens the native file picker. It sends the selected file to the requesting terminal as a base64-encoded tar.gz archive.
 
 ```bash
 # Upload to current directory
@@ -313,6 +314,7 @@ File transfer settings are accessible in the Settings window under **General > I
 3. Expand the **File Transfers** section
 4. Select your preferred download save location from the dropdown
 5. If "Custom directory" is selected, enter a path or use the browse button to pick a folder
+6. Use **Confirm file transfers** to select which transfers require approval before a picker opens
 
 You can also find this section by typing `download`, `upload`, `transfer`, or `save location` in the Settings search box.
 
@@ -321,6 +323,9 @@ You can also find this section by typing `download`, `upload`, `transfer`, or `s
 The following options can be set in `config.yaml`:
 
 ```yaml
+# Options: never, downloads, uploads, or both
+file_transfer_confirmation: uploads
+
 # Options: downloads, last_used, cwd, or !custom with a path
 download_save_location: downloads
 
@@ -330,10 +335,15 @@ download_save_location: downloads
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
+| `file_transfer_confirmation` | enum | `uploads` | Which transfers to confirm before a picker opens: `never`, `downloads`, `uploads`, or `both` |
 | `download_save_location` | enum | `downloads` | Where the save dialog opens by default: `downloads`, `last_used`, `cwd`, or `!custom /path/to/dir` |
 | `last_download_directory` | string | (none) | Automatically tracked; the directory from the most recent save (used when `last_used` is selected) |
 
 ## Troubleshooting
+
+### Confirmation does not appear on Linux
+
+Install `zenity` and ensure it is on par-term's `PATH`. Linux requires it for transfer confirmation. If confirmation is required and the dialog is unavailable, par-term refuses the request rather than opening a picker.
 
 ### Save dialog does not appear
 

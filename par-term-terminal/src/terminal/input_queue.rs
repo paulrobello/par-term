@@ -13,6 +13,7 @@ const MAX_FRAME_BYTES: usize = 1024 * 1024;
 enum Input {
     Bytes(Vec<u8>),
     Paste(String, u64),
+    TransferAbort(std::sync::Weak<()>),
 }
 
 impl Input {
@@ -20,6 +21,7 @@ impl Input {
         match self {
             Self::Bytes(bytes) => bytes.len(),
             Self::Paste(text, _) => text.len(),
+            Self::TransferAbort(_) => b"abort\n".len(),
         }
     }
 }
@@ -65,7 +67,28 @@ impl TerminalManager {
         self.enqueue(Input::Paste(text, delay_ms))
     }
 
+    /// Identity of the PTY incarnation, independent of screen updates.
+    pub fn pty_incarnation(&self) -> u64 {
+        self.input_queue.generation.load(Ordering::Acquire)
+    }
+
+    /// Queue an abort bound to a PTY incarnation and logical tab lifetime.
+    ///
+    /// # Errors
+    /// Returns an error when the origin changed or the input queue refuses the frame.
+    pub fn enqueue_transfer_abort(
+        &self,
+        incarnation: u64,
+        lifetime: std::sync::Weak<()>,
+    ) -> io::Result<()> {
+        self.enqueue_for_incarnation(Input::TransferAbort(lifetime), incarnation)
+    }
+
     fn enqueue(&self, input: Input) -> io::Result<()> {
+        self.enqueue_for_incarnation(input, self.pty_incarnation())
+    }
+
+    fn enqueue_for_incarnation(&self, input: Input, incarnation: u64) -> io::Result<()> {
         if input.len() > MAX_FRAME_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -76,6 +99,11 @@ impl TerminalManager {
             return Ok(());
         }
         let mut slot = self.input_queue.sender.lock();
+        if let Input::TransferAbort(lifetime) = &input
+            && (lifetime.strong_count() == 0 || self.pty_incarnation() != incarnation)
+        {
+            return Err(io::Error::other("Requesting terminal changed"));
+        }
         let generation = &self.input_queue.generation;
         if slot.is_none() {
             let pty = Arc::downgrade(&self.pty_session);
@@ -88,7 +116,7 @@ impl TerminalManager {
         }
         try_enqueue(
             slot.as_ref().expect("input sender initialized"),
-            (generation.load(Ordering::Acquire), input),
+            (incarnation, input),
         )?;
         self.pty_write_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -106,9 +134,17 @@ fn drain(
         let Some(pty) = pty.upgrade() else {
             break;
         };
-        let session = pty.lock();
+        let mut session = pty.lock();
         if epoch.load(Ordering::Acquire) != frame_epoch {
             log::warn!("PTY input not sent: terminal changed before delivery");
+            continue;
+        }
+        if let Input::TransferAbort(lifetime) = input {
+            if lifetime.strong_count() != 0
+                && let Err(e) = session.write(b"abort\n")
+            {
+                log::warn!("PTY transfer abort failed: {e}");
+            }
             continue;
         }
         let term = session.terminal();
@@ -140,11 +176,14 @@ fn drain(
                 // queued keyboard bytes (0.91.0's InputWriterQueue); recording
                 // runs in the core's enqueue path.
                 par_term_emu_core_rust::debug::log_pty_write(bytes);
-                pty_for_write.lock().write(bytes)
+                let mut session = pty_for_write.lock();
+                live()?;
+                session.write(bytes)
             }
         };
         let result = match input {
             Input::Bytes(bytes) => write(&bytes),
+            Input::TransferAbort(_) => unreachable!("handled under the session lock"),
             Input::Paste(text, delay_ms) => {
                 let (start, end) = {
                     let term = term.read();
