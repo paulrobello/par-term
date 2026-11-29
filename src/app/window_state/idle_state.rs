@@ -15,10 +15,15 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use crate::pane::PaneId;
 use crate::tab::TabId;
 
 /// Idle span before a window quiesces: 60 s with no input and no output (O1).
 pub(crate) const IDLE_QUIESCE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A terminal whose output the idle state watches: a pane's, or the tab's
+/// own terminal in a tab that has no pane manager.
+pub(crate) type OutputSource = (TabId, Option<PaneId>);
 
 /// Idle-quiesce state for one window.
 pub(crate) struct IdleState {
@@ -26,9 +31,10 @@ pub(crate) struct IdleState {
     last_activity: Instant,
     /// Whether every self-driven wake source is currently suspended.
     quiesced: bool,
-    /// Per-tab terminal output generation at quiesce entry; a terminal that
-    /// advances past it while quiesced means PTY/mux output arrived.
-    output_baseline: BTreeMap<TabId, u64>,
+    /// Every pane's output generation, keyed per terminal: output in any
+    /// pane keeps the window awake and ends a quiesce, and a pane that
+    /// closes cannot hide another pane's advance.
+    output_baseline: BTreeMap<OutputSource, u64>,
 }
 
 /// What [`IdleState::update`] changed this iteration.
@@ -88,17 +94,17 @@ impl IdleState {
         QuiesceChange::Entered
     }
 
-    /// Baseline each tab's output generation at quiesce entry; a terminal
+    /// Baseline every terminal's output generation at quiesce entry; one
     /// that advances past it while quiesced (PTY or mux mirror output)
     /// exits quiesce via [`Self::output_surpassed`].
-    pub(crate) fn set_output_baseline(&mut self, baseline: BTreeMap<TabId, u64>) {
+    pub(crate) fn set_output_baseline(&mut self, baseline: BTreeMap<OutputSource, u64>) {
         self.output_baseline = baseline;
     }
 
     /// True when any observed generation advanced past the entry baseline.
-    /// Generators whose terminal lock was contended at scan time simply
-    /// carry their entry value — no false exit, a later scan catches up.
-    pub(crate) fn output_surpassed(&self, current: &BTreeMap<TabId, u64>) -> bool {
+    /// A terminal whose lock was held at scan time is absent from
+    /// `current`, so it is never a false exit; a later scan catches up.
+    pub(crate) fn output_surpassed(&self, current: &BTreeMap<OutputSource, u64>) -> bool {
         current.iter().any(|(id, generation)| {
             self.output_baseline
                 .get(id)

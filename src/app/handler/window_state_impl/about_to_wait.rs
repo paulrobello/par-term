@@ -20,6 +20,8 @@
 //! [`WakeRequest`] and `WindowManager::about_to_wait` reduces them (see
 //! `crate::app::handler::wake`).
 
+#[cfg(test)]
+mod output_gen_tests;
 mod poll_tasks;
 #[cfg(test)]
 mod poll_tasks_tests;
@@ -29,11 +31,10 @@ use std::time::{Duration, Instant};
 
 use crate::app::handler::wake::WakeRequest;
 use crate::app::window_state::WindowState;
-use crate::tab::TabId;
 
 use poll_tasks::{DrainOutcome, FrameBudget, TaskEffects, WakeSchedule};
 
-use crate::app::window_state::idle_state::QuiesceChange;
+use crate::app::window_state::idle_state::{OutputSource, QuiesceChange};
 
 /// macOS only: shortest deadline an idle focused window arms per iteration.
 /// `WaitUntil` does not stop the loop from spinning there (see
@@ -65,9 +66,10 @@ impl WindowState {
         let now = Instant::now();
         let quiesce_change = self.focus_state.idle.update(now);
         if quiesce_change == QuiesceChange::Entered {
-            // Baseline each tab's output generation at entry so PTY or mux
-            // output arriving while quiesced exits the state (the refresh
-            // task's redraw alone cannot — see `handle_window_event`).
+            // Baseline every pane's output generation at entry so PTY or mux
+            // output arriving while quiesced, in any pane, exits the state
+            // (the refresh task's redraw alone cannot — see
+            // `handle_window_event`).
             let gens = collect_output_gens(self);
             self.focus_state.idle.set_output_baseline(gens);
         }
@@ -551,19 +553,28 @@ fn trigger_and_report(
     }
 }
 
-/// Observe every tab's live output generation the way `handle_anti_idle`
-/// does: the focused pane's terminal (the daemon mirror in a mux tab), with
-/// a fallback to the tab terminal. `try_read` only — a lock miss carries the
-/// entry baseline, never a false exit; the next delivered event rescans.
-fn collect_output_gens(ws: &WindowState) -> BTreeMap<TabId, u64> {
+/// Observe the live output generation of every pane in every tab, with the
+/// tab terminal standing in for a tab that has no pane manager. Every pane,
+/// not the focused one: output in a pane the user is not looking at is
+/// still output, and a window that quiesces over it stops drawing it.
+/// `try_read` only — a terminal whose lock is held is left out of the map,
+/// which is never a false exit; the next delivered event rescans.
+fn collect_output_gens(ws: &WindowState) -> BTreeMap<OutputSource, u64> {
     let mut gens = BTreeMap::new();
     for tab in ws.tab_manager.tabs() {
-        let terminal = tab
-            .pane_manager()
-            .and_then(|pm| pm.focused_pane().map(|pane| pane.terminal.clone()))
-            .unwrap_or_else(|| tab.terminal.clone());
-        if let Ok(term) = terminal.try_read() {
-            gens.insert(tab.id, term.update_generation());
+        match tab.pane_manager() {
+            Some(pm) => {
+                for pane in pm.all_panes() {
+                    if let Ok(term) = pane.terminal.try_read() {
+                        gens.insert((tab.id, Some(pane.id)), term.update_generation());
+                    }
+                }
+            }
+            None => {
+                if let Ok(term) = tab.terminal.try_read() {
+                    gens.insert((tab.id, None), term.update_generation());
+                }
+            }
         }
     }
     gens
