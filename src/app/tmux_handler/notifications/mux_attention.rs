@@ -104,21 +104,30 @@ fn sync_mux_view(
 impl WindowState {
     /// Every mapped roster agent with its attention state.
     fn roster_attention(&self) -> Vec<AttentionTarget> {
+        let mut targets = Vec::new();
+        self.write_roster_attention(&mut targets);
+        targets
+    }
+
+    /// Write every mapped roster agent with its attention state into
+    /// `targets`, replacing what it held.
+    ///
+    /// The refresh keeps its buffer between frames, so an unchanged roster
+    /// costs no allocation (ARC-017).
+    fn write_roster_attention(&self, targets: &mut Vec<AttentionTarget>) {
+        targets.clear();
         let roster = &self.tmux_state.agent_roster;
-        roster
-            .iter()
-            .filter_map(|entry| {
-                let (tab, pane) = self.tmux_state.tmux_pane_owner(entry.pane)?;
-                let attention =
-                    AgentAttention::from_roster(&entry.state, roster.is_done_unseen(entry.pane))?;
-                Some(AttentionTarget {
-                    tab,
-                    pane,
-                    mux_pane: entry.pane,
-                    attention,
-                })
+        targets.extend(roster.iter().filter_map(|entry| {
+            let (tab, pane) = self.tmux_state.tmux_pane_owner(entry.pane)?;
+            let attention =
+                AgentAttention::from_roster(&entry.state, roster.is_done_unseen(entry.pane))?;
+            Some(AttentionTarget {
+                tab,
+                pane,
+                mux_pane: entry.pane,
+                attention,
             })
-            .collect()
+        }));
     }
 
     /// Refresh every tab's par-mux view from the roster (UX.md V2/V3).
@@ -126,7 +135,11 @@ impl WindowState {
     /// before the tab bar and pane titles draw. A tab whose inputs are
     /// unchanged keeps the view it already holds (ARC-017).
     pub(crate) fn refresh_tab_mux_views(&mut self) {
-        let attention = self.roster_attention();
+        // The roster's targets are written into a buffer kept on the mux
+        // state. It is moved out first: writing it needs the whole state,
+        // and the loop below holds mutable borrows of that state's fields.
+        let mut attention = std::mem::take(&mut self.tmux_state.roster_targets);
+        self.write_roster_attention(&mut attention);
         // Borrowed field by field: the scratch is written while the session
         // name and the window map are read, and a borrow of the whole mux
         // state would conflict with itself.
@@ -145,6 +158,9 @@ impl WindowState {
                 scratch,
             );
         }
+        // Back with its capacity, so the next frame refills it without
+        // allocating.
+        self.tmux_state.roster_targets = attention;
     }
 
     /// Hidden daemon tabs of this window (UX.md M4/D7), for the chip. The
@@ -276,6 +292,64 @@ mod tests {
             "from a pane not in the list, start at the top"
         );
         assert_eq!(next_attention(&[], Some(1)), None);
+    }
+
+    /// ARC-017: the roster's attention targets are written into a buffer the
+    /// caller keeps between frames, and the buffer is replaced rather than
+    /// appended to. Break it catches: a reused buffer returning last frame's
+    /// targets again, or differing from the allocating accessor.
+    #[test]
+    fn roster_targets_written_into_a_reused_buffer_replace_what_was_there() {
+        let runtime = std::sync::Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap(),
+        );
+        let mut ws = WindowState::new(crate::config::Config::default(), runtime);
+        // Two rostered agents on pane 10 and 11, both owned by tab 1 pane 1
+        // and tab 1 pane 2.
+        let row = |pane: u64, state: &str| {
+            par_term_mux::AgentEntry::parse_list_line(&format!("%{pane} claude {state} hook"))
+                .expect("row parses")
+        };
+        ws.tmux_state.tmux_pane_owners.insert(10, (1, 1));
+        ws.tmux_state.tmux_pane_owners.insert(11, (1, 2));
+        ws.tmux_state
+            .agent_roster
+            .fill_from_list(vec![row(10, "working"), row(11, "blocked")]);
+
+        let mut buffer = Vec::new();
+        ws.write_roster_attention(&mut buffer);
+        let key = |t: &AttentionTarget| (t.tab, t.pane, t.mux_pane, t.attention);
+        assert_eq!(buffer.len(), 2, "one target per rostered agent");
+        let first: Vec<_> = buffer.iter().map(key).collect();
+
+        // Stale content from an unrelated use of the buffer must not survive.
+        buffer.extend([buffer[0], buffer[0], buffer[0]]);
+        ws.write_roster_attention(&mut buffer);
+        assert_eq!(
+            buffer.len(),
+            2,
+            "a reused buffer holds only the current targets"
+        );
+        assert_eq!(buffer.iter().map(key).collect::<Vec<_>>(), first);
+
+        // It agrees with the allocating accessor.
+        let allocated = ws.roster_attention();
+        assert_eq!(
+            buffer.iter().map(key).collect::<Vec<_>>(),
+            allocated.iter().map(key).collect::<Vec<_>>()
+        );
+
+        // A roster change is reflected on the next call.
+        ws.tmux_state
+            .agent_roster
+            .fill_from_list(vec![row(10, "idle")]);
+        ws.write_roster_attention(&mut buffer);
+        assert!(
+            buffer.is_empty(),
+            "an idle agent owes no look, so no target remains"
+        );
     }
 
     /// ARC-017: a tab's mux view is replaced only when it would differ from

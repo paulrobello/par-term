@@ -270,6 +270,11 @@ pub(crate) struct TmuxState {
     #[cfg(feature = "mux")]
     pub(crate) mux_view_scratch:
         Vec<(crate::pane::PaneId, crate::tab::pane_badges::AgentAttention)>,
+    /// The roster's attention targets as last written for the tab mux view
+    /// refresh, kept here so the buffer is reused across frames (ARC-017).
+    /// Empty between refreshes; holds nothing.
+    #[cfg(feature = "mux")]
+    pub(crate) roster_targets: Vec<super::notifications::mux_attention::AttentionTarget>,
     /// A queued telemetry `list-agents` re-fetch awaiting its worker reply
     /// (QA-015). The push handler used to run the query inline on the event
     /// loop; the drain phase polls this one-shot instead, and the roster
@@ -428,6 +433,8 @@ impl TmuxState {
             agent_roster: super::notifications::agent_roster::AgentRoster::new(),
             #[cfg(feature = "mux")]
             mux_view_scratch: Vec::new(),
+            #[cfg(feature = "mux")]
+            roster_targets: Vec::new(),
             #[cfg(feature = "mux")]
             pending_agent_roster: None,
             #[cfg(feature = "mux")]
