@@ -1,9 +1,9 @@
 cask "par-term" do
   arch arm: "aarch64", intel: "x86_64"
 
-  version "0.57.0"
-  sha256 arm:   "8349a77da1f44df4b5919f18ce5bbc2daa85dea48ccbdad25b33dc151ec679cb",
-         intel: "f7b68347cc4d0674097be9d6af3e1075b96f4fdc160934e735607bec22018e9b"
+  version "0.58.0"
+  sha256 arm:   "44d56bd7d5e225da2b371ec97ae08206b2c3e7e032383bc7c568f4c290624d31",
+         intel: "f4c9d7698606db577fdbe03b8467f03636adc515f5704ff9d24c4764335c6729"
 
   url "https://github.com/paulrobello/par-term/releases/download/v#{version}/par-term-macos-#{arch}.zip"
   name "par-term"
