@@ -878,15 +878,22 @@ mod virtual_placement_tests {
 
         let cells = Arc::new(vec![Cell::default()]);
         let marks: Vec<par_term_config::ScrollbackMark> = Vec::new();
-        let pane = |graphics: Vec<TerminalGraphic>, virtual_placements: Vec<TerminalGraphic>| {
+        // A fn rather than a closure: the returned info borrows its arguments,
+        // and a closure cannot name that lifetime on its return type.
+        fn pane<'a>(
+            cells: &'a Arc<Vec<Cell>>,
+            marks: &'a [par_term_config::ScrollbackMark],
+            graphics: &'a [TerminalGraphic],
+            virtual_placements: &'a [TerminalGraphic],
+        ) -> PaneRenderInfo<'a> {
             PaneRenderInfo {
                 viewport: crate::PaneViewport::new(0.0, 0.0, 80.0, 24.0, true, 1.0),
-                cells: &cells,
+                cells,
                 grid_size: (80, 24),
                 cursor_pos: None,
                 cursor_opacity: 1.0,
                 show_scrollbar: false,
-                marks: &marks,
+                marks,
                 scrollback_len: 0,
                 scroll_offset: 0,
                 background: None,
@@ -894,14 +901,13 @@ mod virtual_placement_tests {
                 virtual_placements,
                 overlay_applied: false,
             }
-        };
+        }
 
+        let first_graphics = vec![tg(5, None), tg(6, Some(9))];
+        let first_placements = vec![tg(100, Some(9)), tg(101, Some(3))];
         let panes = [
-            pane(
-                vec![tg(5, None), tg(6, Some(9))],
-                vec![tg(100, Some(9)), tg(101, Some(3))],
-            ),
-            pane(vec![], vec![]),
+            pane(&cells, &marks, &first_graphics, &first_placements),
+            pane(&cells, &marks, &[], &[]),
         ];
         let live = pane_graphics_live_ids(&panes);
         assert!(live.contains(&5));

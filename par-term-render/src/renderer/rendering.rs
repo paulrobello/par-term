@@ -355,13 +355,13 @@ impl Renderer {
                     self.render_pane_sixel_graphics(
                         &intermediate_view,
                         &pane.viewport,
-                        &pane.graphics,
+                        pane.graphics,
                         pane.scroll_offset,
                         pane.scrollback_len,
                         pane.grid_size.1,
                         pane.cells,
                         pane.grid_size.0,
-                        &pane.virtual_placements,
+                        pane.virtual_placements,
                     )?;
                 }
             }
@@ -422,13 +422,13 @@ impl Renderer {
                     self.render_pane_sixel_graphics(
                         content_view,
                         &pane.viewport,
-                        &pane.graphics,
+                        pane.graphics,
                         pane.scroll_offset,
                         pane.scrollback_len,
                         pane.grid_size.1,
                         pane.cells,
                         pane.grid_size.0,
-                        &pane.virtual_placements,
+                        pane.virtual_placements,
                     )?;
                 }
             }

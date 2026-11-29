@@ -75,11 +75,11 @@ pub struct PaneRenderInfo<'a> {
     /// Per-pane background image override (None = use global background)
     pub background: Option<par_term_config::PaneBackground>,
     /// Inline graphics (Sixel/iTerm2/Kitty) to render for this pane
-    pub graphics: Vec<par_term_emu_core_rust::graphics::TerminalGraphic>,
+    pub graphics: &'a [par_term_emu_core_rust::graphics::TerminalGraphic],
     /// Kitty virtual placements (U=1) used as prototypes for Unicode placeholder
     /// rendering. The actual on-screen position is taken from the placeholder
     /// cells in `cells`, not from each graphic's `position` field.
-    pub virtual_placements: Vec<par_term_emu_core_rust::graphics::TerminalGraphic>,
+    pub virtual_placements: &'a [par_term_emu_core_rust::graphics::TerminalGraphic],
     /// True when `cells` is the frontend's overlay scratch buffer, rewritten
     /// from cache cells every frame while overlays are visible (ARC-003): its
     /// identity never moves, so the pane build cache cannot prove its content

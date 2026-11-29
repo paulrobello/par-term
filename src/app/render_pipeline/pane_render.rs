@@ -38,9 +38,10 @@ pub(super) struct PaneRenderData {
     /// Per-pane background image override (None = use global background)
     pub(super) background: Option<crate::pane::PaneBackground>,
     /// Inline graphics (Sixel/iTerm2/Kitty) to render for this pane
-    pub(super) graphics: Vec<par_term_emu_core_rust::graphics::TerminalGraphic>,
+    pub(super) graphics: std::sync::Arc<[par_term_emu_core_rust::graphics::TerminalGraphic]>,
     /// Kitty virtual placements (U=1) used for Unicode placeholder rendering.
-    pub(super) virtual_placements: Vec<par_term_emu_core_rust::graphics::TerminalGraphic>,
+    pub(super) virtual_placements:
+        std::sync::Arc<[par_term_emu_core_rust::graphics::TerminalGraphic]>,
     /// ARC-003: set when this frame rewrote `cells` into the overlay scratch
     /// buffer. The scratch's identity never moves across frames, so the pane
     /// build cache cannot prove its content and the pane always rebuilds.
@@ -227,8 +228,8 @@ pub(super) fn with_pane_capture_params<R>(
             scrollback_len: pane.scrollback_len,
             scroll_offset: pane.scroll_offset,
             background: pane.background.take(),
-            graphics: std::mem::take(&mut pane.graphics),
-            virtual_placements: std::mem::take(&mut pane.virtual_placements),
+            graphics: &pane.graphics,
+            virtual_placements: &pane.virtual_placements,
             overlay_applied: pane.overlay_applied,
         })
         .collect();

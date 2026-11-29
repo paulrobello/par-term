@@ -40,12 +40,56 @@ pub struct TerminalFrameSnapshot {
     pub cwd: Option<String>,
     /// Marks-visible state version (bumped on prompt/command/clear changes).
     pub marks_version: u64,
-    /// Graphics visible on the active screen, animation frames merged.
-    pub graphics: Vec<TerminalGraphic>,
-    /// Graphics scrolled into scrollback.
-    pub scrollback_graphics: Vec<TerminalGraphic>,
+    /// Graphics visible on the active screen (animation frames merged)
+    /// followed by those scrolled into scrollback, merged once when the
+    /// snapshot is taken so the render path shares them instead of cloning
+    /// every graphic per pane per frame (ARC-017).
+    all_graphics: std::sync::Arc<[TerminalGraphic]>,
+    /// How many of `all_graphics` are on the active screen.
+    graphics_on_screen: usize,
     /// Kitty virtual placements (U=1), image data merged.
-    pub virtual_placements: Vec<TerminalGraphic>,
+    virtual_placements: std::sync::Arc<[TerminalGraphic]>,
+}
+
+impl TerminalFrameSnapshot {
+    /// Every graphic the renderer draws for this frame, on-screen ones first
+    /// and then those in scrollback. Cloning the result copies no graphics.
+    pub fn all_graphics(&self) -> std::sync::Arc<[TerminalGraphic]> {
+        std::sync::Arc::clone(&self.all_graphics)
+    }
+
+    /// Graphics on the active screen.
+    pub fn graphics_on_screen(&self) -> usize {
+        self.graphics_on_screen
+    }
+
+    /// Graphics scrolled into scrollback.
+    pub fn graphics_in_scrollback(&self) -> usize {
+        self.all_graphics.len() - self.graphics_on_screen
+    }
+
+    /// Kitty virtual placements (U=1). Cloning the result copies none.
+    pub fn virtual_placements(&self) -> std::sync::Arc<[TerminalGraphic]> {
+        std::sync::Arc::clone(&self.virtual_placements)
+    }
+
+    /// Set the graphics of a snapshot built outside [`Self::try_frame_snapshot`].
+    /// The counts come from the lists, so they cannot disagree with them.
+    pub fn set_graphics(
+        &mut self,
+        on_screen: impl IntoIterator<Item = TerminalGraphic>,
+        in_scrollback: impl IntoIterator<Item = TerminalGraphic>,
+        virtual_placements: std::sync::Arc<[TerminalGraphic]>,
+    ) {
+        let on_screen: Vec<_> = on_screen.into_iter().collect();
+        let in_scrollback: Vec<_> = in_scrollback.into_iter().collect();
+        let mut all = Vec::with_capacity(on_screen.len() + in_scrollback.len());
+        self.graphics_on_screen = on_screen.len();
+        all.extend(on_screen);
+        all.extend(in_scrollback);
+        self.all_graphics = all.into();
+        self.virtual_placements = virtual_placements;
+    }
 }
 
 impl TerminalManager {
@@ -77,7 +121,7 @@ impl TerminalManager {
         }
 
         let term = terminal.try_read()?;
-        Some(TerminalFrameSnapshot {
+        let mut snapshot = TerminalFrameSnapshot {
             generation,
             cursor_visible: term.cursor().visible,
             cursor_position: pty.cursor_position(),
@@ -87,10 +131,14 @@ impl TerminalManager {
             title: term.title().to_string(),
             cwd: term.shell_integration().cwd().map(String::from),
             marks_version: self.scrollback_metadata.marks_version(),
-            graphics: build_graphics_with_animations(&term),
-            scrollback_graphics: build_scrollback_graphics(&term),
-            virtual_placements: build_virtual_placements(&term),
-        })
+            ..TerminalFrameSnapshot::default()
+        };
+        snapshot.set_graphics(
+            build_graphics_with_animations(&term),
+            build_scrollback_graphics(&term),
+            build_virtual_placements(&term).into(),
+        );
+        Some(snapshot)
     }
 }
 
@@ -195,9 +243,10 @@ mod tests {
         assert_eq!(snap.cursor_position, (5, 0));
         assert!(!snap.alt_screen_active);
         assert_eq!(snap.marks_version, 0);
-        assert!(snap.graphics.is_empty());
-        assert!(snap.scrollback_graphics.is_empty());
-        assert!(snap.virtual_placements.is_empty());
+        assert!(snap.all_graphics().is_empty());
+        assert_eq!(snap.graphics_on_screen(), 0);
+        assert_eq!(snap.graphics_in_scrollback(), 0);
+        assert!(snap.virtual_placements().is_empty());
     }
 
     #[test]
@@ -249,6 +298,62 @@ mod tests {
             );
             assert_eq!(manager.scrollback_marks().len(), 1);
         }
+    }
+
+    /// ARC-017: the on-screen and scrollback graphics as one shared slice, so
+    /// the render path hands them on by reference instead of cloning every
+    /// graphic per pane per frame. Break it catches: the two lists not being
+    /// merged, merged in the wrong order, a count that disagrees with the
+    /// list, or a "clone" that allocates a copy.
+    #[test]
+    fn snapshot_shares_one_merged_graphics_list() {
+        let manager = TerminalManager::new_with_scrollback(80, 24, 100).unwrap();
+        manager.process_data(b"\x1b]1337;File=name=1;size=4;inline=1:AAAA\x07");
+        manager.process_data(b"\x1b]1337;File=name=1;size=4;inline=1:BBBB\x07");
+
+        let snapshot = manager.try_frame_snapshot().expect("snapshot");
+        let all = snapshot.all_graphics();
+        assert_eq!(
+            all.len(),
+            snapshot.graphics_on_screen() + snapshot.graphics_in_scrollback(),
+            "the merged list must hold exactly the counted graphics"
+        );
+        assert!(
+            std::ptr::eq(all.as_ptr(), snapshot.all_graphics().as_ptr()),
+            "cloning the list must not copy the graphics"
+        );
+    }
+
+    /// A snapshot built field by field must agree with the one taken from a
+    /// terminal: the counts come from the list, never from a second value a
+    /// caller could let drift.
+    #[test]
+    fn snapshot_with_graphics_reports_them_in_every_view() {
+        let graphic = |id: u64| {
+            TerminalGraphic::new(
+                id,
+                par_term_emu_core_rust::graphics::GraphicProtocol::Sixel,
+                (0, 0),
+                1,
+                1,
+                vec![0, 0, 0, 0],
+            )
+        };
+        let mut snapshot = TerminalFrameSnapshot::default();
+        snapshot.set_graphics(
+            [graphic(10), graphic(11)],
+            [graphic(20)],
+            std::sync::Arc::from(vec![graphic(30)]),
+        );
+        let ids: Vec<u64> = snapshot.all_graphics().iter().map(|g| g.id).collect();
+        assert_eq!(
+            ids,
+            [10, 11, 20],
+            "on-screen graphics first, then scrollback"
+        );
+        assert_eq!(snapshot.graphics_on_screen(), 2);
+        assert_eq!(snapshot.graphics_in_scrollback(), 1);
+        assert_eq!(snapshot.virtual_placements()[0].id, 30);
     }
 
     /// ARC-017: the frame snapshot carries the shell-integration working

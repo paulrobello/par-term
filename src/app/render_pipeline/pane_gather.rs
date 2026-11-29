@@ -323,8 +323,8 @@ fn gather_pane(ctx: &PaneGatherContext<'_>, pane: &mut Pane, out: &mut PaneGathe
         "GRAPHICS",
         "pane {:?}: active_graphics={}, scrollback_graphics={}, scrollback_len={}, scroll_offset={}, visible_rows={}, viewport=({},{},{}x{})",
         pane.id,
-        snapshot.graphics.len(),
-        snapshot.scrollback_graphics.len(),
+        snapshot.graphics_on_screen(),
+        snapshot.graphics_in_scrollback(),
         scrollback_len,
         scroll_offset,
         geometry.rows,
@@ -720,8 +720,11 @@ fn cursor_for(
 /// The pane's inline graphics (Sixel/iTerm2/Kitty) and its Kitty virtual
 /// placements (U=1). The snapshot already ran the overwritten-graphics sweep
 /// inside its own lock window, so neither list includes a removed graphic.
-fn graphics_for(snapshot: &TerminalFrameSnapshot) -> (Vec<TerminalGraphic>, Vec<TerminalGraphic>) {
-    let mut graphics = snapshot.graphics.clone();
-    graphics.extend(snapshot.scrollback_graphics.iter().cloned());
-    (graphics, snapshot.virtual_placements.clone())
+/// The pane's graphics, shared with the frame snapshot. Cloning the handles
+/// copies no graphics: the snapshot merged the on-screen and scrollback lists
+/// once, inside its own lock window (ARC-017).
+fn graphics_for(
+    snapshot: &TerminalFrameSnapshot,
+) -> (Arc<[TerminalGraphic]>, Arc<[TerminalGraphic]>) {
+    (snapshot.all_graphics(), snapshot.virtual_placements())
 }
