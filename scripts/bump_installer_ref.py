@@ -16,15 +16,15 @@ INSTALLER = Path("gh-pages/install-shell-integration.sh")
 REF_LINE = re.compile(r'^REF="([^"]+)"', re.MULTILINE)
 COMMIT_LINE = re.compile(r'^SOURCE_COMMIT="([0-9a-f]{40})"', re.MULTILINE)
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
-# The installer downloads, from <tag>/shell_integration/: the per-shell
+# The installer downloads, from <tag>/par-term-integrations/shell_integration/: the per-shell
 # integration scripts plus the pt-dl / pt-ul / pt-imgcat transfer utils.
 REQUIRED_PATHS = (
-    "shell_integration/par_term_shell_integration.bash",
-    "shell_integration/par_term_shell_integration.zsh",
-    "shell_integration/par_term_shell_integration.fish",
-    "shell_integration/pt-dl",
-    "shell_integration/pt-ul",
-    "shell_integration/pt-imgcat",
+    "par-term-integrations/shell_integration/par_term_shell_integration.bash",
+    "par-term-integrations/shell_integration/par_term_shell_integration.zsh",
+    "par-term-integrations/shell_integration/par_term_shell_integration.fish",
+    "par-term-integrations/shell_integration/pt-dl",
+    "par-term-integrations/shell_integration/pt-ul",
+    "par-term-integrations/shell_integration/pt-imgcat",
 )
 
 

@@ -43,7 +43,7 @@ class InstallerTests(unittest.TestCase):
         self.ref = ref[1]
         for name in NAMES:
             content = subprocess.check_output(
-                ["git", "show", f"{self.commit}:shell_integration/{name}"], cwd=ROOT
+                ["git", "show", f"{self.commit}:par-term-integrations/shell_integration/{name}"], cwd=ROOT
             )
             (self.fixture / name).write_bytes(content)
         subprocess.run(
@@ -96,7 +96,7 @@ class InstallerTests(unittest.TestCase):
             "FIXTURE": str(self.fixture),
             "XDG_CONFIG_HOME": str(self.home / ".config"),
             "EXPECTED_MANIFEST_URL": f"https://github.com/paulrobello/par-term/releases/download/{self.ref}/shell-integration-SHA256SUMS",
-            "EXPECTED_BASE_URL": f"https://raw.githubusercontent.com/paulrobello/par-term/{self.commit}/shell_integration",
+            "EXPECTED_BASE_URL": f"https://raw.githubusercontent.com/paulrobello/par-term/{self.commit}/par-term-integrations/shell_integration",
         }
 
     def checksum_tool(self, command: str) -> None:

@@ -13,7 +13,7 @@ trap 'exit 1' HUP INT TERM
 printf '# commit %s\n' "$commit" > "$work/manifest"
 for name in par_term_shell_integration.bash par_term_shell_integration.zsh \
             par_term_shell_integration.fish pt-dl pt-ul pt-imgcat; do
-    git show "$commit:shell_integration/$name" > "$work/content"
+    git show "$commit:par-term-integrations/shell_integration/$name" > "$work/content"
     if command -v sha256sum >/dev/null 2>&1; then
         digest=$(sha256sum "$work/content")
     elif command -v shasum >/dev/null 2>&1; then
