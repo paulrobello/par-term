@@ -99,7 +99,8 @@ impl WindowManager {
                 .iter()
                 .filter(|(other, _)| id != other)
                 .cloned()
-                .collect();
+                .collect::<Vec<_>>()
+                .into();
         }
     }
 

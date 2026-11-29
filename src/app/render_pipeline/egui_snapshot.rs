@@ -42,7 +42,7 @@ pub(super) struct StatusBarInputs {
     /// The profile badge; `None` while badges are off.
     pub(super) badge: Option<BadgeState>,
     /// Session variables for the status bar; `None` while the bar is hidden.
-    pub(super) session_variables: Option<SessionVariables>,
+    pub(super) session_variables: Option<std::sync::Arc<SessionVariables>>,
     pub(super) session_chip: SessionChip,
 }
 
@@ -57,11 +57,14 @@ pub(super) fn status_bars(window_state: &mut WindowState) -> StatusBarInputs {
         .then(|| window_state.frame_badge());
     let session_variables = {
         let config = window_state.config.load();
-        (config.status_bar.status_bar_enabled
+        let shown = config.status_bar.status_bar_enabled
             && !window_state
                 .status_bar_ui
-                .should_hide(&config, window_state.is_fullscreen))
-        .then(|| window_state.badge_state.variables.read().clone())
+                .should_hide(&config, window_state.is_fullscreen);
+        shown.then(|| {
+            let live = window_state.badge_state.variables.read();
+            window_state.status_bar_ui.session_variables(&live)
+        })
     };
 
     // Refresh the agent-roster widget lines from the mux roster cache before
@@ -133,7 +136,7 @@ pub(super) struct TabContext {
     pub(super) pending_action_target_note: Option<String>,
     pub(super) move_gateway_active: bool,
     pub(super) move_tab_count: usize,
-    pub(super) move_candidates: Vec<(WindowId, String)>,
+    pub(super) move_candidates: std::sync::Arc<[(WindowId, String)]>,
     pub(super) context_has_multiple_panes: bool,
     pub(super) context_demote_refusal: Option<&'static str>,
 }
@@ -148,7 +151,7 @@ pub(super) fn tab_context(window_state: &WindowState) -> TabContext {
         pending_action_target_note,
         move_gateway_active: window_state.is_gateway_active(),
         move_tab_count: window_state.tab_manager.tab_count(),
-        move_candidates: window_state.overlay_ui.move_tab_candidates.clone(),
+        move_candidates: std::sync::Arc::clone(&window_state.overlay_ui.move_tab_candidates),
         context_has_multiple_panes: context_tab
             .and_then(|tab_id| window_state.tab_manager.get_tab(tab_id))
             .is_some_and(|tab: &crate::tab::Tab| tab.has_multiple_panes()),
@@ -347,3 +350,6 @@ pub(super) fn toast_top_inset(window_state: &WindowState) -> f32 {
         _ => 0.0,
     }
 }
+
+#[cfg(test)]
+mod tests;

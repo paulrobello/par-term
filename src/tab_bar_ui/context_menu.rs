@@ -290,10 +290,10 @@ impl TabBarUI {
                         if can_move && has_other_windows {
                             let candidates = self.move_candidates.clone();
                             ui.menu_button("Move Tab to Window ▸", |ui| {
-                                for (win_id, label) in candidates {
-                                    if ui.button(&label).clicked() {
+                                for (win_id, label) in candidates.iter() {
+                                    if ui.button(label).clicked() {
                                         action = TabBarAction::MoveTabToExistingWindow(
-                                            tab_id, win_id,
+                                            tab_id, *win_id,
                                         );
                                         close_menu = true;
                                     }

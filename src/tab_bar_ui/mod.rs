@@ -544,7 +544,7 @@ impl TabBarUI {
         &mut self,
         gateway_active: bool,
         tab_count: usize,
-        candidates: Vec<(winit::window::WindowId, String)>,
+        candidates: std::sync::Arc<[(winit::window::WindowId, String)]>,
         context_tab_has_multiple_panes: bool,
         demote_refusal: Option<&'static str>,
     ) {

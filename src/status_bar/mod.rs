@@ -45,9 +45,12 @@ pub mod widgets;
 #[cfg(test)]
 mod poller_pause_tests;
 #[cfg(test)]
+mod session_variables_tests;
+#[cfg(test)]
 mod widget_click_tests;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -110,6 +113,10 @@ pub struct StatusBarUI {
     /// Receiving pane count for the broadcast widget (V5), refreshed by
     /// the render pipeline; `None` while broadcast is off.
     pub broadcast_receivers: Option<usize>,
+    /// The last copy of the session variables handed to a frame. Replaced
+    /// only when the live variables differ from it, so a frame whose inputs
+    /// did not change shares it instead of copying them again.
+    session_variables: Arc<SessionVariables>,
     /// Agent-usage records store (watched directory + snapshot). Lives here
     /// with the other background-data pollers; the popup panel reads it via
     /// [`StatusBarUI::usage_snapshot`].
@@ -193,6 +200,7 @@ impl StatusBarUI {
             agent_roster_summary: None,
             agent_roster_tooltip: None,
             broadcast_receivers: None,
+            session_variables: Arc::new(SessionVariables::default()),
             usage: UsageStore::new(crate::agent_usage::default_records_dir()),
             usage_update: UpdateRunner::new(),
             plugins: PluginHost::new(),
@@ -213,6 +221,17 @@ impl StatusBarUI {
     /// Read access to the agent-usage snapshot for the popup panel.
     pub(crate) fn usage_snapshot(&self) -> &crate::agent_usage::store::UsageSnapshot {
         self.usage.snapshot()
+    }
+
+    /// The session variables for the frame about to be drawn. The egui
+    /// closure needs an owned copy and cannot borrow the window state, so
+    /// the bar keeps one and copies the live variables again only when they
+    /// differ from it.
+    pub(crate) fn session_variables(&mut self, live: &SessionVariables) -> Arc<SessionVariables> {
+        if *live != *self.session_variables {
+            self.session_variables = Arc::new(live.clone());
+        }
+        Arc::clone(&self.session_variables)
     }
 
     /// Rescan the usage records directory now (panel `r`), and give the

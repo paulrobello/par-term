@@ -236,7 +236,7 @@ fn move_tab_candidates_refresh_on_rename_and_close() {
 
     wm.sync_move_tab_candidates();
     assert_eq!(
-        focused(&mut wm).overlay_ui.move_tab_candidates,
+        focused(&mut wm).overlay_ui.move_tab_candidates.to_vec(),
         [(id, "Window 2 - first".to_owned())]
     );
     wm.sync_move_tab_candidates();
@@ -249,7 +249,7 @@ fn move_tab_candidates_refresh_on_rename_and_close() {
         .set_title("second");
     wm.sync_move_tab_candidates();
     assert_eq!(
-        focused(&mut wm).overlay_ui.move_tab_candidates,
+        focused(&mut wm).overlay_ui.move_tab_candidates.to_vec(),
         [(id, "Window 2 - second".to_owned())]
     );
     wm.windows.remove(&id);

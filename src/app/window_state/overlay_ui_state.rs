@@ -90,10 +90,12 @@ pub(crate) struct OverlayUiState {
     /// Pending "Move Tab to New Window" / "Move Tab to Window" request,
     /// drained by `WindowManager::about_to_wait`.
     pub(crate) pending_move_tab_request: Option<crate::app::window_manager::MoveTabRequest>,
-    /// Cached each frame by `about_to_wait`: `(WindowId, label)` pairs for every
-    /// *other* par-term window, used to populate the "Move Tab to Window →"
-    /// submenu in the tab right-click context menu.
-    pub(crate) move_tab_candidates: Vec<(winit::window::WindowId, String)>,
+    /// `(WindowId, label)` pairs for every *other* par-term window, used to
+    /// populate the "Move Tab to Window →" submenu in the tab right-click
+    /// context menu. Rebuilt by the window manager only when a window's
+    /// number or title changes, and shared from there by every frame that
+    /// draws the menu.
+    pub(crate) move_tab_candidates: std::sync::Arc<[(winit::window::WindowId, String)]>,
     /// The tree picker (UX.md A15); its rows are refreshed by the window
     /// manager while it is open.
     pub(crate) tree_picker_ui: crate::tree_picker_ui::TreePickerUI,
@@ -164,7 +166,7 @@ impl OverlayUiState {
             profile_launcher_ui: Default::default(),
             profile_manager,
             pending_move_tab_request: None,
-            move_tab_candidates: Vec::new(),
+            move_tab_candidates: Default::default(),
             tree_picker_ui: crate::tree_picker_ui::TreePickerUI::new(),
             pending_tree_jump: None,
             pane_context_menu: Default::default(),

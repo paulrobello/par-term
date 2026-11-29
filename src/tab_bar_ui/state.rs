@@ -67,7 +67,7 @@ pub struct TabBarUI {
     pub(super) needs_horizontal_scroll: bool,
     /// Set per-frame: candidate destination windows for the "Move Tab to Window →" submenu.
     /// Each entry is `(WindowId, display_label)` (e.g., `"Window 2 — vim"`).
-    pub(crate) move_candidates: Vec<(winit::window::WindowId, String)>,
+    pub(crate) move_candidates: std::sync::Arc<[(winit::window::WindowId, String)]>,
     /// Set per-frame: true if the current window has an active tmux gateway.
     /// When true, the Move Tab menu entries are disabled for every tab.
     pub(crate) move_gateway_active: bool,
@@ -115,7 +115,7 @@ impl TabBarUI {
             scroll_offset: 0.0,
             scrolled_to_active: None,
             needs_horizontal_scroll: false,
-            move_candidates: Vec::new(),
+            move_candidates: Default::default(),
             move_gateway_active: false,
             move_source_tab_count: 0,
             tab_has_multiple_panes: false,

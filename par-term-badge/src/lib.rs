@@ -14,7 +14,7 @@ use std::sync::Arc;
 use par_term_config::{Config, Profile};
 
 /// Session variables available for badge interpolation
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionVariables {
     /// Remote hostname (from SSH or local)
     pub hostname: String,

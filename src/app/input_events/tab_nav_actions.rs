@@ -404,7 +404,7 @@ mod tests {
     fn move_tab_rows_list_other_windows_and_queue_the_move() {
         let mut s = window_with_tabs(2);
         let other = winit::window::WindowId::from(42u64);
-        s.overlay_ui.move_tab_candidates = vec![(other, "Window 3 - logs".to_string())];
+        s.overlay_ui.move_tab_candidates = vec![(other, "Window 3 - logs".to_string())].into();
         let rows = s.move_tab_palette_rows();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].action_id, "move_tab_to_window:3");
