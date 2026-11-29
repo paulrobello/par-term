@@ -1,6 +1,6 @@
 [package]
 name = "par-term-mcp"
-version = "0.3.1"
+version = "0.3.2"
 edition.workspace = true
 rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
@@ -16,7 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 # Agent-command file format (command_create/list/delete write these files)
-par-term-config = { path = "../par-term-config", version = "0.20.0" }
+par-term-config = { path = "../par-term-config", version = "0.21.0" }
 
 # Logging
 log.workspace = true

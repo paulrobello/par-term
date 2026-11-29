@@ -25,16 +25,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 // Embedded shell integration scripts
-const BASH_SCRIPT: &str = include_str!("../../shell_integration/par_term_shell_integration.bash");
-const ZSH_SCRIPT: &str = include_str!("../../shell_integration/par_term_shell_integration.zsh");
-const FISH_SCRIPT: &str = include_str!("../../shell_integration/par_term_shell_integration.fish");
-const POWERSHELL_SCRIPT: &str =
-    include_str!("../../shell_integration/par_term_shell_integration.ps1");
+const BASH_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.bash");
+const ZSH_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.zsh");
+const FISH_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.fish");
+const POWERSHELL_SCRIPT: &str = include_str!("../shell_integration/par_term_shell_integration.ps1");
 
 // Embedded file transfer utility scripts
-const PT_DL_SCRIPT: &str = include_str!("../../shell_integration/pt-dl");
-const PT_UL_SCRIPT: &str = include_str!("../../shell_integration/pt-ul");
-const PT_IMGCAT_SCRIPT: &str = include_str!("../../shell_integration/pt-imgcat");
+const PT_DL_SCRIPT: &str = include_str!("../shell_integration/pt-dl");
+const PT_UL_SCRIPT: &str = include_str!("../shell_integration/pt-ul");
+const PT_IMGCAT_SCRIPT: &str = include_str!("../shell_integration/pt-imgcat");
 
 /// Marker comments for identifying our additions to RC files
 const MARKER_START: &str = "# >>> par-term shell integration >>>";

@@ -43,15 +43,18 @@ New to par-term? The [Getting Started Guide](docs/guides/GETTING_STARTED.md) wal
 
 ## What's New
 
-### 0.57.0
+### 0.58.0
 
-Semantic history gets smarter and the daemon gets cheaper: URL detection now recognizes bare relative paths like `docs/guide.html` — clickable only when the file exists under the pane's current working directory — and core library 0.89.0 brings the par-mux daemon's idle-CPU cut, the attach replay fence that finishes off the daemon-restart output-corruption class, and agy (Antigravity CLI) as a detectable agent integration. Restage the bundled daemon with `scripts/build-par-mux.sh` after installing. <!-- doc-path: example -->
+A performance release: the render frame path stops blocking on terminal locks and drops its per-frame allocations, an idle window stops drawing entirely after 60 seconds, and text shaping moves from the unmaintained rustybuzz to harfrust. Custom shaders switch to Shadertoy's y-up coordinate convention — bundled shaders migrate automatically, hand-written ones need the migration guide. Core 0.92.0 fixes chunked Kitty graphics and the bundled par-mux daemon needs restaging after install. <!-- doc-path: example -->
 
-- **Bare relative paths clickable** — `docs/foo.html`-style matches resolve against the pane's cwd before they highlight.
-- **Daemon idle CPU cut** — in-process mux servers stop burning cycles while idle (core a3d57308).
-- **Attach replay fence** — a replay-covered chunk arriving after the resync reply is dropped instead of double-applying (`gen=` fence, core 0.88.0 + 0.89.0).
-- **agy joins the roster** — Antigravity CLI panes enroll through the bundled hooks; `par-mux --cmd doctor` grades Developer-ID-signed self-responsible daemons `stable-identity`.
-- **Sub-crates** — `par-term-tmux` 0.3.3, `par-term-mux` 0.7.2.
+- **Frame path** — each terminal is read once per frame through one non-blocking snapshot (about 13 blocking lock pairs per pane before), GPU instance buffers are reused when cells are unchanged, and titles, marks, inline graphics, the mux view and the pane layout stop being rebuilt or copied every frame.
+- **Idle quiesce** — a window with no input and no output for 60 seconds releases its GPU driver memory and stops drawing until input, output in any pane, or a display change.
+- **harfrust shaping** — rustybuzz (RUSTSEC-2026-0206) leaves the dependency graph; shaping output is unchanged for Latin, Arabic, Devanagari and Thai. Breaking for library consumers: `TextShaper::shape_text` takes the font face index.
+- **Shadertoy coordinates** — `fragCoord` is bottom-left origin inside `mainImage`; `iMouse`, cursor rects and channel sampling flip to match. Bundled shaders are migrated automatically; port your own with the [migration guide](docs/guides/MIGRATION.md#v0580--custom-shaders-use-shadertoy-coordinates).
+- **Chunked Kitty graphics fixed** — a probe or put interleaved between an image's chunks no longer wipes the transmission (core 0.92.0).
+- **Scrollback compaction** — new `scrollback.compact_scrollback` setting stores short history lines without trailing blanks; about 200 MB instead of 450 MB for seven terminals with 10,000-line histories.
+- **PowerShell shell integration** — the installer covers Windows PowerShell with per-dialect path escaping.
+- **Sub-crates** — `par-term-config` 0.21.0, `par-term-keybindings` 0.3.0, `par-term-scripting` 0.4.0, `par-term-terminal` 0.10.0, `par-term-render` 0.14.0, `par-term-fonts` 0.4.0, plus the first publishes of `par-term-badge` 0.1.0 and `par-term-integrations` 0.1.0.
 
 Release notes for every earlier version live in [CHANGELOG.md](CHANGELOG.md).
 

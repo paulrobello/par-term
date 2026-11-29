@@ -1,6 +1,6 @@
 [package]
 name = "par-term-update"
-version = "0.6.1"
+version = "0.6.2"
 edition.workspace = true
 rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
@@ -12,7 +12,7 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 # Configuration types (Config, UpdateCheckFrequency)
-par-term-config = { path = "../par-term-config", version = "0.20.0" }
+par-term-config = { path = "../par-term-config", version = "0.21.0" }
 
 # HTTP client for downloading updates and checking releases
 ureq.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "par-term-acp"
-version = "0.7.1"
+version = "0.7.2"
 edition.workspace = true
 rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]

@@ -130,7 +130,7 @@ serial_test = { version = "4.0.1", default-features = false }
 
 [package]
 name = "par-term"
-version = "0.57.0"
+version = "0.58.0"
 edition.workspace = true
 rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
@@ -162,10 +162,10 @@ exclude = [
 
 [dependencies]
 # ACP (Agent Communication Protocol) implementation
-par-term-acp = { path = "par-term-acp", version = "0.7.1" }
+par-term-acp = { path = "par-term-acp", version = "0.7.2" }
 
 # Configuration system
-par-term-config = { path = "par-term-config", version = "0.20.0", features = ["watcher"] }
+par-term-config = { path = "par-term-config", version = "0.21.0", features = ["watcher"] }
 
 # Profile badge state, format interpolation and rendering
 par-term-badge = { path = "par-term-badge", version = "0.1.0" }
@@ -183,31 +183,31 @@ par-term-terminal = { path = "par-term-terminal", version = "0.10.0" }
 par-term-render = { path = "par-term-render", version = "0.14.0" }
 
 # Settings UI (egui-based settings interface)
-par-term-settings-ui = { path = "par-term-settings-ui", version = "0.24.1" }
+par-term-settings-ui = { path = "par-term-settings-ui", version = "0.24.2" }
 
 # Input sequence generation (keyboard/mouse → VT escape sequences)
-par-term-input = { path = "par-term-input", version = "0.2.1" }
+par-term-input = { path = "par-term-input", version = "0.2.2" }
 
 # Keybinding system (key parsing, matching, registry)
-par-term-keybindings = { path = "par-term-keybindings", version = "0.2.2" }
+par-term-keybindings = { path = "par-term-keybindings", version = "0.3.0" }
 
 # Scripting and observer system
-par-term-scripting = { path = "par-term-scripting", version = "0.3.1" }
+par-term-scripting = { path = "par-term-scripting", version = "0.4.0" }
 
 # SSH host management and discovery
-par-term-ssh = { path = "par-term-ssh", version = "0.2.4", default-features = false }
+par-term-ssh = { path = "par-term-ssh", version = "0.2.5", default-features = false }
 
 # Self-update and update-check system
-par-term-update = { path = "par-term-update", version = "0.6.1" }
+par-term-update = { path = "par-term-update", version = "0.6.2" }
 
 # MCP (Model Context Protocol) stdio server
-par-term-mcp = { path = "par-term-mcp", version = "0.3.1" }
+par-term-mcp = { path = "par-term-mcp", version = "0.3.2" }
 
 # tmux control mode integration
-par-term-tmux = { path = "par-term-tmux", version = "0.3.3" }
+par-term-tmux = { path = "par-term-tmux", version = "0.3.4" }
 
 # par-mux daemon client (compiles empty unless the `mux` feature is on)
-par-term-mux = { path = "par-term-mux", version = "0.7.2", optional = true }
+par-term-mux = { path = "par-term-mux", version = "0.7.3", optional = true }
 
 # Terminal emulator core (with OSC 7/1337 hostname/cwd events, RemoteHost, and OSC 934 named progress bars)
 par-term-emu-core-rust.workspace = true

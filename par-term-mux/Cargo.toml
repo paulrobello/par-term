@@ -1,6 +1,6 @@
 [package]
 name = "par-term-mux"
-version = "0.7.2"
+version = "0.7.3"
 edition.workspace = true
 rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
@@ -15,7 +15,7 @@ categories = ["command-line-utilities"]
 # Optional: only the mux-gated modules reference it (the crate body is
 # #![cfg(feature = "mux")], so a default-features build would otherwise
 # carry an unused dependency through packaging).
-par-term-tmux = { path = "../par-term-tmux", version = "0.3.3", optional = true }
+par-term-tmux = { path = "../par-term-tmux", version = "0.3.4", optional = true }
 
 # Terminal emulator core (MuxClient transport)
 par-term-emu-core-rust = { workspace = true, optional = true }

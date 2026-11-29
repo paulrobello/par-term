@@ -12,7 +12,7 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 # Config, shell type and dropped-file quote style; atomic file saves
-par-term-config = { path = "../par-term-config", version = "0.20.0" }
+par-term-config = { path = "../par-term-config", version = "0.21.0" }
 
 # Directories following XDG conventions on each platform
 dirs.workspace = true

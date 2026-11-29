@@ -1,6 +1,6 @@
 [package]
 name = "par-term-tmux"
-version = "0.3.3"
+version = "0.3.4"
 edition.workspace = true
 rust-version.workspace = true
 authors = ["Paul Robello <probello@gmail.com>"]
@@ -12,7 +12,7 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 # Configuration (PaneId, TabId)
-par-term-config = { path = "../par-term-config", version = "0.20.0" }
+par-term-config = { path = "../par-term-config", version = "0.21.0" }
 
 # Terminal emulator core (tmux control mode parser)
 par-term-emu-core-rust.workspace = true

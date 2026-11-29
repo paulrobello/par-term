@@ -784,6 +784,8 @@ jobs:
           publish_if_needed par-term-keybindings
           publish_if_needed par-term-scripting
           publish_if_needed par-term-settings-ui
+          publish_if_needed par-term-badge
+          publish_if_needed par-term-integrations
           publish_if_needed par-term-terminal
           publish_if_needed par-term-tmux
           publish_if_needed par-term-update

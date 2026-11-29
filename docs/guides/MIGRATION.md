@@ -4,7 +4,7 @@ Upgrade notes for par-term covering breaking configuration changes, renamed fiel
 
 ## Table of Contents
 
-- [Unreleased — Custom Shaders Use Shadertoy Coordinates](#unreleased--custom-shaders-use-shadertoy-coordinates)
+- [v0.58.0 — Custom Shaders Use Shadertoy Coordinates](#v0580--custom-shaders-use-shadertoy-coordinates)
 - [v0.56.0 — New Tabs Default to Local Shells](#v0560--new-tabs-default-to-local-shells)
 - [v0.49.0 — par-mux Owns the Agent Hooks and Skill](#v0490--par-mux-owns-the-agent-hooks-and-skill)
 - [v0.48.0 — Leader Key](#v0480--leader-key)
@@ -35,7 +35,7 @@ Upgrade notes for par-term covering breaking configuration changes, renamed fiel
 
 ---
 
-## Unreleased — Custom Shaders Use Shadertoy Coordinates
+## v0.58.0 — Custom Shaders Use Shadertoy Coordinates
 
 - **`fragCoord` is now bottom-left origin (y-up), as in Shadertoy.** It used to be top-left inside `mainImage`. `iMouse` and `iFocusedPane` were already y-up and are unchanged, so they now agree with `fragCoord`. Ghostty's OpenGL backend shares this convention; its Metal backend (macOS, through v1.4.0) runs custom shaders y-down, so a shader tuned on Ghostty for macOS may need one y flip.
 - **Channel sampling flips v.** `texture()` and `textureLod()` on `iChannel0`-`iChannel4` take y-up uvs and return the image or terminal upright, so `texture(iChannel4, fragCoord / iResolution.xy)` still shows the terminal the right way up.
