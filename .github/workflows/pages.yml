@@ -7,7 +7,7 @@ on:
     branches: ["main"]
     paths:
       - "gh-pages/**"
-      - "shell_integration/**"
+      - "par-term-integrations/shell_integration/**"
       - ".github/workflows/pages.yml"
 
   # Allow manual trigger
@@ -42,6 +42,28 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: "gh-pages"
+
+      - name: Wait for the artifact to be listable
+        # deploy-pages fetches artifact metadata once and fails the job when
+        # the listing API still reports 0 artifacts moments after upload —
+        # the failure mode of the 2026-11-29 runs 46239404166/46239447554.
+        # Poll with a bound before handing over to deploy-pages.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 12); do
+            count=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+              | python3 -c "import json,sys; print(json.load(sys.stdin)['total_count'])")
+            if [ "${count:-0}" -ge 1 ]; then
+              echo "artifact listable after attempt $i"
+              exit 0
+            fi
+            echo "attempt $i: artifact not listable yet"
+            sleep 5
+          done
+          echo "artifact never became listable after 60s"
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
