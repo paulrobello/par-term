@@ -69,6 +69,7 @@ commit changes, then sync with remote before pushing:
 4. Push: `git push origin main` (fast-forwards cleanly after the rebase).
 
 - Run `make deploy` — publishing is tag-gated: it creates+pushes the `v<version>` tag, which is the release approval and triggers Release and Deploy. A plain `gh workflow run "Release and Deploy"` builds/tests only and publishes nothing.
+- After the tag exists: `make bump-installer-ref REF=v<version>` (RELEASING.md step 4) and commit `gh-pages/install-shell-integration.sh` — the `check-installer-ref` gate fails while any released tag is newer than the pin, so this step is required for the next gate to pass. If a failed release leg forces a tag move (fix + delete remote tag + re-tag), re-run the bump so the pin references the new tag commit, and commit that as a follow-up.
 - Monitor cicd every 5 minutes for issues and fix any found and re-trigger deploy
 - After deploy is completed run `git pull; make install clean`
 
