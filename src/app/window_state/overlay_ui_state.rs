@@ -27,6 +27,12 @@ use crate::tmux_session_picker_ui::TmuxSessionPickerUI;
 use crate::tmux_status_bar_ui::TmuxStatusBarUI;
 use anyhow::Result;
 
+pub(crate) struct CollectedMarks {
+    pub(crate) terminal: std::sync::Weak<tokio::sync::RwLock<par_term_terminal::TerminalManager>>,
+    pub(crate) version: u64,
+    pub(crate) marks: std::sync::Arc<[crate::config::ScrollbackMark]>,
+}
+
 /// All transient overlay / modal / side-panel UI state for a window.
 pub(crate) struct OverlayUiState {
     pub(crate) help_ui: HelpUI,
@@ -42,6 +48,7 @@ pub(crate) struct OverlayUiState {
     pub(crate) synced_mark_count: usize,
     /// Number of core command history entries already synced.
     pub(crate) synced_core_history_count: usize,
+    pub(crate) collected_marks: Option<CollectedMarks>,
     pub(crate) paste_special_ui: PasteSpecialUI,
     /// Inline pane-title rename popup (right-click a pane title bar, or the
     /// `rename_pane` action on the focused pane).
@@ -133,6 +140,7 @@ impl OverlayUiState {
             synced_commands: std::collections::HashSet::new(),
             synced_mark_count: 0,
             synced_core_history_count: 0,
+            collected_marks: None,
             paste_special_ui: PasteSpecialUI::new(),
             pane_rename_ui: PaneRenameUI::default(),
             tmux_session_picker_ui: TmuxSessionPickerUI::new(),

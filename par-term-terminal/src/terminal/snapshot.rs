@@ -218,6 +218,36 @@ mod tests {
         );
     }
 
+    /// ARC-017: the standalone accessor and the snapshot report one counter,
+    /// and it does not move while the marks are unchanged. A per-frame caller
+    /// keys a cached copy of the marks on it, so a version that moved without
+    /// a change would only cost a clone, while one that failed to move would
+    /// serve stale marks.
+    #[test]
+    fn scrollback_marks_version_matches_the_snapshot_and_is_stable_at_rest() {
+        let mut manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
+        manager.process_data(b"\x1b]133;A\x07prompt$ \x1b]133;B\x07");
+        let first = manager.try_frame_snapshot().expect("snapshot");
+        assert_eq!(manager.scrollback_marks_version(), first.marks_version);
+
+        manager.update_scrollback_metadata(first.scrollback_len, 0);
+        let settled = manager.scrollback_marks_version();
+        assert!(settled > first.marks_version, "the prompt mark advances it");
+
+        // Nothing changes: repeated reads, and a snapshot, all agree.
+        for _ in 0..5 {
+            assert_eq!(manager.scrollback_marks_version(), settled);
+            assert_eq!(
+                manager
+                    .try_frame_snapshot()
+                    .expect("snapshot")
+                    .marks_version,
+                settled
+            );
+            assert_eq!(manager.scrollback_marks().len(), 1);
+        }
+    }
+
     #[test]
     fn snapshot_returns_none_when_pty_lock_is_held() {
         let manager = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();

@@ -194,6 +194,15 @@ impl TerminalManager {
         self.scrollback_metadata.marks()
     }
 
+    /// A counter that advances whenever the scrollback marks change.
+    ///
+    /// Lets a caller that holds a copy of [`Self::scrollback_marks`] skip the
+    /// clone while the value is unchanged. It is `&self`, so it reads under
+    /// the same lock as the marks themselves.
+    pub fn scrollback_marks_version(&self) -> u64 {
+        self.scrollback_metadata.marks_version()
+    }
+
     /// Find previous prompt mark before the given absolute line (if any).
     pub fn scrollback_previous_mark(&self, line: usize) -> Option<usize> {
         self.scrollback_metadata.previous_mark(line)

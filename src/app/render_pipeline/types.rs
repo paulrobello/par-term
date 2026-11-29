@@ -65,7 +65,7 @@ pub(super) struct FrameRenderData {
     /// Visible grid rows count
     pub(super) visible_lines: usize,
     /// Scrollback marks (command marks, trigger marks) for scrollbar and separators
-    pub(super) scrollback_marks: Vec<crate::config::ScrollbackMark>,
+    pub(super) scrollback_marks: std::sync::Arc<[crate::config::ScrollbackMark]>,
     /// Total renderable lines (visible + scrollback)
     pub(super) total_lines: usize,
     /// Time spent on URL detection this frame (Zero on cache hit)

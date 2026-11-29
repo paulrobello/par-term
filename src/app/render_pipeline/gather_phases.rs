@@ -12,7 +12,7 @@ use par_term_config::ScrollbackMark;
 use par_term_terminal::TerminalFrameSnapshot;
 use par_term_terminal::TerminalManager;
 
-use crate::app::window_state::WindowState;
+use crate::app::window_state::{WindowState, overlay_ui_state::CollectedMarks};
 use crate::config::Cell;
 
 impl WindowState {
@@ -125,38 +125,52 @@ impl WindowState {
         (sb_len, title, Vec::new(), metadata_gate)
     }
 
-    /// Collect scrollback marks from the terminal and append trigger-generated marks.
-    ///
-    /// Returns `(scrollback_marks, override_show_scrollbar)`.  When marks are
-    /// present, `override_show_scrollbar` is `true`, which forces the scrollbar
-    /// visible regardless of the configured threshold.
+    /// Collect scrollbar and separator marks, including trigger-generated marks.
     pub(super) fn collect_scrollback_marks(
-        &self,
+        &mut self,
         terminal: &Arc<tokio::sync::RwLock<TerminalManager>>,
-    ) -> (Vec<ScrollbackMark>, bool) {
-        let need_marks = self.config.load().scrollbar.scrollbar_command_marks
-            || self
-                .config
-                .load()
-                .command_separator
-                .command_separator_enabled;
-        let mut scrollback_marks: Vec<ScrollbackMark> = if need_marks {
-            if let Ok(term) = terminal.try_read() {
-                term.scrollback_marks()
-            } else {
-                Vec::new()
+    ) -> (Arc<[ScrollbackMark]>, bool) {
+        let config = self.config.load();
+        let need_marks = config.scrollbar.scrollbar_command_marks
+            || config.command_separator.command_separator_enabled;
+        let cache = &mut self.overlay_ui.collected_marks;
+        if !need_marks
+            || cache
+                .as_ref()
+                .is_some_and(|entry| entry.terminal.as_ptr() != Arc::as_ptr(terminal))
+        {
+            *cache = None;
+        }
+        // Read the version and marks under the same guard. A contended terminal
+        // can reuse its own marks, but never those of a previously active tab.
+        if need_marks && let Ok(term) = terminal.try_read() {
+            let version = term.scrollback_marks_version();
+            if cache.as_ref().is_none_or(|entry| entry.version != version) {
+                *cache = Some(CollectedMarks {
+                    terminal: Arc::downgrade(terminal),
+                    version,
+                    marks: term.scrollback_marks().into(),
+                });
             }
-        } else {
-            Vec::new()
-        };
-
-        // Append trigger-generated marks
-        self.with_active_tab(|tab| {
-            scrollback_marks.extend(tab.scripting.trigger_marks.iter().cloned())
-        });
-
-        let override_show = !scrollback_marks.is_empty();
-        (scrollback_marks, override_show)
+        }
+        let marks = cache
+            .as_ref()
+            .map(|entry| Arc::clone(&entry.marks))
+            .unwrap_or_default();
+        let marks = self
+            .with_active_tab(|tab| {
+                if tab.scripting.trigger_marks.is_empty() {
+                    return Arc::clone(&marks);
+                }
+                let mut combined =
+                    Vec::with_capacity(marks.len() + tab.scripting.trigger_marks.len());
+                combined.extend_from_slice(&marks);
+                combined.extend_from_slice(&tab.scripting.trigger_marks);
+                Arc::from(combined)
+            })
+            .unwrap_or(marks);
+        let override_show = !marks.is_empty();
+        (marks, override_show)
     }
 
     /// Update the OS window title when the terminal has set one via OSC sequences.
@@ -315,5 +329,60 @@ impl WindowState {
             tab.active_cache_mut().selection = current_selection;
             tab.active_cache_mut().grid_dims = grid_dims;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::RwLock;
+
+    fn terminal_with_mark() -> Arc<RwLock<TerminalManager>> {
+        let mut terminal = TerminalManager::new_with_scrollback(8, 3, 16).unwrap();
+        terminal.process_data(b"\x1b]133;A\x07prompt$ \x1b]133;B\x07");
+        terminal.update_scrollback_metadata(0, 0);
+        assert_eq!(terminal.scrollback_marks().len(), 1);
+        Arc::new(RwLock::new(terminal))
+    }
+
+    #[test]
+    fn scrollback_mark_cache_reuses_and_invalidates_without_crossing_terminals() {
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap(),
+        );
+        let mut state = WindowState::new(crate::config::Config::default(), runtime);
+        let first = terminal_with_mark();
+        let second = terminal_with_mark();
+
+        let (marks, show) = state.collect_scrollback_marks(&first);
+        assert!(show);
+        assert_eq!(marks.len(), 1);
+        assert!(Arc::ptr_eq(
+            &marks,
+            &state.collect_scrollback_marks(&first).0
+        ));
+
+        let held = first.try_write().unwrap();
+        assert!(Arc::ptr_eq(
+            &marks,
+            &state.collect_scrollback_marks(&first).0
+        ));
+        drop(held);
+
+        let held = second.try_write().unwrap();
+        let (unavailable, show) = state.collect_scrollback_marks(&second);
+        assert!(unavailable.is_empty());
+        assert!(!show);
+        drop(held);
+        let (other, _) = state.collect_scrollback_marks(&second);
+        assert_eq!(&*other, &*marks);
+        assert!(!Arc::ptr_eq(&other, &marks));
+
+        second.try_write().unwrap().clear_scrollback_metadata();
+        let (cleared, show) = state.collect_scrollback_marks(&second);
+        assert!(cleared.is_empty());
+        assert!(!show);
     }
 }
