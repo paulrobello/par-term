@@ -16,10 +16,18 @@ touch "$PROJECT/shaders/spotlight.glsl" "$PROJECT/shaders/keypress_ring_fullcont
     "$PROJECT/shaders/cursor_excluded.glsl" "$PROJECT/shaders/textures/demo.png"
 printf 'user config\n' > "$USER_HOME/config.yaml"
 printf 'user log\n' > "$USER_TMP/par_term_debug.log"
+# The gallery font as the user has it, in two of the directories searched,
+# beside a font of another family that must not be carried over.
+mkdir -p "$USER_HOME/Library/Fonts" "$SCRATCH/extra-fonts"
+printf 'regular\n' > "$USER_HOME/Library/Fonts/JetBrainsMono-Regular.ttf"
+printf 'bold\n' > "$USER_HOME/Library/Fonts/JetBrainsMono-Bold.ttf"
+printf 'italic\n' > "$SCRATCH/extra-fonts/JetBrainsMono-Italic.ttf"
+printf 'other family\n' > "$USER_HOME/Library/Fonts/OtherFont-Regular.ttf"
 
 export GALLERY_TEST_ROOT="$SCRATCH"
 export HOME="$USER_HOME" XDG_CONFIG_HOME="$USER_HOME" TMPDIR="$USER_TMP"
 export PATH="$SCRATCH/bin:$PATH"
+export GALLERY_FONT_DIRS="$USER_HOME/Library/Fonts:$SCRATCH/extra-fonts"
 cat > "$SCRATCH/bin/cargo" <<'STUB'
 #!/bin/bash
 set -eu
@@ -37,6 +45,17 @@ cmp "$XDG_CONFIG_HOME/par-term/config.yaml" "$project/scripts/shader_gallery_con
 [[ "$7" == --command-to-send && "$8" == "echo 'Shader: ${2%.glsl}'; neofetch 2>/dev/null || fastfetch 2>/dev/null || echo 'par-term shader demo'" ]]
 [[ "$2" == spotlight.glsl || "$2" == keypress_ring_fullcontent.glsl ]]
 [[ -f "$HOME/.config/par-term/shaders/$2" && -f "$HOME/.config/par-term/shaders/textures/demo.png" ]]
+# The gallery font must be in the capture home, in the directory the app
+# searches on this platform, and nothing else may be.
+case "$(uname)" in
+    Darwin) capture_fonts="$HOME/Library/Fonts" ;;
+    *) capture_fonts="$HOME/.local/share/fonts" ;;
+esac
+[[ -f "$capture_fonts/JetBrainsMono-Regular.ttf" && -f "$capture_fonts/JetBrainsMono-Bold.ttf" && -f "$capture_fonts/JetBrainsMono-Italic.ttf" ]]
+cmp "$capture_fonts/JetBrainsMono-Regular.ttf" "$root/user-home/Library/Fonts/JetBrainsMono-Regular.ttf"
+[[ "$(ls -A "$capture_fonts")" == "$(printf 'JetBrainsMono-Bold.ttf\nJetBrainsMono-Italic.ttf\nJetBrainsMono-Regular.ttf')" ]]
+grep -q '^font_family: JetBrains Mono$' "$XDG_CONFIG_HOME/par-term/config.yaml"
+grep -q '^font_size: 13.0$' "$XDG_CONFIG_HOME/par-term/config.yaml"
 printf '%s\n' "$2" >> "$root/captures"
 printf '%s\n' "$HOME" "$TMPDIR" "$XDG_CONFIG_HOME" > "$root/capture-dirs"
 printf 'capture log\n' > "$TMPDIR/par_term_debug.log"
@@ -66,6 +85,18 @@ while IFS= read -r dir; do
 done < "$SCRATCH/capture-dirs"
 [[ $(< "$USER_HOME/config.yaml") == 'user config' ]]
 [[ $(< "$USER_TMP/par_term_debug.log") == 'user log' ]]
+[[ $(< "$USER_HOME/Library/Fonts/JetBrainsMono-Regular.ttf") == 'regular' ]]
+
+# Without the gallery font the generator must stop before opening a window
+# or creating anything. Two separate tests, so that a failure names which
+# expectation broke.
+if GALLERY_FONT_DIRS="$SCRATCH/no-such-fonts" bash "$GENERATOR" --binary "$APP" "$SCRATCH/fontless-output" > "$SCRATCH/run.log" 2>&1; then
+    printf 'The generator ran without the gallery font.\n' >&2
+    exit 1
+fi
+grep -q 'No JetBrains Mono font found' "$SCRATCH/run.log"
+[[ ! -e "$SCRATCH/fontless-output" ]]
+[[ $(wc -l < "$SCRATCH/captures") -eq 2 ]]
 
 run --binary "$APP" "$OUTPUT"
 [[ $(wc -l < "$SCRATCH/captures") -eq 2 ]]

@@ -79,6 +79,21 @@ if [[ "$SHADER_COUNT" -eq 0 ]]; then
     exit 1
 fi
 
+# The capture home also hides the user's fonts. The app then falls back to
+# its embedded font with nothing but a debug-log line to show for it, and
+# the line height changes: 36 rows are 540 px in the embedded font against
+# 612 in JetBrains Mono. Stop here, before anything is created, when the
+# gallery font is not installed rather than capture in another font.
+GALLERY_FONT_DIRS="${GALLERY_FONT_DIRS:-$HOME/Library/Fonts:$HOME/.local/share/fonts:$HOME/.fonts:/Library/Fonts:/usr/share/fonts}"
+GALLERY_FONTS="$(printf '%s\n' "$GALLERY_FONT_DIRS" | tr ':' '\n' | while IFS= read -r dir; do
+    ls -- "$dir"/JetBrainsMono-*.ttf 2>/dev/null
+done | sort -u)"
+if [[ -z "$GALLERY_FONTS" ]]; then
+    printf 'No JetBrains Mono font found (no JetBrainsMono-*.ttf in %s).\n' "$GALLERY_FONT_DIRS" >&2
+    printf 'The gallery is captured in JetBrains Mono, whose line height sets the image height. Install it, or set GALLERY_FONT_DIRS to the directories that hold it.\n' >&2
+    exit 1
+fi
+
 mkdir -p -- "$OUTPUT_DIR"
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf -- "$SCRATCH"' EXIT
@@ -92,6 +107,17 @@ cp "$SCRIPT_DIR/shader_gallery_config.yaml" "$CAPTURE_CONFIG/par-term/config.yam
 # The app resolves shaders under HOME, independent of XDG_CONFIG_HOME. Use
 # basenames so shader_configs keys still match and relative textures resolve.
 cp -R "$SHADERS_DIR" "$CAPTURE_CONFIG/par-term/shaders"
+# Carry the gallery font into the capture home (see GALLERY_FONTS above).
+if [[ "$(uname)" == Darwin ]]; then
+    CAPTURE_FONT_DIR="$CAPTURE_HOME/Library/Fonts"
+else
+    CAPTURE_FONT_DIR="$CAPTURE_HOME/.local/share/fonts"
+fi
+mkdir -p "$CAPTURE_FONT_DIR"
+while IFS= read -r font; do
+    [[ -e "$CAPTURE_FONT_DIR/${font##*/}" ]] && continue
+    cp -- "$font" "$CAPTURE_FONT_DIR/"
+done <<< "$GALLERY_FONTS"
 
 echo "Found $SHADER_COUNT background shaders"
 echo "Output directory: $OUTPUT_DIR"

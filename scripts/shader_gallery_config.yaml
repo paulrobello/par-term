@@ -1,6 +1,11 @@
 # Gallery-only settings from 607e0848. Never install this as a user config.
 cols: 162
 rows: 36
+# The gallery font. Its line height sets the image height: 36 rows are 612 px
+# here against 540 in the app's embedded font, so without these two keys a
+# capture falls back to the embedded font and comes out 72 px shorter.
+font_family: JetBrains Mono
+font_size: 13.0
 unfocused_cursor_style: same
 custom_shell: /bin/sh
 login_shell: false
