@@ -9,17 +9,37 @@
 use super::TerminalManager;
 
 impl TerminalManager {
-    /// Enable cell-border storage and advertise the full feature list.
+    /// Enable or disable cell-border storage and capability advertisement.
     ///
-    /// Drawing support landed first (the terminal must never advertise what
-    /// it cannot draw); the store, pen and feature list are enabled
-    /// unconditionally here and the user-facing setting arrives with the
-    /// settings card. The geometry engine draws everything the list names.
-    pub(crate) fn enable_cell_borders(term: &mut par_term_emu_core_rust::terminal::Terminal) {
-        term.set_cell_borders(true);
-        term.set_cell_border_features(Some(
-            par_term_emu_core_rust::cell_borders::CellBorderFeatures::ALL,
-        ));
+    /// When enabled the terminal parses `DCS 1 + b`, stores border ids in
+    /// cells, and answers the capability query with the full feature list —
+    /// the geometry engine the renderer drives draws everything the list
+    /// names, except `outside = default-background`, which stays the viewport
+    /// fill's job (the painted result is the default background either way).
+    /// When disabled no capability reply is sent, and borders already stored
+    /// in cells stop being drawn but stay in the grid.
+    ///
+    /// Driven by `panes.cell_borders` at terminal creation and on config
+    /// change; a bare [`TerminalManager`](super::TerminalManager) starts with
+    /// the core's default, which is off.
+    pub fn set_cell_borders_enabled(&self, on: bool) {
+        let pty = self.pty_session.lock();
+        let terminal = pty.terminal();
+        let mut term = terminal.write();
+        term.set_cell_borders(on);
+        term.set_cell_border_features(
+            on.then_some(par_term_emu_core_rust::cell_borders::CellBorderFeatures::ALL),
+        );
+    }
+
+    /// Whether the terminal currently parses, stores and answers the
+    /// cell-border capability query. The read side of
+    /// [`Self::set_cell_borders_enabled`].
+    pub fn cell_borders_enabled(&self) -> bool {
+        let pty = self.pty_session.lock();
+        let terminal = pty.terminal();
+        let term = terminal.read();
+        term.cell_border_features().is_some()
     }
 
     /// The cached snapshot of this terminal's border set table, or `None`

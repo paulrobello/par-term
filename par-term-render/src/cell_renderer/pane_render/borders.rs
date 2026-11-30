@@ -204,8 +204,10 @@ pub(super) fn emit_pane_borders(
         if r < 0 || c < 0 || r as usize >= rows || c as usize >= cols {
             return None;
         }
-        let id = cells[r as usize * cols + c as usize].border_id;
-        (id != 0).then(|| store.get(id))
+        cells
+            .get(r as usize * cols + c as usize)
+            .map(|cell| cell.border_id)
+            .and_then(|id| (id != 0).then(|| store.get(id)))
     };
 
     for row in 0..rows {
@@ -228,9 +230,6 @@ pub(super) fn emit_pane_borders(
             let cell_x = (content_x + col as f32 * cell_width).round() as i32;
             let cell_y = (content_y + row as f32 * cell_height).round() as i32;
 
-            fill.clear();
-            below.clear();
-            above.clear();
             border_geometry(
                 &mut |rect: BorderRect| {
                     let staged = |rect: BorderRect, color: [f32; 3]| StagedQuad {
@@ -518,5 +517,129 @@ mod tests {
             resolve_border_color(BorderColor::Palette(1), &t),
             t.named[1]
         );
+    }
+
+    /// A one-stroke set, interned in a fresh store; the id the emitter reads.
+    fn stroked_set_id(store: &mut BorderStore) -> u32 {
+        let stroke = BorderStroke {
+            width: 64,
+            color: BorderColor::Palette(1),
+            centered: false,
+            above: false,
+            priority: 0,
+            style: BorderStyle::Solid,
+        };
+        let mut set = BorderSet::EMPTY;
+        set.set_stroke(BorderSegments::TOP, stroke);
+        store.intern(set).expect("intern a border set")
+    }
+
+    /// Run the emitter over `cells` (a 4×4 grid, slots 5..100 bg / 7..100
+    /// text) and return the two returned cursors and the three staged-list
+    /// lengths.
+    fn emitter_for(cells: Vec<Cell>) -> (usize, usize, usize, usize, usize) {
+        let mut bg = vec![BackgroundInstance::BLANK; 128];
+        let mut text = vec![
+            TextInstance {
+                position: [0.0; 2],
+                size: [0.0; 2],
+                tex_offset: [0.0; 2],
+                tex_size: [0.0; 2],
+                color: [0.0; 4],
+                is_colored: 0,
+            };
+            128
+        ];
+        let mut targets = BorderEmitTargets {
+            bg_instances: &mut bg,
+            text_instances: &mut text,
+            width_px: 800.0,
+            height_px: 600.0,
+            tex_offset: [0.5, 0.5],
+            tex_size: [1.0 / 2048.0; 2],
+        };
+        let theme = BorderThemeColors {
+            foreground: [1.0; 3],
+            named: [[0.5; 3]; 16],
+        };
+        let mut store = BorderStore::new();
+        let _id = stroked_set_id(&mut store);
+        let store = Arc::new(store);
+        let (bg_index, text_index, fill, below, above) = emit_pane_borders(
+            &mut targets,
+            PaneBorderParams {
+                cells: &cells,
+                cols: 4,
+                rows: 4,
+                border_sets: Some(&store),
+                theme: &theme,
+                content_x: 3.0,
+                content_y: 4.0,
+                cell_width: 10.0,
+                cell_height: 20.0,
+                bg_alpha: 1.0,
+                text_alpha: 1.0,
+                bg_index: 5,
+                bg_end: 100,
+                text_index: 7,
+                text_end: 100,
+            },
+        );
+        (bg_index, text_index, fill.len(), below.len(), above.len())
+    }
+
+    /// The emitter stages every bordered cell's quads, not just the last
+    /// bordered cell's: the staged lists must accumulate across the whole
+    /// pane. This pins the fix for the per-cell clears that survived only the
+    /// final cell before the write-back.
+    #[test]
+    fn every_bordered_cell_stages_its_quads() {
+        // Per-cell counts at each position the combined run places a bordered
+        // cell, so the combined assertion is sum-of-parts, not a fixed 3x.
+        let mut per_position: [usize; 3] = [0; 3];
+        for (slot, idx) in [0usize, 5, 10].into_iter().enumerate() {
+            let mut cells = vec![Cell::default(); 16];
+            cells[idx].border_id = 1;
+            let (_bg, _t, _f, below, _a) = emitter_for(cells);
+            per_position[slot] = below;
+        }
+        let mut one = vec![Cell::default(); 16];
+        one[0].border_id = 1;
+        let (bg_idx, _text_idx, fill_one, below_one, _above_one) = emitter_for(one);
+        assert!(
+            fill_one == 0 && below_one == per_position[0],
+            "one TOP stroke below text"
+        );
+
+        let mut three = vec![Cell::default(); 16];
+        three[0].border_id = 1;
+        three[5].border_id = 1;
+        three[10].border_id = 1;
+        let (bg_idx3, _text_idx3, _fill_three, below_three, _above_three) = emitter_for(three);
+        let expected: usize = per_position.iter().sum();
+        assert_eq!(
+            below_three, expected,
+            "per-position singles: {per_position:?}; got {below_three}, want {expected}"
+        );
+        assert_eq!(
+            bg_idx3,
+            bg_idx + (below_three - below_one),
+            "bg cursor: {bg_idx} single, {bg_idx3} triple, staged {below_one}/{below_three}"
+        );
+        assert!(
+            below_three > below_one,
+            "three cells must stage strictly more than one"
+        );
+    }
+
+    /// A short cell slice must not panic the neighbor probes: the main loop
+    /// bounds-checks with `.get()`, and the neighbor closure must too, or a
+    /// right/below probe past the slice end panics.
+    #[test]
+    fn a_short_cell_slice_does_not_panic_the_neighbor_probes() {
+        let mut short = vec![Cell::default(); 5];
+        short[4].border_id = 1;
+        let (_bg_idx, _text_idx, _fill, below, _above) = emitter_for(short);
+        assert!(below > 0, "the bordered cell at index 4 still stages");
     }
 }

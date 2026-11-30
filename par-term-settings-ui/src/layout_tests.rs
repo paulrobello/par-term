@@ -300,6 +300,12 @@ const NEW_SECTIONS: &[(&str, SettingsTab, &str)] = &[
     ("sessions_par_mux", SettingsTab::Sessions, "par-mux"),
     // Leader key controls (card 01a0f612a670).
     ("input_leader", SettingsTab::Keys, "Leader Key"),
+    // Cell borders toggle (draft DCS 1 + b protocol).
+    (
+        "terminal_cell_borders",
+        SettingsTab::Advanced,
+        "Terminal Emulation",
+    ),
 ];
 
 fn page_title(tab: SettingsTab, page: usize) -> &'static str {

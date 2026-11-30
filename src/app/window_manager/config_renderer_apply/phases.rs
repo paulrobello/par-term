@@ -373,6 +373,16 @@ pub(super) fn apply_terminal_settings(
         let on = config.unicode.codepoint_emoji_widths;
         for_each_terminal(window_state, |term| term.set_codepoint_widths(on));
     }
+
+    // Toggle cell-border parsing, storage and capability advertisement live
+    // across all tabs and split panes. Borders already in cells stop being
+    // drawn (the pane gather passes no border table while off) but stay in
+    // the grid.
+    if changes.cell_borders {
+        let on = config.panes.cell_borders;
+        for_each_terminal(window_state, |term| term.set_cell_borders_enabled(on));
+        window_state.focus_state.needs_redraw = true;
+    }
 }
 
 /// Run `set` on every tab's terminal and on each pane that owns its own. A
@@ -460,6 +470,81 @@ mod tests {
             compact(&wm),
             !before,
             "a config reload must move running terminals to the new setting"
+        );
+    }
+
+    /// The cell-border toggle reaches running terminals on a config reload:
+    /// off stops the capability reply; on restores it.
+    #[test]
+    fn cell_borders_follow_a_config_reload() {
+        use crate::app::window_manager::WindowManager;
+        use crate::app::window_state::WindowState;
+        use crate::app::window_state::config_updates::ConfigChanges;
+        use crate::cli::RuntimeOptions;
+        use crate::tab::Tab;
+        use winit::window::WindowId;
+
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime"),
+        );
+        // The window starts from a config with the setting off, so the first
+        // reload below is a real on-transition (the default config already
+        // has it on).
+        let mut base = Config::default();
+        base.panes.cell_borders = false;
+        let mut wm = WindowManager::new(
+            base.clone(),
+            Arc::clone(&runtime),
+            RuntimeOptions::default(),
+        );
+        let mut window = WindowState::new(base, runtime);
+        window.tab_manager.push_tab_for_test(Tab::new_stub(1, 1));
+        wm.windows.insert(WindowId::from(1u64), window);
+
+        let enabled = |wm: &WindowManager| {
+            wm.windows[&WindowId::from(1u64)].tab_manager.tabs()[0]
+                .terminal
+                .try_read()
+                .expect("terminal lock")
+                .cell_borders_enabled()
+        };
+        // A stub tab's terminal skips configure_terminal_from_config, so it
+        // starts at the core default (off); the reload must drive it on, then
+        // back off.
+        assert!(!enabled(&wm), "the stub starts at the core default (off)");
+
+        let on = Config {
+            panes: par_term_config::config::PaneConfig {
+                cell_borders: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let window_id = WindowId::from(1u64);
+        let changes = ConfigChanges::detect(&wm.windows[&window_id].config.load(), &on);
+        assert!(changes.cell_borders, "the reload must be detected");
+        wm.apply_config_to_windows(&on);
+        assert!(
+            enabled(&wm),
+            "a config reload with cell_borders on must answer the capability query"
+        );
+
+        let off = Config {
+            panes: par_term_config::config::PaneConfig {
+                cell_borders: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let changes = ConfigChanges::detect(&wm.windows[&window_id].config.load(), &off);
+        assert!(changes.cell_borders, "the off reload must be detected");
+        wm.apply_config_to_windows(&off);
+        assert!(
+            !enabled(&wm),
+            "a config reload with cell_borders off must stop the capability reply"
         );
     }
 }

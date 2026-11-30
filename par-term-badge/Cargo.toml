@@ -12,7 +12,7 @@ categories = ["gui"]
 
 [dependencies]
 # Configuration types (Config) and the Profile type
-par-term-config = { path = "../par-term-config", version = "0.21.0" }
+par-term-config = { path = "../par-term-config", version = "0.22.0" }
 
 # Immediate-mode GUI used only by render_badge
 egui.workspace = true

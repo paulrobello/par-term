@@ -176,8 +176,11 @@ The 3-phase draw ordering (`emit_three_phase_draw_calls`) ensures cursor overlay
 
 1. **Phase 1**: Cell backgrounds (up to cursor_overlay_start)
 2. **Phase 1b**: Separator/gutter overlays (if present)
-3. **Phase 2**: Text glyphs (all text instances)
-4. **Phase 3**: Cursor overlays (beam/underline bars, hollow outlines)
+3. **Phase 1c**: Cell-border outside fills ([CELL_BORDERS.md](../features/CELL_BORDERS.md))
+4. **Phase 1d**: Cell-border strokes below text
+5. **Phase 2**: Text glyphs (all text instances)
+6. **Phase 2b**: Cell-border strokes above text (solid-pixel text quads)
+7. **Phase 3**: Cursor overlays (beam/underline bars, hollow outlines)
 
 ## Transparency and Alpha Compositing
 

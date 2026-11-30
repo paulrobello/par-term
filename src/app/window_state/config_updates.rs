@@ -74,6 +74,9 @@ pub(crate) struct ConfigChanges {
     pub xterm_resize_reflow: bool,
     pub compact_scrollback: bool,
 
+    // Cell borders (draft `DCS 1 + b` protocol drawing and negotiation)
+    pub cell_borders: bool,
+
     // Background (mode, image, and solid color)
     pub bg_mode: bool,
     pub bg_color: bool,
@@ -241,6 +244,8 @@ impl ConfigChanges {
                 != old.scrollback.xterm_resize_reflow,
             compact_scrollback: new.scrollback.compact_scrollback
                 != old.scrollback.compact_scrollback,
+
+            cell_borders: new.panes.cell_borders != old.panes.cell_borders,
 
             bg_mode: new.image.background_mode != old.image.background_mode,
             bg_color: new.image.background_color != old.image.background_color,

@@ -120,6 +120,14 @@ pub struct PaneConfig {
     /// (equalize the tab) (UX.md PN7)
     #[serde(default)]
     pub split_balance: SplitBalance,
+
+    /// Draw the draft cell-border protocol (`DCS 1 + b`) that apps use to
+    /// draw styled lines across cell edges, and answer its capability query.
+    /// Apps detect support before using the protocol and fall back otherwise,
+    /// so turning this off simply removes the lines. Borders already stored
+    /// in cells stop being drawn but stay in the grid.
+    #[serde(default = "crate::defaults::bool_true")]
+    pub cell_borders: bool,
 }
 
 impl Default for PaneConfig {
@@ -150,6 +158,7 @@ impl Default for PaneConfig {
             pane_focus_width: crate::defaults::pane_focus_width(),
             split_inherits_profile: crate::defaults::bool_true(),
             split_balance: SplitBalance::default(),
+            cell_borders: crate::defaults::bool_true(),
         }
     }
 }

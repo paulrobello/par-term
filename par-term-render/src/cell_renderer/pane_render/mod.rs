@@ -83,7 +83,8 @@ pub struct PaneRenderViewParams<'a> {
     /// See `PaneBuildInputs::overlay_applied`.
     pub overlay_applied: bool,
     /// The pane's border set table (resolves `Cell::border_id`), or `None`
-    /// when its snapshot was unavailable this frame: borders are skipped.
+    /// when the setting is off or its snapshot was unavailable this frame:
+    /// borders are skipped.
     pub border_sets: Option<&'a std::sync::Arc<par_term_emu_core_rust::cell_borders::BorderStore>>,
     /// The active theme; border colors resolve against it at build time.
     pub theme: &'a par_term_config::Theme,
@@ -102,8 +103,8 @@ pub(super) struct PaneInstanceBuildParams<'a> {
     pub separator_marks: &'a [SeparatorMark],
     pub slot_capacity: (usize, usize),
     /// The pane's border set table (resolves `Cell::border_id`), or `None`
-    /// when its snapshot was unavailable this frame: borders are skipped and
-    /// the build carries empty border ranges.
+    /// when the setting is off or its snapshot was unavailable this frame:
+    /// borders are skipped and the build carries empty border ranges.
     pub border_sets: Option<&'a std::sync::Arc<par_term_emu_core_rust::cell_borders::BorderStore>>,
     /// Theme-resolved border colors for this frame.
     pub border_theme: &'a borders::BorderThemeColors,
@@ -287,6 +288,7 @@ impl CellRenderer {
             surface_height: self.config.height,
             emitter: EmitterDigest::capture(self),
             border_theme: *border_theme,
+            border_store_present: border_sets.is_some(),
             background_color: [
                 self.background_color[0],
                 self.background_color[1],
@@ -437,6 +439,9 @@ impl CellRenderer {
         // Emitted after the overlays physically, drawn in protocol order via
         // the ranges. See borders.rs for the layer split and overflow policy.
         let overlay_end = bg_index;
+        // Above-text border strokes write after every glyph quad; the text
+        // phase range must stop before them so they are not drawn twice.
+        let border_above_start = text_index;
         let (bg_index, text_index, border_fill, border_below, border_above) = {
             let solid = self.atlas.solid_pixel_offset;
             let mut targets = borders::BorderEmitTargets {
@@ -536,7 +541,7 @@ impl CellRenderer {
             cursor_overlays: cursor_overlay_start..overlay_end,
             border_fill,
             border_below,
-            text: text_base..text_index,
+            text: text_base..border_above_start,
             border_above,
         };
         // A rollover while emitting this pane may have replaced earlier glyphs.

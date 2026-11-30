@@ -446,6 +446,10 @@ const ADVANCED: &[PageDef] = &[
                 "terminal_behavior",
                 crate::terminal_tab::behavior::show_scrollback_section,
             ),
+            s(
+                "terminal_cell_borders",
+                crate::terminal_tab::behavior::show_cell_borders_section,
+            ),
             s("terminal_unicode", unicode::show_unicode_section),
             s("notifications_anti_idle", anti_idle::show_anti_idle_section),
         ],

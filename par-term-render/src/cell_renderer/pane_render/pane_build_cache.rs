@@ -49,6 +49,11 @@ pub(crate) struct PaneBuildInputs<'a> {
     /// a theme change rebuilds even when the cell buffer identity has not
     /// moved.
     pub border_theme: super::borders::BorderThemeColors,
+    /// Whether a border store snapshot was handed to the build this frame
+    /// (`None` when the setting is off or the snapshot was unavailable): the
+    /// emitter's whole output collapses to empty ranges without one, so a
+    /// flip must rebuild rather than reuse the border-bearing ranges.
+    pub border_store_present: bool,
 }
 
 /// Content signature of one pane's instance build (ARC-003).
@@ -82,6 +87,7 @@ pub(crate) struct PaneBuildSignature {
     surface_height: u32,
     emitter: EmitterDigest,
     border_theme: super::borders::BorderThemeColors,
+    border_store_present: bool,
 }
 
 impl PaneBuildSignature {
@@ -114,6 +120,7 @@ impl PaneBuildSignature {
             && self.surface_height == i.surface_height
             && self.emitter == i.emitter
             && self.border_theme == i.border_theme
+            && self.border_store_present == i.border_store_present
             && !i.overlay_applied
     }
 
@@ -145,6 +152,7 @@ impl PaneBuildSignature {
             surface_height: i.surface_height,
             emitter: i.emitter,
             border_theme: i.border_theme,
+            border_store_present: i.border_store_present,
         }
     }
 }
@@ -342,6 +350,7 @@ mod tests {
                 foreground: [0.9, 0.9, 0.9],
                 named: [[0.2; 3]; 16],
             },
+            border_store_present: true,
         }
     }
 
@@ -515,6 +524,10 @@ mod tests {
             (
                 "border_theme",
                 Box::new(|i: &mut PaneBuildInputs<'_>| i.border_theme.foreground = [0.1, 0.1, 0.1]),
+            ),
+            (
+                "border_store_present",
+                Box::new(|i: &mut PaneBuildInputs<'_>| i.border_store_present = false),
             ),
         ];
 

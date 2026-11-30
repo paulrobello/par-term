@@ -86,6 +86,40 @@ pub(crate) fn show_scrollback_section(
     );
 }
 
+/// Advanced › Terminal Emulation: the draft cell-border protocol toggle.
+pub(crate) fn show_cell_borders_section(
+    ui: &mut egui::Ui,
+    settings: &mut SettingsUI,
+    changes_this_frame: &mut bool,
+    collapsed: &mut HashSet<String>,
+) {
+    keyword_section(
+        ui,
+        "Cell Borders",
+        "terminal_cell_borders",
+        &["box drawing", "table lines", "TUI frames"],
+        true,
+        collapsed,
+        |ui| {
+            if ui
+                .checkbox(&mut settings.config.panes.cell_borders, "Draw cell borders")
+                .search_tag(&["cell_borders"])
+                .on_hover_text(
+                    "Draw the styled lines apps request with the draft cell-border \
+                     protocol (DCS 1 + b). Apps detect support first and fall back \
+                     to plain text, so turning this off just removes the lines.\n\
+                     Applies live; borders already requested stay in the grid but \
+                     stop being drawn.",
+                )
+                .changed()
+            {
+                settings.has_changes = true;
+                *changes_this_frame = true;
+            }
+        },
+    );
+}
+
 /// General › Closing & Quitting (UX.md SX2): quit and close confirmation,
 /// jobs to ignore, what happens when the shell exits, and reopen closed
 /// tab.

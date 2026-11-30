@@ -143,7 +143,10 @@ impl TerminalManager {
         // flip and opt back in at creation, the same embedder adaptation the
         // core's own mux documents for its pane spawn.
         pty_session.with_terminal_mut(|t| t.set_accept_osc7(true));
-        pty_session.with_terminal_mut(TerminalManager::enable_cell_borders);
+        // Cell borders stay at the core default (off) here: the app configures
+        // them from `panes.cell_borders` in configure_terminal_from_config, so
+        // a terminal created while the setting is off never advertises the
+        // protocol. Non-app consumers keep the library default.
         let pty_session = Arc::new(Mutex::new(pty_session));
 
         Ok(Self {

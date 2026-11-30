@@ -86,6 +86,10 @@ struct PaneStyle {
     title_position: PaneTitlePosition,
     title_text_color: [f32; 3],
     title_bg_color: [f32; 3],
+    /// Draft cell-border protocol drawing is enabled: panes gather their
+    /// border-table snapshot only while it is, so a disabled pane never
+    /// resolves `Cell::border_id` at render time.
+    cell_borders: bool,
 }
 
 /// A pane's grid and where it sits inside the pane.
@@ -174,6 +178,7 @@ pub(super) fn gather_panes(input: PaneGatherInput<'_>) -> Option<PaneGatherOutpu
             show_titles: config.panes.show_pane_titles,
             title_height: config.panes.pane_title_height * sizing.scale_factor,
             title_position: config.panes.pane_title_position,
+            cell_borders: config.panes.cell_borders,
             title_text_color: color_u8_to_f32(config.panes.pane_title_color),
             title_bg_color: color_u8_to_f32(config.panes.pane_title_bg_color),
         },
@@ -385,12 +390,15 @@ fn gather_pane(ctx: &PaneGatherContext<'_>, pane: &mut Pane, out: &mut PaneGathe
         graphics,
         virtual_placements,
         overlay_applied: false,
-        border_sets: pane
-            .terminal
-            .try_read()
-            .ok()
-            .as_ref()
-            .and_then(|tm| tm.border_store_snapshot()),
+        border_sets: if ctx.style.cell_borders {
+            pane.terminal
+                .try_read()
+                .ok()
+                .as_ref()
+                .and_then(|tm| tm.border_store_snapshot())
+        } else {
+            None
+        },
     });
 }
 

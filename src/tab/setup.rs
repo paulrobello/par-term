@@ -41,6 +41,10 @@ pub(crate) fn configure_terminal_from_config(terminal: &mut TerminalManager, con
 
     terminal.set_compact_scrollback(config.scrollback.compact_scrollback);
 
+    // Cell borders (draft `DCS 1 + b` protocol): enabled by default, toggle in
+    // Advanced › Terminal Emulation. Off stops the capability reply entirely.
+    terminal.set_cell_borders_enabled(config.panes.cell_borders);
+
     // Opt-in per-code-point emoji widths (default: cluster mode)
     if config.unicode.codepoint_emoji_widths {
         terminal.set_codepoint_widths(true);

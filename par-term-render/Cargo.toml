@@ -1,6 +1,6 @@
 [package]
 name = "par-term-render"
-version = "0.14.0"
+version = "0.15.0"
 edition.workspace = true
 rust-version.workspace = true
 description = "GPU-accelerated rendering engine for par-term terminal emulator"
@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 # Workspace crates
-par-term-config = { path = "../par-term-config", version = "0.21.0" }
+par-term-config = { path = "../par-term-config", version = "0.22.0" }
 par-term-fonts = { path = "../par-term-fonts", version = "0.4.0" }
 
 # Terminal emulator core (for CursorStyle type)

@@ -12,7 +12,7 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 # Configuration types (ScriptConfig)
-par-term-config = { path = "../par-term-config", version = "0.21.0" }
+par-term-config = { path = "../par-term-config", version = "0.22.0" }
 
 # Typed error enum
 thiserror.workspace = true

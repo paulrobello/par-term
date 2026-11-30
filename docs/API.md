@@ -110,7 +110,7 @@ Configuration loading, saving, and type definitions for the terminal emulator. T
 |------|-------------|
 | `CursorStyle` | Cursor shape: `Block`, `Beam`, or `Underline`. |
 | `UnfocusedCursorStyle` | Cursor style when the window does not have focus. |
-| `Cell` | A single terminal grid cell with character, colors, and attribute flags. |
+| `Cell` | A single terminal grid cell with character, colors, and attribute flags. `border_id` is the cell's entry in the terminal's border-set table (`0` = none); the frontend resolves it through the core's geometry engine to draw the draft cell-border protocol ([CELL_BORDERS.md](features/CELL_BORDERS.md)). |
 | `LinkUnderlineStyle` | How hyperlinks are underlined: `Solid` or `Stipple`. YAML: `solid`, `stipple`. |
 | `LogLevel` | Application log level. |
 | `SemanticHistoryEditorMode` | How semantic history opens files. |

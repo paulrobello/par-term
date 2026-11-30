@@ -704,6 +704,10 @@ No `config.yaml` keys. Actions and display only.
 - Reflow like xterm.js on resize — `xterm_resize_reflow`
 - Store short lines without trailing blanks — `compact_scrollback`
 
+#### Cell Borders
+
+- Draw cell borders — `cell_borders`
+
 #### Unicode
 
 - Unicode version: — `unicode_version`
