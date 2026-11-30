@@ -290,7 +290,7 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     float gap_size = float(BLOCK_GAP) * XYCELL_SIZE;
 
     vec3 ro = vec3(gap_size/2., gap_size/2., 0.);
-    vec3 rd = vec3(uv.x, 2.0, 1.0 - uv.y);  // world +z points down the screen
+    vec3 rd = vec3(uv.x, 2.0, uv.y);  // world +z points up the screen: strips fall as their z_shift drops with time
 
     float tq = fract(time / (level2_size*4.) * walkSpeed);  //the whole cycle time counter
     float t8 = fract(tq*4.);  //time counter while walking on one of the four big sides
