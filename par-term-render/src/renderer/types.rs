@@ -85,6 +85,12 @@ pub struct PaneRenderInfo<'a> {
     /// identity never moves, so the pane build cache cannot prove its content
     /// from buffer identity and the pane rebuilds every frame it carries.
     pub overlay_applied: bool,
+    /// The pane's border set table (resolves `Cell::border_id`), or `None`
+    /// when its snapshot was unavailable this frame: borders are skipped and
+    /// the build carries empty border ranges.
+    pub border_sets: Option<&'a std::sync::Arc<par_term_emu_core_rust::cell_borders::BorderStore>>,
+    /// The active theme; border colors resolve against it at build time.
+    pub theme: &'a par_term_config::Theme,
 }
 
 /// Information needed to render a pane divider

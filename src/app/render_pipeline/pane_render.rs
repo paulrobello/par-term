@@ -46,6 +46,12 @@ pub(super) struct PaneRenderData {
     /// buffer. The scratch's identity never moves across frames, so the pane
     /// build cache cannot prove its content and the pane always rebuilds.
     pub(super) overlay_applied: bool,
+    /// The pane's border set table snapshot (resolves `Cell::border_id`), or
+    /// `None` when the pane's terminal lock was contended this frame: borders
+    /// are skipped. The store is append-only, so a stale snapshot still
+    /// resolves every id older than itself.
+    pub(super) border_sets:
+        Option<std::sync::Arc<par_term_emu_core_rust::cell_borders::BorderStore>>,
 }
 
 /// Width reservations for `gather_pane_render_data`.
@@ -215,6 +221,9 @@ pub(super) fn with_pane_capture_params<R>(
         hovered_divider_index,
         show_scrollbar,
     } = input;
+    // Border colors resolve against the active theme at pane-build time; the
+    // theme rides the capture params so a theme switch rebuilds border quads.
+    let theme = config.load_theme();
     let pane_render_infos: Vec<PaneRenderInfo<'_>> = pane_data
         .iter_mut()
         .map(|pane| PaneRenderInfo {
@@ -231,6 +240,8 @@ pub(super) fn with_pane_capture_params<R>(
             graphics: &pane.graphics,
             virtual_placements: &pane.virtual_placements,
             overlay_applied: pane.overlay_applied,
+            border_sets: pane.border_sets.as_ref(),
+            theme: &theme,
         })
         .collect();
 
@@ -261,6 +272,7 @@ pub(super) fn with_pane_capture_params<R>(
             pane_titles: &pane_titles,
             focused_viewport: focused_viewport.as_ref(),
             divider_settings: &divider_settings,
+            theme: &theme,
         },
     )
 }
@@ -301,6 +313,7 @@ impl crate::app::window_state::WindowState {
                     divider_settings: cap.divider_settings,
                     egui_data,
                     force_egui_opaque: false,
+                    theme: cap.theme,
                 })
             },
         )

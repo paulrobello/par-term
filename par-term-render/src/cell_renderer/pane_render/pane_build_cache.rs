@@ -45,6 +45,10 @@ pub(crate) struct PaneBuildInputs<'a> {
     /// every frame: its identity never moves, so buffer identity alone cannot
     /// prove the content, and such panes are always rebuilt.
     pub overlay_applied: bool,
+    /// Theme-resolved border colors: border quads read the theme directly, so
+    /// a theme change rebuilds even when the cell buffer identity has not
+    /// moved.
+    pub border_theme: super::borders::BorderThemeColors,
 }
 
 /// Content signature of one pane's instance build (ARC-003).
@@ -77,6 +81,7 @@ pub(crate) struct PaneBuildSignature {
     surface_width: u32,
     surface_height: u32,
     emitter: EmitterDigest,
+    border_theme: super::borders::BorderThemeColors,
 }
 
 impl PaneBuildSignature {
@@ -108,6 +113,7 @@ impl PaneBuildSignature {
             && self.surface_width == i.surface_width
             && self.surface_height == i.surface_height
             && self.emitter == i.emitter
+            && self.border_theme == i.border_theme
             && !i.overlay_applied
     }
 
@@ -138,6 +144,7 @@ impl PaneBuildSignature {
             surface_width: i.surface_width,
             surface_height: i.surface_height,
             emitter: i.emitter,
+            border_theme: i.border_theme,
         }
     }
 }
@@ -331,6 +338,10 @@ mod tests {
             surface_height: 600,
             emitter: test_emitter(),
             overlay_applied: false,
+            border_theme: crate::cell_renderer::pane_render::borders::BorderThemeColors {
+                foreground: [0.9, 0.9, 0.9],
+                named: [[0.2; 3]; 16],
+            },
         }
     }
 
@@ -500,6 +511,10 @@ mod tests {
             (
                 "emitter.cursor_color",
                 Box::new(|i: &mut PaneBuildInputs<'_>| i.emitter.cursor_color = [1.0, 0.2, 0.2]),
+            ),
+            (
+                "border_theme",
+                Box::new(|i: &mut PaneBuildInputs<'_>| i.border_theme.foreground = [0.1, 0.1, 0.1]),
             ),
         ];
 

@@ -61,12 +61,13 @@ fn should_populate_terminal_intermediate_texture(
 ///
 /// The capacities are the summed `pane_instance_capacity` of the panes in the
 /// batch; the two flags depend on which target the batch is being drawn to.
-struct PaneBatchSettings {
+struct PaneBatchSettings<'a> {
     bg_capacity: usize,
     text_capacity: usize,
     skip_background_image: bool,
     fill_default_bg_cells: bool,
     background: Option<(wgpu::Color, bool)>,
+    theme: &'a par_term_config::Theme,
 }
 
 /// The pane content of one composited frame.
@@ -83,6 +84,8 @@ pub struct PaneCaptureParams<'a> {
     pub pane_titles: &'a [PaneTitleInfo],
     pub focused_viewport: Option<&'a PaneViewport>,
     pub divider_settings: &'a PaneDividerSettings,
+    /// The active theme; border colors resolve against it at build time.
+    pub theme: &'a par_term_config::Theme,
 }
 
 /// Parameters for [`Renderer::render_split_panes`].
@@ -94,6 +97,8 @@ pub struct SplitPanesRenderParams<'a> {
     pub divider_settings: &'a PaneDividerSettings,
     pub egui_data: Option<(egui::FullOutput, &'a egui::Context)>,
     pub force_egui_opaque: bool,
+    /// The active theme; border colors resolve against it at build time.
+    pub theme: &'a par_term_config::Theme,
 }
 
 impl Renderer {
@@ -161,14 +166,20 @@ impl Renderer {
                     separator_marks: &scratch,
                     pane_background: pane.background.as_ref(),
                     overlay_applied: pane.overlay_applied,
+                    border_sets: pane.border_sets,
+                    theme: settings.theme,
                 },
-                pane_instance_capacity(
-                    pane.grid_size.0,
-                    pane.grid_size.1,
-                    scratch.len(),
-                    cell_width,
-                    stipple,
-                ),
+                {
+                    let bordered = pane.cells.iter().filter(|c| c.border_id != 0).count();
+                    pane_instance_capacity(
+                        pane.grid_size.0,
+                        pane.grid_size.1,
+                        scratch.len(),
+                        cell_width,
+                        stipple,
+                        bordered,
+                    )
+                },
                 Some(pane.cells),
             )?);
         }
@@ -219,6 +230,7 @@ impl Renderer {
             pane_titles,
             focused_viewport,
             divider_settings,
+            theme,
         } = p;
 
         // Free-on-clear (card 01a21eed): release textures the core no longer
@@ -245,12 +257,14 @@ impl Renderer {
                     .iter()
                     .filter(|m| (start..end).contains(&m.line))
                     .count();
+                let bordered = pane.cells.iter().filter(|c| c.border_id != 0).count();
                 let (pane_bg, pane_text) = pane_instance_capacity(
                     pane.grid_size.0,
                     pane.grid_size.1,
                     separators,
                     self.cell_width(),
                     stipple,
+                    bordered,
                 );
                 (bg + pane_bg, text + pane_text)
             });
@@ -346,6 +360,7 @@ impl Renderer {
                     skip_background_image: true, // Shader handles background
                     fill_default_bg_cells: false, // Shader shows through default-bg cells
                     background: None,
+                    theme,
                 },
             )?;
 
@@ -413,6 +428,7 @@ impl Renderer {
                     fill_default_bg_cells: has_background_image,
                     background: (!has_custom_shader)
                         .then_some((clear_color, draw_global_background)),
+                    theme,
                 },
             )?;
 
@@ -556,6 +572,7 @@ impl Renderer {
             divider_settings,
             egui_data,
             force_egui_opaque,
+            theme,
         } = params;
         // ARC-003: the two frame kinds, stated explicitly. A content-dirty
         // frame composites everything. An overlay-only frame — clean cells but
@@ -610,6 +627,7 @@ impl Renderer {
                 pane_titles,
                 focused_viewport,
                 divider_settings,
+                theme,
             },
             &surface_view,
         ) {

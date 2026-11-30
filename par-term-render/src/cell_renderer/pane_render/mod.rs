@@ -37,6 +37,7 @@ use super::{Cell, CellRenderer, PaneViewport};
 use anyhow::Result;
 use par_term_config::SeparatorMark;
 mod block_char_render;
+mod borders;
 mod cursor_overlays;
 mod powerline;
 mod render_to_view;
@@ -47,6 +48,11 @@ mod text_render;
 use cursor_overlays::CursorOverlayParams;
 use row_backgrounds::RowBackgroundParams;
 use text_render::RowTextParams;
+
+/// The documented per-cell quad cap for border rectangles, per buffer. The
+/// engine's own worst case (the golden fixture's widest set) stays under this;
+/// the emitter clamps at the slot end and logs at debug when a set exceeds it.
+pub(crate) use borders::MAX_BORDER_QUADS_PER_CELL;
 
 /// Atlas texture size in pixels. Must match the value used at atlas creation time.
 /// See `PREFERRED_ATLAS_SIZE` in `pipeline.rs` and `atlas_size` on `CellRendererAtlas`.
@@ -76,6 +82,11 @@ pub struct PaneRenderViewParams<'a> {
     pub pane_background: Option<&'a par_term_config::PaneBackground>,
     /// See `PaneBuildInputs::overlay_applied`.
     pub overlay_applied: bool,
+    /// The pane's border set table (resolves `Cell::border_id`), or `None`
+    /// when its snapshot was unavailable this frame: borders are skipped.
+    pub border_sets: Option<&'a std::sync::Arc<par_term_emu_core_rust::cell_borders::BorderStore>>,
+    /// The active theme; border colors resolve against it at build time.
+    pub theme: &'a par_term_config::Theme,
 }
 
 /// Parameters for building GPU instance buffers for a pane.
@@ -90,6 +101,12 @@ pub(super) struct PaneInstanceBuildParams<'a> {
     pub fill_default_bg_cells: bool,
     pub separator_marks: &'a [SeparatorMark],
     pub slot_capacity: (usize, usize),
+    /// The pane's border set table (resolves `Cell::border_id`), or `None`
+    /// when its snapshot was unavailable this frame: borders are skipped and
+    /// the build carries empty border ranges.
+    pub border_sets: Option<&'a std::sync::Arc<par_term_emu_core_rust::cell_borders::BorderStore>>,
+    /// Theme-resolved border colors for this frame.
+    pub border_theme: &'a borders::BorderThemeColors,
     /// True when the frontend rewrote this pane's cells into an overlay
     /// scratch buffer this frame; such panes always rebuild (see
     /// `PaneBuildInputs::overlay_applied`).
@@ -103,8 +120,14 @@ pub(crate) struct PaneInstanceRanges {
     pub bg: std::ops::Range<usize>,
     /// Phase 3 — cursor overlays, which sit directly after `bg`.
     pub cursor_overlays: std::ops::Range<usize>,
+    /// Phase 1c — border outside fills, physically after the overlays.
+    pub border_fill: std::ops::Range<usize>,
+    /// Phase 1d — border strokes below text, physically after the fills.
+    pub border_below: std::ops::Range<usize>,
     /// Phase 2 — glyph and underline quads.
     pub text: std::ops::Range<usize>,
+    /// Phase 2b — border strokes above text, physically after the glyphs.
+    pub border_above: std::ops::Range<usize>,
 }
 
 impl PaneInstanceRanges {
@@ -112,8 +135,8 @@ impl PaneInstanceRanges {
         fn intersects(a: std::ops::Range<usize>, b: std::ops::Range<usize>) -> bool {
             !a.is_empty() && !b.is_empty() && a.start < b.end && b.start < a.end
         }
-        intersects(self.bg.start..self.cursor_overlays.end, bg)
-            || intersects(self.text.clone(), text)
+        intersects(self.bg.start..self.border_below.end, bg)
+            || intersects(self.text.start..self.border_above.end, text)
     }
 }
 
@@ -128,12 +151,20 @@ pub(crate) fn darken_rgb(color: [f32; 4], brightness: f32) -> [f32; 4] {
 }
 
 /// Upper bound on emissions into a pane's slots.
+///
+/// `bordered_cells` is the pane's count of cells carrying a non-zero
+/// `border_id`. Border quads live OUTSIDE the fixed per-cell slot budget: the
+/// slot grows by [`MAX_BORDER_QUADS_PER_CELL`] per bordered cell, per buffer,
+/// and the emitter clamps at the slot end when the engine exceeds the cap
+/// (a `debug!` log marks the truncation), so the budget tests stay byte-exact
+/// and a hostile border set cannot run the buffers away.
 pub(crate) fn pane_instance_capacity(
     cols: usize,
     rows: usize,
     separator_count: usize,
     cell_width: f32,
     stipple: bool,
+    bordered_cells: usize,
 ) -> (usize, usize) {
     use super::block_chars::MAX_BOX_DRAWING_SEGMENTS;
     use super::instance_buffers::{STIPPLE_OFF_PX, STIPPLE_ON_PX};
@@ -144,9 +175,10 @@ pub(crate) fn pane_instance_capacity(
     } else {
         1
     };
+    let border = bordered_cells.min(cells) * MAX_BORDER_QUADS_PER_CELL;
     (
-        1 + cells + separator_count + super::CURSOR_OVERLAY_SLOTS,
-        cells * (MAX_BOX_DRAWING_SEGMENTS + underline_quads),
+        1 + cells + separator_count + super::CURSOR_OVERLAY_SLOTS + border,
+        cells * (MAX_BOX_DRAWING_SEGMENTS + underline_quads) + border,
     )
 }
 
@@ -218,6 +250,8 @@ impl CellRenderer {
             fill_default_bg_cells,
             separator_marks,
             slot_capacity,
+            border_sets,
+            border_theme,
             overlay_applied,
         } = p;
 
@@ -252,6 +286,7 @@ impl CellRenderer {
             surface_width: self.config.width,
             surface_height: self.config.height,
             emitter: EmitterDigest::capture(self),
+            border_theme: *border_theme,
             background_color: [
                 self.background_color[0],
                 self.background_color[1],
@@ -398,6 +433,46 @@ impl CellRenderer {
             );
         }
 
+        // --- Cell borders (phases 1c / 1d / 2b) ---
+        // Emitted after the overlays physically, drawn in protocol order via
+        // the ranges. See borders.rs for the layer split and overflow policy.
+        let overlay_end = bg_index;
+        let (bg_index, text_index, border_fill, border_below, border_above) = {
+            let solid = self.atlas.solid_pixel_offset;
+            let mut targets = borders::BorderEmitTargets {
+                bg_instances: &mut self.bg_instances,
+                text_instances: &mut self.text_instances,
+                width_px: self.config.width as f32,
+                height_px: self.config.height as f32,
+                tex_offset: [solid.0 as f32 / ATLAS_SIZE, solid.1 as f32 / ATLAS_SIZE],
+                tex_size: [1.0 / ATLAS_SIZE; 2],
+            };
+            borders::emit_pane_borders(
+                &mut targets,
+                borders::PaneBorderParams {
+                    cells,
+                    cols,
+                    rows,
+                    border_sets,
+                    theme: border_theme,
+                    content_x,
+                    content_y,
+                    cell_width: self.grid.cell_width,
+                    cell_height: self.grid.cell_height,
+                    bg_alpha: self.window_opacity * opacity_multiplier,
+                    text_alpha: if self.keep_text_opaque {
+                        opacity_multiplier
+                    } else {
+                        self.window_opacity * opacity_multiplier
+                    },
+                    bg_index,
+                    bg_end,
+                    text_index,
+                    text_end,
+                },
+            )
+        };
+
         // Inactive-pane darkening (PN9): one pass over everything this pane
         // emitted — fill, cells, glyphs, block characters, separators —
         // scaling RGB and leaving alpha, so dimmed text stays opaque.
@@ -458,8 +533,11 @@ impl CellRenderer {
 
         let ranges = PaneInstanceRanges {
             bg: bg_base..cursor_overlay_start,
-            cursor_overlays: cursor_overlay_start..bg_index,
+            cursor_overlays: cursor_overlay_start..overlay_end,
+            border_fill,
+            border_below,
             text: text_base..text_index,
+            border_above,
         };
         // A rollover while emitting this pane may have replaced earlier glyphs.
         // Do not retain mixed-atlas ranges for subsequent frames.
@@ -506,7 +584,7 @@ mod tests {
         let stipple_quads = 6;
         for (cols, rows) in [(200usize, 50usize), (400, 120)] {
             let cells = cols * rows;
-            let (bg, text) = super::pane_instance_capacity(cols, rows, 0, 21.0, false);
+            let (bg, text) = super::pane_instance_capacity(cols, rows, 0, 21.0, false, 0);
             assert_eq!(
                 bg,
                 cells + 1 + CURSOR_OVERLAY_SLOTS,
@@ -518,13 +596,26 @@ mod tests {
                 "text budget for {cols}x{rows}"
             );
 
-            let (_, stippled) = super::pane_instance_capacity(cols, rows, 0, 21.0, true);
+            let (_, stippled) = super::pane_instance_capacity(cols, rows, 0, 21.0, true, 0);
             assert_eq!(
                 stippled,
                 cells * (MAX_BOX_DRAWING_SEGMENTS + stipple_quads),
                 "stippled text budget for {cols}x{rows}"
             );
         }
+    }
+
+    /// Border quads live outside the fixed per-cell slot: the slot grows by
+    /// the documented per-cell cap only for cells that carry a border id, and
+    /// the growth is identical in both buffers.
+    #[test]
+    fn slot_budget_grows_by_the_border_cap_only_for_bordered_cells() {
+        let cells = 10usize * 4;
+        let (bg0, text0) = super::pane_instance_capacity(10, 4, 0, 21.0, false, 0);
+        let (bg5, text5) = super::pane_instance_capacity(10, 4, 0, 21.0, false, 5);
+        assert_eq!(bg5 - bg0, 5 * super::MAX_BORDER_QUADS_PER_CELL);
+        assert_eq!(text5 - text0, 5 * super::MAX_BORDER_QUADS_PER_CELL);
+        assert!(bg5 > cells);
     }
 
     /// ARC-025: the budget is linear in the cell count, with only the fixed
@@ -535,8 +626,8 @@ mod tests {
     fn slot_budget_is_linear_in_the_cell_count() {
         let small = 200 * 50;
         let large = 400 * 120;
-        let (small_bg, small_text) = super::pane_instance_capacity(200, 50, 0, 21.0, false);
-        let (large_bg, large_text) = super::pane_instance_capacity(400, 120, 0, 21.0, false);
+        let (small_bg, small_text) = super::pane_instance_capacity(200, 50, 0, 21.0, false, 0);
+        let (large_bg, large_text) = super::pane_instance_capacity(400, 120, 0, 21.0, false, 0);
 
         // Text has no fixed part, so the per-cell cost is the whole budget.
         assert_eq!(small_text % small, 0);
@@ -564,7 +655,7 @@ mod tests {
             .unwrap()
             .segments
             .len();
-        let (bg, text) = super::pane_instance_capacity(1, 1, 5, 21.0, true);
+        let (bg, text) = super::pane_instance_capacity(1, 1, 5, 21.0, true, 1);
         assert!(bg >= 1 + 1 + 5 + super::super::CURSOR_OVERLAY_SLOTS);
         assert!(text >= segments + 6);
     }
@@ -574,13 +665,19 @@ mod tests {
         let slot = super::PaneInstanceRanges {
             bg: 10..13,
             cursor_overlays: 13..15,
+            border_fill: 15..17,
+            border_below: 17..18,
             text: 24..48,
+            border_above: 48..49,
         };
         assert!(!slot.overlaps(0..10, 0..24));
-        assert!(!slot.overlaps(15..16, 48..49));
+        assert!(!slot.overlaps(18..19, 0..24));
         assert!(!slot.overlaps(12..12, 25..25));
         assert!(slot.overlaps(14..15, 0..24));
-        assert!(slot.overlaps(15..16, 47..49));
+        assert!(slot.overlaps(15..16, 0..24));
+        assert!(slot.overlaps(17..18, 0..24));
+        assert!(slot.overlaps(0..10, 47..49));
+        assert!(!slot.overlaps(0..10, 49..50));
     }
 
     /// PN9: darkening scales RGB and never touches alpha, so a dimmed

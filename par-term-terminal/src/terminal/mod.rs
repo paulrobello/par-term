@@ -21,6 +21,7 @@ pub struct BudgetRefusal {
 // Re-export clipboard types for use in other modules
 pub use par_term_emu_core_rust::terminal::{ClipboardEntry, ClipboardSlot};
 
+pub(crate) mod border_store;
 pub mod clipboard;
 pub mod graphics;
 pub mod hyperlinks;
@@ -32,6 +33,7 @@ pub(crate) mod processes;
 pub(crate) mod progress;
 pub mod rendering;
 pub mod scrollback;
+pub(crate) mod shell_integration;
 pub mod shell_lifecycle;
 pub mod snapshot;
 pub mod spawn;
@@ -98,6 +100,13 @@ pub struct TerminalManager {
     /// Whether the core event subscription has been narrowed to budget
     /// refusals. It is set once; the old poll re-set it on every iteration.
     budget_subscription_set: std::sync::atomic::AtomicBool,
+    /// Border set table snapshot for the renderer; see border_store.rs.
+    border_store_cache: Mutex<
+        Option<(
+            u64,
+            std::sync::Arc<par_term_emu_core_rust::cell_borders::BorderStore>,
+        )>,
+    >,
 }
 
 impl TerminalManager {
@@ -134,6 +143,7 @@ impl TerminalManager {
         // flip and opt back in at creation, the same embedder adaptation the
         // core's own mux documents for its pane spawn.
         pty_session.with_terminal_mut(|t| t.set_accept_osc7(true));
+        pty_session.with_terminal_mut(TerminalManager::enable_cell_borders);
         let pty_session = Arc::new(Mutex::new(pty_session));
 
         Ok(Self {
@@ -153,6 +163,7 @@ impl TerminalManager {
             // is never skipped.
             last_notification_poll_generation: std::sync::atomic::AtomicU64::new(u64::MAX),
             budget_subscription_set: std::sync::atomic::AtomicBool::new(false),
+            border_store_cache: Mutex::new(None),
         })
     }
 
@@ -441,62 +452,6 @@ impl TerminalManager {
         let terminal = pty.terminal();
         let term = terminal.write();
         term.export_asciicast_v3(session)
-    }
-
-    /// Get current working directory from shell integration (OSC 7)
-    pub fn shell_integration_cwd(&self) -> Option<String> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let term = terminal.write();
-        term.shell_integration().cwd().map(String::from)
-    }
-
-    /// Get last command exit code from shell integration (OSC 133)
-    pub fn shell_integration_exit_code(&self) -> Option<i32> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let term = terminal.write();
-        term.shell_integration().exit_code()
-    }
-
-    /// Get current command from shell integration
-    pub fn shell_integration_command(&self) -> Option<String> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let term = terminal.write();
-        term.shell_integration().command().map(String::from)
-    }
-
-    /// Get hostname from shell integration (OSC 7)
-    pub fn shell_integration_hostname(&self) -> Option<String> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let term = terminal.write();
-        term.shell_integration().hostname().map(String::from)
-    }
-
-    /// Get username from shell integration (OSC 7)
-    pub fn shell_integration_username(&self) -> Option<String> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let term = terminal.write();
-        term.shell_integration().username().map(String::from)
-    }
-
-    /// Poll CWD change events from terminal
-    pub fn poll_cwd_events(&self) -> Vec<par_term_emu_core_rust::terminal::CwdChange> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let mut term = terminal.write();
-        term.poll_cwd_events()
-    }
-
-    /// Poll trigger action results from the core terminal.
-    pub fn poll_action_results(&self) -> Vec<par_term_emu_core_rust::terminal::ActionResult> {
-        let pty = self.pty_session.lock();
-        let terminal = pty.terminal();
-        let mut term = terminal.write();
-        TriggerEngine::poll_action_results(&mut term)
     }
 
     // === File Transfer Methods ===

@@ -132,6 +132,11 @@ impl TerminalManager {
             LockStrategy::Blocking => terminal.write(),
         };
         let grid = term.active_grid();
+        // The border table is append-only and read under the same write guard
+        // as the extraction, so the snapshot never misses a set that is live
+        // in the cells being converted this frame.
+        let generation = term.damage_generation();
+        self.refresh_border_store_snapshot(&term, generation);
 
         let rows = grid.rows();
         let cols = grid.cols();
@@ -488,6 +493,7 @@ impl TerminalManager {
             underline: term_cell.flags().underline(),
             strikethrough: term_cell.flags().strikethrough(),
             hyperlink_id: term_cell.flags().hyperlink_id.map(|n| n.get()),
+            border_id: term_cell.border_id(),
             wide_char: term_cell.flags().wide_char(),
             wide_char_spacer: term_cell.flags().wide_char_spacer(),
         }

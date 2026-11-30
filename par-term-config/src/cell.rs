@@ -21,6 +21,10 @@ pub struct Cell {
     pub strikethrough: bool,
     /// Optional OSC 8 hyperlink ID. Non-None cells are clickable and open a URL.
     pub hyperlink_id: Option<u32>,
+    /// Cell border set id into the pane's border table (0 = no borders).
+    /// The table comes from the terminal (`Terminal::border_store`); the id
+    /// alone is meaningless until resolved against it.
+    pub border_id: u32,
     /// True if this cell holds the left half of a wide (double-width) character.
     pub wide_char: bool,
     /// True if this cell is the right-half spacer of a wide character. Has no renderable content.
@@ -196,6 +200,7 @@ impl Clone for Cell {
             underline: self.underline,
             strikethrough: self.strikethrough,
             hyperlink_id: self.hyperlink_id,
+            border_id: self.border_id,
             wide_char: self.wide_char,
             wide_char_spacer: self.wide_char_spacer,
         }
@@ -210,6 +215,7 @@ impl Clone for Cell {
         self.underline = source.underline;
         self.strikethrough = source.strikethrough;
         self.hyperlink_id = source.hyperlink_id;
+        self.border_id = source.border_id;
         self.wide_char = source.wide_char;
         self.wide_char_spacer = source.wide_char_spacer;
     }
@@ -226,6 +232,7 @@ impl Default for Cell {
             underline: false,
             strikethrough: false,
             hyperlink_id: None,
+            border_id: 0,
             wide_char: false,
             wide_char_spacer: false,
         }
@@ -275,6 +282,7 @@ mod tests {
             underline: true,
             strikethrough: true,
             hyperlink_id: Some(9),
+            border_id: 11,
             wide_char: true,
             wide_char_spacer: true,
         };

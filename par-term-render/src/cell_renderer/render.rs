@@ -29,8 +29,16 @@ pub enum CellDrawPhase {
     Background,
     /// Phase 1b — separator / gutter quads that sit after the cursor overlays.
     ExtraBackground,
+    /// Phase 1c — border outside fills: drawn after every cell background and
+    /// before every stroke, including a neighbour's centred stroke that
+    /// overflows into this cell.
+    BorderFill,
+    /// Phase 1d — border strokes that draw below text.
+    BorderBelow,
     /// Phase 2 — glyph and underline quads.
     Text,
+    /// Phase 2b — border strokes that draw above text.
+    BorderAbove,
     /// Phase 3 — cursor overlays.
     CursorOverlays,
 }
@@ -39,10 +47,12 @@ impl CellDrawPhase {
     /// The pipeline this phase draws with.
     pub fn pipeline(self) -> CellPipeline {
         match self {
-            Self::Background | Self::ExtraBackground | Self::CursorOverlays => {
-                CellPipeline::Background
-            }
-            Self::Text => CellPipeline::Text,
+            Self::Background
+            | Self::ExtraBackground
+            | Self::BorderFill
+            | Self::BorderBelow
+            | Self::CursorOverlays => CellPipeline::Background,
+            Self::Text | Self::BorderAbove => CellPipeline::Text,
         }
     }
 }
@@ -99,8 +109,14 @@ pub struct ThreePhaseRanges {
     /// Phase 1b — separator / gutter quads that live *after* the cursor overlays.
     /// Empty on the pane path, which packs separators before the overlays.
     pub extra_bg: Range<u32>,
+    /// Phase 1c — border outside fills.
+    pub border_fill: Range<u32>,
+    /// Phase 1d — border strokes below text.
+    pub border_below: Range<u32>,
     /// Phase 2 — glyph and underline quads.
     pub text: Range<u32>,
+    /// Phase 2b — border strokes above text.
+    pub border_above: Range<u32>,
     /// Phase 3 — cursor overlays, drawn last so they sit on top of the glyphs.
     pub cursor_overlays: Range<u32>,
 }
@@ -112,11 +128,14 @@ impl ThreePhaseRanges {
     /// [`CellRenderer::emit_three_phase_draw_calls`] walks exactly this sequence,
     /// so the order cannot be changed there without changing it here — which is
     /// what makes the invariant testable without a GPU.
-    pub fn draw_sequence(&self) -> [(CellDrawPhase, Range<u32>); 4] {
+    pub fn draw_sequence(&self) -> [(CellDrawPhase, Range<u32>); 7] {
         [
             (CellDrawPhase::Background, self.bg.clone()),
             (CellDrawPhase::ExtraBackground, self.extra_bg.clone()),
+            (CellDrawPhase::BorderFill, self.border_fill.clone()),
+            (CellDrawPhase::BorderBelow, self.border_below.clone()),
             (CellDrawPhase::Text, self.text.clone()),
+            (CellDrawPhase::BorderAbove, self.border_above.clone()),
             (CellDrawPhase::CursorOverlays, self.cursor_overlays.clone()),
         ]
     }
@@ -135,7 +154,10 @@ impl ThreePhaseRanges {
         Self {
             bg: layout.cells.start as u32..layout.cells.end as u32,
             extra_bg: overlay_end as u32..bg_end as u32,
+            border_fill: 0..0,
+            border_below: 0..0,
             text: 0..actual_text_instances as u32,
+            border_above: 0..0,
             cursor_overlays: layout.cursor_overlays.start as u32..overlay_end as u32,
         }
     }
@@ -144,8 +166,16 @@ impl ThreePhaseRanges {
     ///
     /// The pane builder packs separators *before* the cursor overlays and emits
     /// the overlays immediately after its background run, so phase 1b is empty
-    /// and the overlays are contiguous with `bg`.
-    pub fn for_pane(bg: Range<usize>, cursor_overlays: Range<usize>, text: Range<usize>) -> Self {
+    /// and the overlays are contiguous with `bg`. Border ranges follow the
+    /// overlays in the same buffers, physically, but draw in protocol order.
+    pub fn for_pane(
+        bg: Range<usize>,
+        cursor_overlays: Range<usize>,
+        text: Range<usize>,
+        border_fill: Range<usize>,
+        border_below: Range<usize>,
+        border_above: Range<usize>,
+    ) -> Self {
         debug_assert_eq!(
             bg.end, cursor_overlays.start,
             "a pane's cursor overlays must directly follow its background run"
@@ -153,7 +183,10 @@ impl ThreePhaseRanges {
         Self {
             bg: bg.start as u32..bg.end as u32,
             extra_bg: 0..0,
+            border_fill: border_fill.start as u32..border_fill.end as u32,
+            border_below: border_below.start as u32..border_below.end as u32,
             text: text.start as u32..text.end as u32,
+            border_above: border_above.start as u32..border_above.end as u32,
             cursor_overlays: cursor_overlays.start as u32..cursor_overlays.end as u32,
         }
     }
@@ -613,10 +646,17 @@ mod tests {
 
     /// A pane's ranges as `build_pane_instance_buffers` returns them: the viewport
     /// fill, its cell backgrounds and separators, then the overlays, then the
-    /// pane's text region in the other buffer.
+    /// pane's text region in the other buffer, with the border ranges alongside.
     fn pane_ranges(bg_base: usize, bg_len: usize, overlays: usize) -> ThreePhaseRanges {
         let bg = bg_base..bg_base + bg_len;
-        ThreePhaseRanges::for_pane(bg.clone(), bg.end..bg.end + overlays, 40..90)
+        ThreePhaseRanges::for_pane(
+            bg.clone(),
+            bg.end..bg.end + overlays,
+            40..90,
+            200..200,
+            200..200,
+            500..500,
+        )
     }
 
     /// The invariant: cursor overlays are emitted after the text, or a beam or
@@ -654,6 +694,52 @@ mod tests {
         let text = phase_index(&ranges, CellDrawPhase::Text);
         assert!(phase_index(&ranges, CellDrawPhase::Background) < text);
         assert!(phase_index(&ranges, CellDrawPhase::ExtraBackground) < text);
+    }
+
+    /// Protocol order for the border phases: outside fills after every cell
+    /// background and before every stroke (a centred stroke from a neighbour
+    /// overflows into this cell), below-text strokes before the text, above-text
+    /// strokes after it, and the overlays still last.
+    #[test]
+    fn border_phases_draw_in_protocol_order() {
+        let pane = pane_ranges(0, 30, CURSOR_OVERLAY_SLOTS);
+
+        assert!(
+            phase_index(&pane, CellDrawPhase::BorderFill)
+                > phase_index(&pane, CellDrawPhase::Background)
+        );
+        assert!(
+            phase_index(&pane, CellDrawPhase::BorderFill)
+                < phase_index(&pane, CellDrawPhase::BorderBelow)
+        );
+        assert!(
+            phase_index(&pane, CellDrawPhase::BorderBelow)
+                < phase_index(&pane, CellDrawPhase::Text)
+        );
+        assert!(
+            phase_index(&pane, CellDrawPhase::Text)
+                < phase_index(&pane, CellDrawPhase::BorderAbove)
+        );
+        assert!(
+            phase_index(&pane, CellDrawPhase::BorderAbove)
+                < phase_index(&pane, CellDrawPhase::CursorOverlays)
+        );
+    }
+
+    /// Border fill and below-text strokes draw with the background pipeline;
+    /// above-text strokes ride the text pipeline so they contribute alpha the
+    /// way glyphs do and survive custom background shaders.
+    #[test]
+    fn border_stroke_layers_pick_their_pipelines() {
+        assert_eq!(
+            CellDrawPhase::BorderFill.pipeline(),
+            CellPipeline::Background
+        );
+        assert_eq!(
+            CellDrawPhase::BorderBelow.pipeline(),
+            CellPipeline::Background
+        );
+        assert_eq!(CellDrawPhase::BorderAbove.pipeline(), CellPipeline::Text);
     }
 
     /// Overlays are drawn with the background pipeline but after the text, which
@@ -771,7 +857,14 @@ mod tests {
     /// It must still come after the text.
     #[test]
     fn a_shaded_pane_with_no_background_quads_still_draws_overlays_last() {
-        let ranges = ThreePhaseRanges::for_pane(300..300, 300..300 + CURSOR_OVERLAY_SLOTS, 90..140);
+        let ranges = ThreePhaseRanges::for_pane(
+            300..300,
+            300..300 + CURSOR_OVERLAY_SLOTS,
+            90..140,
+            200..200,
+            200..200,
+            500..500,
+        );
         assert!(ranges.bg.is_empty(), "the shader path emits no bg quads");
 
         let sequence = ranges.draw_sequence();

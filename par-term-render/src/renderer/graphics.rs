@@ -885,6 +885,7 @@ mod virtual_placement_tests {
             marks: &'a [par_term_config::ScrollbackMark],
             graphics: &'a [TerminalGraphic],
             virtual_placements: &'a [TerminalGraphic],
+            theme: &'a par_term_config::Theme,
         ) -> PaneRenderInfo<'a> {
             PaneRenderInfo {
                 viewport: crate::PaneViewport::new(0.0, 0.0, 80.0, 24.0, true, 1.0),
@@ -900,14 +901,17 @@ mod virtual_placement_tests {
                 graphics,
                 virtual_placements,
                 overlay_applied: false,
+                border_sets: None,
+                theme,
             }
         }
 
         let first_graphics = vec![tg(5, None), tg(6, Some(9))];
         let first_placements = vec![tg(100, Some(9)), tg(101, Some(3))];
+        let theme = par_term_config::Theme::default();
         let panes = [
-            pane(&cells, &marks, &first_graphics, &first_placements),
-            pane(&cells, &marks, &[], &[]),
+            pane(&cells, &marks, &first_graphics, &first_placements, &theme),
+            pane(&cells, &marks, &[], &[], &theme),
         ];
         let live = pane_graphics_live_ids(&panes);
         assert!(live.contains(&5));

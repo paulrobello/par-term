@@ -385,6 +385,12 @@ fn gather_pane(ctx: &PaneGatherContext<'_>, pane: &mut Pane, out: &mut PaneGathe
         graphics,
         virtual_placements,
         overlay_applied: false,
+        border_sets: pane
+            .terminal
+            .try_read()
+            .ok()
+            .as_ref()
+            .and_then(|tm| tm.border_store_snapshot()),
     });
 }
 

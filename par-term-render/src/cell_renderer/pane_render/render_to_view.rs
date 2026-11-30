@@ -74,10 +74,13 @@ impl CellRenderer {
             separator_marks,
             pane_background,
             overlay_applied,
+            border_sets,
+            theme,
         } = p;
         // Build this pane's slice of the shared instance buffers. The returned
         // ranges are absolute, so several panes stay resident at once.
         let build_start = std::time::Instant::now();
+        let border_theme = super::borders::BorderThemeColors::from_theme(theme);
         let ranges = self.build_pane_instance_buffers(
             pane_index,
             PaneInstanceBuildParams {
@@ -91,6 +94,8 @@ impl CellRenderer {
                 fill_default_bg_cells,
                 separator_marks,
                 slot_capacity,
+                border_sets,
+                border_theme: &border_theme,
                 overlay_applied,
             },
             cell_owner,
@@ -148,7 +153,14 @@ impl CellRenderer {
             scissor: viewport.to_scissor_rect(),
             clear_color,
             pane_bg_index,
-            ranges: ThreePhaseRanges::for_pane(ranges.bg, ranges.cursor_overlays, ranges.text),
+            ranges: ThreePhaseRanges::for_pane(
+                ranges.bg,
+                ranges.cursor_overlays,
+                ranges.text,
+                ranges.border_fill,
+                ranges.border_below,
+                ranges.border_above,
+            ),
             scrollbar_slot: show_scrollbar.then_some(pane_index),
         })
     }
@@ -246,12 +258,14 @@ impl CellRenderer {
         surface_view: &wgpu::TextureView,
         p: PaneRenderViewParams<'_>,
     ) -> Result<()> {
+        let bordered = p.cells.iter().filter(|c| c.border_id != 0).count();
         let (bg, text) = super::pane_instance_capacity(
             p.cols,
             p.rows,
             p.separator_marks.len(),
             self.grid.cell_width,
             self.link_underline_style == par_term_config::LinkUnderlineStyle::Stipple,
+            bordered,
         );
         self.begin_pane_batch(bg, text);
         let prepared = self.prepare_pane(0, p, (bg, text), None)?;
