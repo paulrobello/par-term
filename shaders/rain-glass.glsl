@@ -226,7 +226,7 @@ float Saw(float b, float t) {
 vec2 DropLayer2(vec2 uv, float t) {
     vec2 UV = uv;
 
-    uv.y -= t*0.75;
+    uv.y += t*0.75;
     vec2 a = vec2(6., 1.);
     vec2 grid = a*2.;
     vec2 id = floor(uv*grid);
@@ -298,10 +298,11 @@ vec2 Drops(vec2 uv, float t, float l0, float l1, float l2) {
 
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {
-    // Top-left-origin pixel coordinates (y grows downward): the drop layers fall toward +y
-    // and the nebula is tuned to this orientation.
+    // The drop space is y-up (Shadertoy native): only there does the within-cell phase slide
+    // fall. The background sample keeps top-left-origin UV (y grows downward) so the nebula
+    // orientation is unchanged; the y-up refraction gradient is compensated below.
     vec2 pos = vec2(fragCoord.x, iResolution.y - fragCoord.y);
-    vec2 uv = (pos-.5*iResolution.xy) / iResolution.y;
+    vec2 uv = (fragCoord.xy-.5*iResolution.xy) / iResolution.y;
     vec2 UV = pos/iResolution.xy;
     float T = iTime * max(iRainSpeed, 0.0);
 
@@ -330,7 +331,8 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     #endif
 
     // Sample procedural background instead of texture
-    vec2 backgroundUV = UV + n * clamp(iRefractionStrength, 0.0, 2.0);
+    // n is a y-up (drop-space) gradient; UV here is y-down, so its y component is negated.
+    vec2 backgroundUV = UV + vec2(n.x, -n.y) * clamp(iRefractionStrength, 0.0, 2.0);
     vec3 col = proceduralBackground(backgroundUV, T);
 
     // Apply fog effect - drops and trails clear the fog
