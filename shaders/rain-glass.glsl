@@ -245,6 +245,9 @@ vec2 DropLayer2(vec2 uv, float t) {
     x += wiggle*(.5-abs(x))*(n.z-.5);
     x *= .7;
     float ti = fract(t+n.z);
+    // Hide the drop across its jump back to the cell top (ti in ~(.8, 1]): the reset
+    // snap otherwise reads as rain briefly moving upward.
+    float dropFade = S(.0, .05, ti)*S(.85, .8, ti);
     y = 1.0 - ((Saw(.85, ti)-.5)*.9+.5);
     vec2 p = vec2(x, y);
 
@@ -264,9 +267,9 @@ vec2 DropLayer2(vec2 uv, float t) {
     y = fract(y*10.)+(st.y-.5);
     float dd = length(st-vec2(x, y));
     droplets = S(.3, 0., dd);
-    float m2 = mainDrop+droplets*r*trailFront;
+    float m2 = (mainDrop+droplets*r*trailFront)*dropFade;
 
-    return vec2(m2, trail);
+    return vec2(m2, trail*dropFade);
 }
 
 float StaticDrops(vec2 uv, float t) {
