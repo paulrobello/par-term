@@ -93,9 +93,21 @@ pub(crate) struct PaneBuildSignature {
 impl PaneBuildSignature {
     /// Whether `inputs` would produce the same instances this signature was
     /// captured from.
+    ///
+    /// Cell-buffer identity requires the stored weak reference to still be
+    /// alive and to point at the caller's allocation. An address comparison
+    /// against an expired weak is unsound: the gather frees its cells `Arc`
+    /// whenever new content arrives, the allocator recycles the freed header
+    /// address for the next extraction's `Arc`, and a dangling `as_ptr()` then
+    /// equals a *different* buffer's address — the signature would match, the
+    /// build and upload would be skipped, and the pane would keep drawing an
+    /// older frame's instances (sighting 9, card 01a23332).
     pub(crate) fn matches(&self, i: &PaneBuildInputs<'_>) -> bool {
-        i.cells
-            .is_some_and(|cells| self.cells.as_ptr() == Arc::as_ptr(cells))
+        let cells_match = match (self.cells.upgrade(), i.cells) {
+            (Some(old), Some(new)) => Arc::ptr_eq(&old, new),
+            _ => false,
+        };
+        cells_match
             && self.cols == i.cols
             && self.rows == i.rows
             && self.cursor_pos == i.cursor_pos
@@ -569,6 +581,31 @@ mod tests {
         let mut overlaid = inputs_for(&cells, &viewport);
         overlaid.overlay_applied = true;
         assert!(!signature.matches(&overlaid));
+    }
+
+    /// An expired stored weak must never authenticate a later cell buffer,
+    /// even if the allocator recycles the freed header address so the raw
+    /// pointers compare equal. Pre-fix, this match was address-dependent —
+    /// the hazard itself — so the red state is a dangling-weak compare that
+    /// could pass on a recycled allocation; post-fix the property is
+    /// unconditional (sighting 9, card 01a23332).
+    #[test]
+    fn expired_cells_weak_never_matches_a_new_buffer() {
+        let cells = test_cells();
+        let viewport = test_viewport();
+        let inputs = inputs_for(&cells, &viewport);
+        let signature = PaneBuildSignature::capture(&inputs);
+        assert!(signature.matches(&inputs));
+
+        // Free the captured buffer, then offer a different one whose header
+        // may well land on the recycled address.
+        drop(cells);
+        let recycled = test_cells();
+        let rebuilt = inputs_for(&recycled, &viewport);
+        assert!(
+            !signature.matches(&rebuilt),
+            "a dangling cells weak authenticated a different buffer"
+        );
     }
 
     #[test]
