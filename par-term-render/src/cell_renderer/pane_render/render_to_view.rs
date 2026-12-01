@@ -266,6 +266,7 @@ impl CellRenderer {
             self.grid.cell_width,
             self.link_underline_style == par_term_config::LinkUnderlineStyle::Stipple,
             bordered,
+            1,
         );
         self.begin_pane_batch(bg, text);
         let prepared = self.prepare_pane(0, p, (bg, text), None)?;

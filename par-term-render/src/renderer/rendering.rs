@@ -178,6 +178,7 @@ impl Renderer {
                         cell_width,
                         stipple,
                         bordered,
+                        panes.len(),
                     )
                 },
                 Some(pane.cells),
@@ -265,6 +266,7 @@ impl Renderer {
                     self.cell_width(),
                     stipple,
                     bordered,
+                    panes.len(),
                 );
                 (bg + pane_bg, text + pane_text)
             });

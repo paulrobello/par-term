@@ -153,12 +153,29 @@ pub(crate) fn darken_rgb(color: [f32; 4], brightness: f32) -> [f32; 4] {
 
 /// Upper bound on emissions into a pane's slots.
 ///
+/// Batch-wide cap on reserved border slots per pane, per buffer. The per-cell
+/// worst case ([`MAX_BORDER_QUADS_PER_CELL`], engine-measured 604 rects at a
+/// 20x40 px cell) reserved for every bordered cell of a fully-bordered
+/// production grid multiplies past the wgpu default device buffer limit
+/// (268,435,456 B; measured: a 150x52 tiling-panes run requested a 408 MB text
+/// instance buffer, defect 01a22fe7). The batch shares one slot budget, floored
+/// so small panes never truncate; beyond the reservation the emitter's slot-end
+/// clamp truncates with a `debug!` log — the documented overflow policy.
+const PANE_BORDER_SLOT_BUDGET: usize = 512 * 1024;
+/// Per-pane floor of the batch border budget: the most quads a handful of
+/// bordered cells can plausibly stage (2 cells x [`MAX_BORDER_QUADS_PER_CELL`]
+/// x 2), applied so the shared budget cannot shrink a small pane's slots to
+/// zero as the pane count grows.
+const PANE_BORDER_SLOT_FLOOR: usize = 4 * 1024;
+
 /// `bordered_cells` is the pane's count of cells carrying a non-zero
-/// `border_id`. Border quads live OUTSIDE the fixed per-cell slot budget: the
-/// slot grows by [`MAX_BORDER_QUADS_PER_CELL`] per bordered cell, per buffer,
-/// and the emitter clamps at the slot end when the engine exceeds the cap
-/// (a `debug!` log marks the truncation), so the budget tests stay byte-exact
-/// and a hostile border set cannot run the buffers away.
+/// `border_id`; `pane_count` is the size of the pane batch the pane builds
+/// into (1 for a single-pane build). Border quads live OUTSIDE the fixed
+/// per-cell slot budget: the slot grows by up to [`MAX_BORDER_QUADS_PER_CELL`]
+/// per bordered cell, per buffer, bounded by the batch-wide
+/// [`PANE_BORDER_SLOT_BUDGET`], and the emitter clamps at the slot end when
+/// the engine exceeds it (a `debug!` log marks the truncation), so the budget
+/// tests stay byte-exact and a hostile border set cannot run the buffers away.
 pub(crate) fn pane_instance_capacity(
     cols: usize,
     rows: usize,
@@ -166,6 +183,7 @@ pub(crate) fn pane_instance_capacity(
     cell_width: f32,
     stipple: bool,
     bordered_cells: usize,
+    pane_count: usize,
 ) -> (usize, usize) {
     use super::block_chars::MAX_BOX_DRAWING_SEGMENTS;
     use super::instance_buffers::{STIPPLE_OFF_PX, STIPPLE_ON_PX};
@@ -176,7 +194,9 @@ pub(crate) fn pane_instance_capacity(
     } else {
         1
     };
-    let border = bordered_cells.min(cells) * MAX_BORDER_QUADS_PER_CELL;
+    let bordered = bordered_cells.min(cells);
+    let per_pane_budget = (PANE_BORDER_SLOT_BUDGET / pane_count.max(1)).max(PANE_BORDER_SLOT_FLOOR);
+    let border = (bordered * MAX_BORDER_QUADS_PER_CELL).min(per_pane_budget);
     (
         1 + cells + separator_count + super::CURSOR_OVERLAY_SLOTS + border,
         cells * (MAX_BOX_DRAWING_SEGMENTS + underline_quads) + border,
@@ -576,6 +596,7 @@ impl CellRenderer {
 mod tests {
     use super::super::block_chars::MAX_BOX_DRAWING_SEGMENTS;
     use super::super::instance_buffers::CURSOR_OVERLAY_SLOTS;
+    use super::super::types::{BackgroundInstance, TextInstance};
     use super::darken_rgb;
 
     /// ARC-025: the per-cell cost of a pane's instance budget, pinned as a
@@ -589,7 +610,7 @@ mod tests {
         let stipple_quads = 6;
         for (cols, rows) in [(200usize, 50usize), (400, 120)] {
             let cells = cols * rows;
-            let (bg, text) = super::pane_instance_capacity(cols, rows, 0, 21.0, false, 0);
+            let (bg, text) = super::pane_instance_capacity(cols, rows, 0, 21.0, false, 0, 1);
             assert_eq!(
                 bg,
                 cells + 1 + CURSOR_OVERLAY_SLOTS,
@@ -601,7 +622,7 @@ mod tests {
                 "text budget for {cols}x{rows}"
             );
 
-            let (_, stippled) = super::pane_instance_capacity(cols, rows, 0, 21.0, true, 0);
+            let (_, stippled) = super::pane_instance_capacity(cols, rows, 0, 21.0, true, 0, 1);
             assert_eq!(
                 stippled,
                 cells * (MAX_BOX_DRAWING_SEGMENTS + stipple_quads),
@@ -616,14 +637,67 @@ mod tests {
     #[test]
     fn slot_budget_grows_by_the_border_cap_only_for_bordered_cells() {
         let cells = 10usize * 4;
-        let (bg0, text0) = super::pane_instance_capacity(10, 4, 0, 21.0, false, 0);
-        let (bg5, text5) = super::pane_instance_capacity(10, 4, 0, 21.0, false, 5);
+        let (bg0, text0) = super::pane_instance_capacity(10, 4, 0, 21.0, false, 0, 1);
+        let (bg5, text5) = super::pane_instance_capacity(10, 4, 0, 21.0, false, 5, 1);
         assert_eq!(bg5 - bg0, 5 * super::MAX_BORDER_QUADS_PER_CELL);
         assert_eq!(text5 - text0, 5 * super::MAX_BORDER_QUADS_PER_CELL);
         assert!(bg5 > cells);
     }
 
-    /// ARC-025: the budget is linear in the cell count, with only the fixed
+    /// A fully-bordered production grid must not reserve past the batch-wide
+    /// border budget: the reservation is capped even for a single pane, where
+    /// the per-cell worst case times every cell requested 408 MB (defect
+    /// 01a22fe7) and died on the wgpu device limit.
+    #[test]
+    fn dense_border_reservation_is_capped_at_the_batch_budget() {
+        let cells = 150usize * 52;
+        let (bg, text) = super::pane_instance_capacity(150, 52, 0, 21.0, false, cells, 1);
+        let expected_border = super::PANE_BORDER_SLOT_BUDGET;
+        assert_eq!(bg, 1 + cells + CURSOR_OVERLAY_SLOTS + expected_border);
+        assert_eq!(
+            text,
+            cells * (MAX_BOX_DRAWING_SEGMENTS + 1) + expected_border
+        );
+    }
+
+    /// The batch budget is shared: with many panes each pane's reservation
+    /// shrinks toward the floor, and the summed border slots across the batch
+    /// stay bounded so the shared instance buffers remain under the wgpu
+    /// device buffer limit.
+    #[test]
+    fn pane_batch_border_budget_is_shared_and_stays_under_the_device_limit() {
+        let panes = 48usize;
+        let per_pane = super::PANE_BORDER_SLOT_BUDGET / panes;
+        assert!(per_pane >= super::PANE_BORDER_SLOT_FLOOR);
+        let (bg, text) = super::pane_instance_capacity(150, 52, 0, 21.0, false, 150 * 52, panes);
+        let expected_border = per_pane;
+        assert_eq!(bg, 1 + 150 * 52 + CURSOR_OVERLAY_SLOTS + expected_border);
+        assert_eq!(
+            text,
+            150 * 52 * (MAX_BOX_DRAWING_SEGMENTS + 1) + expected_border
+        );
+
+        // Summed over the batch the border slots never exceed the budget, and
+        // with instance bytes the full batch sum stays below the wgpu default
+        // device maximum (268,435,456 B) — the exact property the 150x52
+        // tiling-panes run violated at 408 MB.
+        let border_slots_across_batch = panes * expected_border;
+        // Integer division may leave the sum just under the budget; the
+        // property is the bound, not exact equality.
+        assert!(border_slots_across_batch <= super::PANE_BORDER_SLOT_BUDGET);
+        let fixed_per_pane_bg = 1 + 150 * 52 + CURSOR_OVERLAY_SLOTS;
+        let fixed_per_pane_text = 150 * 52 * (MAX_BOX_DRAWING_SEGMENTS + 1);
+        let batch_bg_bytes = panes
+            * (fixed_per_pane_bg + expected_border)
+            * std::mem::size_of::<BackgroundInstance>();
+        let batch_text_bytes =
+            panes * (fixed_per_pane_text + expected_border) * std::mem::size_of::<TextInstance>();
+        const WGPU_DEFAULT_MAX_BUFFER: usize = 268_435_456;
+        assert!(
+            batch_bg_bytes < WGPU_DEFAULT_MAX_BUFFER && batch_text_bytes < WGPU_DEFAULT_MAX_BUFFER,
+            "batch bytes (bg {batch_bg_bytes} / text {batch_text_bytes}) must stay under the device limit"
+        );
+    }
     /// viewport and cursor slots outside it. A per-frame constant that scales
     /// with the grid twice, or a term that depends on cols and rows
     /// separately, would show up here.
@@ -631,8 +705,8 @@ mod tests {
     fn slot_budget_is_linear_in_the_cell_count() {
         let small = 200 * 50;
         let large = 400 * 120;
-        let (small_bg, small_text) = super::pane_instance_capacity(200, 50, 0, 21.0, false, 0);
-        let (large_bg, large_text) = super::pane_instance_capacity(400, 120, 0, 21.0, false, 0);
+        let (small_bg, small_text) = super::pane_instance_capacity(200, 50, 0, 21.0, false, 0, 1);
+        let (large_bg, large_text) = super::pane_instance_capacity(400, 120, 0, 21.0, false, 0, 1);
 
         // Text has no fixed part, so the per-cell cost is the whole budget.
         assert_eq!(small_text % small, 0);
@@ -660,7 +734,7 @@ mod tests {
             .unwrap()
             .segments
             .len();
-        let (bg, text) = super::pane_instance_capacity(1, 1, 5, 21.0, true, 1);
+        let (bg, text) = super::pane_instance_capacity(1, 1, 5, 21.0, true, 1, 1);
         assert!(bg >= 1 + 1 + 5 + super::super::CURSOR_OVERLAY_SLOTS);
         assert!(text >= segments + 6);
     }
