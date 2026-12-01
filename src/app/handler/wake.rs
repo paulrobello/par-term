@@ -107,9 +107,33 @@ pub(crate) fn apply_wake_decision(event_loop: &ActiveEventLoop, decision: WakeDe
     event_loop.set_control_flow(control_flow);
 }
 
+/// Fold a pending CLI deadline (`--exit-after`) into a reduced decision.
+///
+/// `check_cli_timers` only runs on loop iterations, and a fully quiesced app
+/// blocks in `ControlFlow::Wait` with no iterations until an event arrives —
+/// so without this fold the deadline starves (measured 2026-12-01: two runs
+/// with a self-quiescing pane kept running past their 720s deadline for
+/// hours). The deadline joins the minimum like any window's deadline; a
+/// settled loop's `Wait` becomes a `WaitUntil` at the deadline; `Poll` keeps
+/// polling (its iterations fire the timer anyway).
+pub(crate) fn fold_cli_exit_deadline(
+    mut decision: WakeDecision,
+    exit_at: Option<Instant>,
+) -> WakeDecision {
+    let Some(exit_at) = exit_at else {
+        return decision;
+    };
+    decision.wake_at = match decision.wake_at {
+        Some(d) => Some(d.min(exit_at)),
+        None if decision.wait_for_event => Some(exit_at),
+        None => None,
+    };
+    decision
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{WakeRequest, reduce_wake_requests};
+    use super::{WakeDecision, WakeRequest, fold_cli_exit_deadline, reduce_wake_requests};
     use std::time::{Duration, Instant};
 
     /// `settled`: every self-driven wake source on the window is suspended,
@@ -214,6 +238,59 @@ mod tests {
         .expect("a decision for a settled and an active window");
 
         assert_eq!(decision.wake_at, at(base, 900));
+        assert!(!decision.wait_for_event);
+    }
+
+    /// The `--exit-after` deadline joins the minimum like any window's.
+    #[test]
+    fn the_cli_exit_deadline_joins_the_minimum() {
+        let base = Instant::now();
+        let decision = fold_cli_exit_deadline(
+            reduce_wake_requests(&[
+                request(base, Some(900), false, false),
+                request(base, Some(500), false, false),
+            ])
+            .expect("a decision for two active windows"),
+            at(base, 700),
+        );
+
+        assert_eq!(decision.wake_at, at(base, 500));
+    }
+
+    /// The regression this fold exists for: a fully quiesced loop blocks in
+    /// `Wait`, where no iteration runs to fire the CLI timer — the deadline
+    /// must turn the `Wait` into a `WaitUntil` instead.
+    #[test]
+    fn the_cli_exit_deadline_wakes_a_settled_loop() {
+        let base = Instant::now();
+        let settled = reduce_wake_requests(&[
+            request(base, None, false, true),
+            request(base, None, false, true),
+        ])
+        .expect("a decision for two settled windows");
+
+        let decision = fold_cli_exit_deadline(settled, at(base, 5000));
+        assert_eq!(decision.wake_at, at(base, 5000));
+
+        // No deadline pending: a settled loop keeps blocking on events.
+        let decision = fold_cli_exit_deadline(settled, None);
+        assert_eq!(decision, settled);
+    }
+
+    /// `Poll` already iterates continuously, so its iterations fire the CLI
+    /// timer on their own — the fold must not change its cadence.
+    #[test]
+    fn the_cli_exit_deadline_leaves_poll_alone() {
+        let base = Instant::now();
+        let decision = fold_cli_exit_deadline(
+            WakeDecision {
+                wake_at: None,
+                wait_for_event: false,
+            },
+            at(base, 5000),
+        );
+
+        assert_eq!(decision.wake_at, None);
         assert!(!decision.wait_for_event);
     }
 }

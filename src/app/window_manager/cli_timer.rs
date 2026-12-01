@@ -1,8 +1,11 @@
 //! CLI timer handling for WindowManager.
 //!
 //! Handles timing-based CLI options: delayed command sending, timed screenshots,
-//! and auto-quit via `--exit-after`. These methods are called once per render tick
-//! from the main application event loop.
+//! and auto-quit via `--exit-after`. These methods are called once per
+//! event-loop iteration from `WindowManager::about_to_wait`; a fully quiesced
+//! loop blocks in `ControlFlow::Wait` with no iterations, so a pending
+//! `--exit-after` deadline is folded into the wake decision
+//! (`fold_cli_exit_deadline`) to wake the loop at the deadline.
 
 use std::path::PathBuf;
 

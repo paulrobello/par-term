@@ -6,11 +6,13 @@
 use crate::app::AppEvent;
 #[cfg(target_os = "macos")]
 use crate::app::display_recovery::display_change_gate;
-use crate::app::handler::wake::{WakeRequest, apply_wake_decision, reduce_wake_requests};
+use crate::app::handler::wake::{
+    WakeRequest, apply_wake_decision, fold_cli_exit_deadline, reduce_wake_requests,
+};
 use crate::app::window_manager::WindowManager;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
@@ -575,8 +577,15 @@ impl ApplicationHandler<AppEvent> for WindowManager {
         }
 
         // Fold every window's cadence into the event loop's control flow.
+        // The CLI deadline (`--exit-after`) joins the minimum: a fully
+        // quiesced loop blocks in `Wait` where no iteration runs to fire
+        // `check_cli_timers`, so the deadline must own a wake of its own.
+        let exit_deadline = self
+            .start_time
+            .zip(self.runtime_options.exit_after)
+            .map(|(start, secs)| start + Duration::from_secs_f64(secs));
         if let Some(decision) = reduce_wake_requests(&wake_requests) {
-            apply_wake_decision(event_loop, decision);
+            apply_wake_decision(event_loop, fold_cli_exit_deadline(decision, exit_deadline));
         }
     }
 }
