@@ -111,7 +111,7 @@ impl PaneManager {
         &self,
         layout: &TmuxLayout,
         pane_mappings: &HashMap<TmuxPaneId, PaneId>,
-    ) {
+    ) -> Vec<(PaneId, usize, usize)> {
         fn collect_leaves(node: &LayoutNode, leaves: &mut Vec<(TmuxPaneId, usize, usize)>) {
             match node {
                 LayoutNode::Pane {
@@ -131,6 +131,7 @@ impl PaneManager {
         let mut leaves = Vec::new();
         collect_leaves(&layout.root, &mut leaves);
         let mut adopted = 0;
+        let mut resized = Vec::new();
         for (tmux_id, cols, rows) in leaves {
             if let Some(pane) = pane_mappings
                 .get(&tmux_id)
@@ -138,13 +139,17 @@ impl PaneManager {
             {
                 // `resize_terminal` is a no-op when the grid already
                 // matches, so the attach-fit echo re-adopts for free.
-                pane.resize_terminal(cols.max(1), rows.max(1));
-                adopted += 1;
+                let (c, r) = (cols.max(1), rows.max(1));
+                if pane.resize_terminal(c, r) {
+                    resized.push((pane.id, c, r));
+                    adopted += 1;
+                }
             }
         }
         if adopted > 0 {
             log::debug!("Adopted daemon pane geometry for {adopted} mirror terminal(s)");
         }
+        resized
     }
 
     /// Recursively update a pane node's ratios and directions from tmux layout
@@ -352,5 +357,96 @@ impl PaneManager {
         // A more sophisticated implementation would try to preserve terminals
         let new_mappings = self.set_from_tmux_layout(layout, config, runtime)?;
         Ok(Some(new_mappings))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pane::Pane;
+    use crate::session_logger;
+    use crate::tab::Tab;
+    use tempfile::TempDir;
+    use tokio::runtime::Runtime;
+
+    /// A manager holding one daemon-fed mirror pane, mapped from tmux leaf %1.
+    fn mirror_manager(pane_id: PaneId) -> (PaneManager, HashMap<TmuxPaneId, PaneId>) {
+        let pane = Pane::new_for_tmux(
+            pane_id,
+            &Config::default(),
+            Arc::new(Runtime::new().unwrap()),
+        )
+        .expect("mirror pane");
+        let mut pm = PaneManager::new();
+        pm.set_root(PaneNode::leaf(pane));
+        (pm, HashMap::from([(1u64, pane_id)]))
+    }
+
+    fn single_leaf_layout(cols: usize, rows: usize) -> TmuxLayout {
+        TmuxLayout {
+            root: LayoutNode::Pane {
+                id: 1,
+                width: cols,
+                height: rows,
+                x: 0,
+                y: 0,
+            },
+        }
+    }
+
+    /// The adoption pass must report which panes really resized: the callers
+    /// forward exactly these to the tab's session cast (card 01a23347).
+    #[test]
+    fn adoption_returns_the_panes_that_actually_resized() {
+        let (pm, mappings) = mirror_manager(7);
+        let layout = single_leaf_layout(100, 30);
+        let resized = pm.resize_pane_terminals_from_layout(&layout, &mappings);
+        assert_eq!(
+            resized,
+            vec![(7, 100, 30)],
+            "the mirror adopts 100x30 and reports it"
+        );
+        let again = pm.resize_pane_terminals_from_layout(&layout, &mappings);
+        assert!(again.is_empty(), "re-adopting the same geometry is a no-op");
+    }
+
+    /// Card 01a23347: a daemon-geometry adoption must reach the tab's cast.
+    /// A mirror pane's own logger slot is born empty (`Pane::new_for_tmux`),
+    /// so the record has to go through the tab logger — the same logger the
+    /// pane's output rides — as an asciicast `r` event on disk.
+    #[test]
+    fn adopted_geometry_reaches_an_armed_tab_cast() {
+        let temp = TempDir::new().unwrap();
+        let mut config = Config::default();
+        config.session_log.auto_log_sessions = true;
+        config.session_log.session_log_directory = temp.path().to_string_lossy().to_string();
+        let tab = Tab::new(
+            1,
+            1,
+            &config,
+            Arc::new(Runtime::new().unwrap()),
+            None,
+            Some((80, 24)),
+        )
+        .expect("tab construction");
+
+        let (pm, mappings) = mirror_manager(7);
+        for (_pane_id, cols, rows) in
+            pm.resize_pane_terminals_from_layout(&single_leaf_layout(100, 30), &mappings)
+        {
+            session_logger::record_slot_resize(&tab.session_logger, cols, rows);
+        }
+
+        let cast = std::fs::read_dir(temp.path())
+            .expect("logs dir")
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|x| x == "cast"))
+            .expect("a .cast was written");
+        let text = std::fs::read_to_string(cast).unwrap();
+        assert!(
+            text.lines()
+                .any(|l| l.contains("\"r\"") && l.contains("100x30")),
+            "the cast must carry the resize event, got: {text}"
+        );
     }
 }

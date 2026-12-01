@@ -31,6 +31,7 @@ impl WindowState {
             return;
         };
 
+        let mut resized = Vec::new();
         if let Some(pm) = tab.pane_manager_mut() {
             let mappings = self.tmux_state.tab_mappings(tab_id);
             pm.update_layout_from_tmux(parsed_layout, &mappings);
@@ -43,7 +44,16 @@ impl WindowState {
             // A same-panes layout change can be another client's resize of
             // the very panes we mirror: adopt the daemon-side leaf geometry
             // after the local-metrics recompute so it wins.
-            pm.resize_pane_terminals_from_layout(parsed_layout, &mappings);
+            resized = pm.resize_pane_terminals_from_layout(parsed_layout, &mappings);
+        }
+
+        // A mirror pane's resize record must land in the tab's cast: the
+        // recorded stream is the tab logger's, and the pane's own slot is
+        // born empty (`create_shared_logger` in `Pane::new_for_tmux`), so
+        // `resize_terminal`'s record would otherwise be dropped (card
+        // 01a233476d93).
+        for (_pane_id, cols, rows) in resized {
+            crate::session_logger::record_slot_resize(&tab.session_logger, cols, rows);
         }
 
         self.focus_state.needs_redraw = true;
@@ -78,6 +88,7 @@ impl WindowState {
             return;
         };
 
+        let mut resized = Vec::new();
         if let Some(pm) = tab.pane_manager_mut() {
             for tmux_pane_id in panes_to_remove {
                 if let Some((_, native_pane_id)) = self.tmux_state.tmux_pane_owner(*tmux_pane_id) {
@@ -109,7 +120,13 @@ impl WindowState {
             // Survivors adopt the daemon-side geometry, same as the
             // same-panes case: the closing pane's resize and ours both
             // land in this layout string.
-            pm.resize_pane_terminals_from_layout(parsed_layout, &kept_mappings);
+            resized = pm.resize_pane_terminals_from_layout(parsed_layout, &kept_mappings);
+        }
+
+        // Record survivor adoptions into the tab's cast — same reason as the
+        // same-panes case (card 01a233476d93).
+        for (_pane_id, cols, rows) in resized {
+            crate::session_logger::record_slot_resize(&tab.session_logger, cols, rows);
         }
 
         // Update mappings - remove closed panes
