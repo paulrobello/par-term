@@ -17,7 +17,7 @@ repository = "https://github.com/paulrobello/par-term"
 # ---------------------------------------------------------------------------
 [workspace.dependencies]
 # Terminal emulator core
-par-term-emu-core-rust = { version = "0.94.0", default-features = false, features = ["rust-only", "pty_session", "screenshot"] }
+par-term-emu-core-rust = { version = "0.95.0", default-features = false, features = ["rust-only", "pty_session", "screenshot"] }
 
 # Async runtime — only the feature groups the workspace actually uses
 # (ARC-107, audit 2026-11-27; no tokio::net/fs/signal callers exist).
