@@ -331,6 +331,7 @@ Everything below lives under `docs/` except where the path says otherwise.
 | Scrollback buffer | `docs/features/SCROLLBACK.md` |
 | Semantic history | `docs/features/SEMANTIC_HISTORY.md` |
 | Inline graphics (Sixel/iTerm2/Kitty) | `docs/features/INLINE_GRAPHICS.md` |
+| Cell borders (DCS 1 + b draft protocol) | `docs/features/CELL_BORDERS.md` |
 | Settings UI pages (generated) | `docs/features/SETTINGS.md` |
 | iTerm2 feature-comparison matrix | `MATRIX.md` (repo root) |
 

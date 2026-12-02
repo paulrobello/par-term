@@ -43,6 +43,14 @@ New to par-term? The [Getting Started Guide](docs/guides/GETTING_STARTED.md) wal
 
 ## What's New
 
+### 0.59.0
+
+A rendering release: apps can draw styled lines on cell edges and centrelines through the draft `DCS 1 + b` cell-border protocol, rendered as GPU quads by the geometry engine shared with the terminal core, with a setting to turn it off. Core 0.95.0 keeps par-mux attach render clients in reflow lockstep with the daemon grid and answers cell-border support declarations with a same-frame snapshot; the bundled par-mux daemon needs restaging after install.
+
+- **Cell borders** — the draft `DCS 1 + b` protocol renders the styled lines an app requests on cell edges and centrelines as GPU quads. Toggle in Settings › Advanced › Terminal Emulation › Cell Borders; see [CELL_BORDERS.md](docs/features/CELL_BORDERS.md).
+- **Core 0.95.0** — attach render clients reflow in lockstep with the daemon grid, streaming mirrors no longer count as viewers of their window's active pane, `pane-info` reports `tui_viewers`, and a streaming viewer declaring `cell_border_support` gets the session's border snapshot in the refresh frame.
+- **Sub-crates** — `par-term-config` 0.22.0, `par-term-render` 0.15.0, `par-term-terminal` 0.11.0, `par-term-settings-ui` 0.24.3.
+
 ### 0.58.0
 
 A performance release: the render frame path stops blocking on terminal locks and drops its per-frame allocations, an idle window stops drawing entirely after 60 seconds, and text shaping moves from the unmaintained rustybuzz to harfrust. Custom shaders switch to Shadertoy's y-up coordinate convention — bundled shaders migrate automatically, hand-written ones need the migration guide. Core 0.92.0 fixes chunked Kitty graphics and the bundled par-mux daemon needs restaging after install. <!-- doc-path: example -->
