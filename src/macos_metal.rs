@@ -338,3 +338,50 @@ pub fn sync_titlebar_backing_bar_visibility(window: &winit::window::Window) -> R
 
     Ok(())
 }
+
+/// The pointer's position over the window's content view, in physical pixels
+/// from its top-left corner — the space a `CursorMoved` position uses.
+///
+/// `CursorMoved` stops while another app owns a drag, so a file drop cannot
+/// use the pane's last cursor position: that is where the pointer was before
+/// the drag began. `NSEvent::mouseLocation` asks the window server instead of
+/// waiting for an event, so it still reports the drop point.
+pub fn pointer_position_in_window(window: &winit::window::Window) -> Result<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSEvent, NSView};
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        let window_handle = window.window_handle()?;
+        let ns_view_ptr = match window_handle.as_raw() {
+            RawWindowHandle::AppKit(handle) => handle.ns_view.as_ptr(),
+            _ => anyhow::bail!("Not a macOS AppKit window"),
+        };
+        if ns_view_ptr.is_null() {
+            anyhow::bail!("NSView pointer is null");
+        }
+
+        // SAFETY: same extraction pattern as set_window_background_for_translucency.
+        // The calls after it are plain AppKit messages on live objects: the
+        // view's window, then two coordinate conversions, screen -> window
+        // base coords -> the view's own coords. The view is flipped, so the
+        // result already has a top-left origin like a CursorMoved position;
+        // winit scales that by the same factor.
+        unsafe {
+            let ns_view = ns_view_ptr as *mut NSView;
+            let Some(ns_window) = (*ns_view).window() else {
+                anyhow::bail!("NSView is not installed in an NSWindow");
+            };
+            let in_window = ns_window.convertPointFromScreen(NSEvent::mouseLocation());
+            let in_view = (*ns_view).convertPoint_fromView(in_window, None);
+            let scale = window.scale_factor();
+            Ok((in_view.x * scale, in_view.y * scale))
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        anyhow::bail!("the pointer position is only read on macOS")
+    }
+}

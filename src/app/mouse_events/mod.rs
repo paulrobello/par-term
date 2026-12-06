@@ -9,6 +9,9 @@
 //   mouse_tracking         — try_send_mouse_event, active_terminal_mouse_tracking_enabled_at
 //   mouse_wheel            — handle_mouse_wheel, set_scroll_target, drag_scrollbar_to
 
+#[cfg(test)]
+mod dropped_file_tests;
+
 mod clipboard_image_guard;
 mod coords;
 mod mouse_button;

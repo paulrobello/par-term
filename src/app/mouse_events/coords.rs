@@ -287,12 +287,27 @@ impl WindowState {
 
     /// Handle a file being dropped into the terminal window.
     ///
-    /// Quotes the file path according to the configured style and writes it
-    /// to the terminal session under the drop position. In split-pane and tmux
-    /// modes the pane under the cursor is focused first so the text lands in
-    /// the correct pane.
+    /// The drop gives this window key and app focus, then focuses the pane
+    /// under the drop point. Quotes the file path according to the configured
+    /// style and writes it to the terminal session for that pane, so the path
+    /// and the keystrokes typed next land where the file was dropped.
     pub(crate) fn handle_dropped_file(&mut self, path: std::path::PathBuf) {
         use crate::shell_quote::quote_path;
+
+        // The drop is a user action on this window: take key and app focus
+        // so keystrokes typed right after it reach the dropped-into pane.
+        if let Some(window) = &self.window {
+            window.focus_window();
+        }
+
+        // Focus the pane under the drop point: where the pointer is now,
+        // else the pane's last CursorMoved position.
+        let drop_pos = self.drop_position().or_else(|| {
+            self.tab_manager
+                .active_tab()
+                .map(|tab| tab.active_mouse().position)
+        });
+        self.focus_dropped_file_pane(drop_pos);
 
         // Quote the path according to the configured style
         let quoted_path = quote_path(&path, self.config.load().selection.dropped_file_quote_style);
@@ -303,24 +318,6 @@ impl WindowState {
             quoted_path,
             self.config.load().selection.dropped_file_quote_style
         );
-
-        // Use the last known cursor position to focus the pane under the drop.
-        // winit keeps CursorMoved firing during the drag, so position is current.
-        let drop_pos = self
-            .tab_manager
-            .active_tab()
-            .map(|tab| tab.active_mouse().position);
-
-        if let Some((mx, my)) = drop_pos
-            && let Some(tab) = self.tab_manager.active_tab_mut()
-            && tab.has_multiple_panes()
-            && let Some(pane_id) = tab.focus_pane_at(mx as f32, my as f32)
-        {
-            log::debug!("File drop focused pane {} at ({}, {})", pane_id, mx, my);
-            // Update tmux focused pane so send-keys targets it
-            self.set_tmux_focused_pane_from_native(pane_id);
-            self.focus_state.needs_redraw = true;
-        }
 
         // Route through send-keys when attached to tmux OR par-mux so the
         // text reaches the focused daemon/gateway pane instead of the
@@ -370,6 +367,47 @@ impl WindowState {
 
             // Request redraw in case terminal needs to update
             self.request_redraw();
+        }
+    }
+
+    /// Where the pointer is over this window's content right now, in the
+    /// physical position a `CursorMoved` carries.
+    ///
+    /// winit's `DroppedFile` carries no position, and while another app owns
+    /// the drag no `CursorMoved` arrives, so a pane's last cursor position is
+    /// wherever the pointer was before the drag began. `None` without a
+    /// window (headless tests) and off macOS, where the caller falls back to
+    /// that last position.
+    fn drop_position(&self) -> Option<(f64, f64)> {
+        let window = self.window.as_deref()?;
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos_metal::pointer_position_in_window(window).ok()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = window;
+            None
+        }
+    }
+
+    /// Focus the pane under the point a file was dropped on.
+    ///
+    /// `drop_pos` is a physical position in the content area. A drop is an
+    /// explicit target, so the pane under it takes focus whether or not it
+    /// was focused before. Focus is left alone when the point is outside
+    /// every pane or the tab has no panes to focus.
+    pub(crate) fn focus_dropped_file_pane(&mut self, drop_pos: Option<(f64, f64)>) {
+        let Some((mx, my)) = drop_pos else {
+            return;
+        };
+        if let Some(tab) = self.tab_manager.active_tab_mut()
+            && let Some(pane_id) = tab.focus_pane_at(mx as f32, my as f32)
+        {
+            log::debug!("File drop focused pane {} at ({}, {})", pane_id, mx, my);
+            // Update tmux focused pane so send-keys targets it
+            self.set_tmux_focused_pane_from_native(pane_id);
+            self.focus_state.needs_redraw = true;
         }
     }
 
