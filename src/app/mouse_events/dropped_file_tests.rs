@@ -1,5 +1,6 @@
 //! File-drop focus: the pane under the drop point becomes the focused pane.
 
+use crate::app::mouse_events::dropped_file::dropped_file_bytes;
 use crate::app::window_state::WindowState;
 use crate::config::Config;
 use crate::pane::{Pane, PaneBounds, PaneNode, SplitDirection};
@@ -104,4 +105,45 @@ fn a_drop_without_a_window_focuses_the_pane_at_the_last_cursor_position() {
         .position = (600.0, 200.0);
     ws.handle_dropped_file(PathBuf::from("/tmp/dropped-file.txt"));
     assert_eq!(focused(&ws), Some(2));
+}
+
+/// A program that asked for drop-target reporting (DECSET 2032) gets the
+/// 1-based cell the file landed on ahead of the path, in the same write.
+#[test]
+fn a_reporting_program_gets_the_drop_cell_ahead_of_the_path() {
+    let terminal = TerminalManager::new_with_scrollback(20, 5, 0).expect("terminal");
+    terminal.process_data(b"\x1b[?2032h");
+    assert_eq!(
+        dropped_file_bytes(&terminal, Some((4, 2)), "/tmp/dropped-file.txt"),
+        b"\x1b[?2032;5;3n/tmp/dropped-file.txt".to_vec()
+    );
+}
+
+/// A program that never asked for the report gets the path alone, and so
+/// does a drop that landed on no cell.
+#[test]
+fn without_the_mode_or_a_cell_the_path_goes_alone() {
+    let terminal = TerminalManager::new_with_scrollback(20, 5, 0).expect("terminal");
+    let path = b"/tmp/dropped-file.txt".to_vec();
+    assert_eq!(
+        dropped_file_bytes(&terminal, Some((4, 2)), "/tmp/dropped-file.txt"),
+        path
+    );
+
+    terminal.process_data(b"\x1b[?2032h");
+    assert_eq!(
+        dropped_file_bytes(&terminal, None, "/tmp/dropped-file.txt"),
+        path
+    );
+}
+
+/// A drop past the last full cell of the grid reports that last cell.
+#[test]
+fn a_cell_past_the_grid_clamps_to_its_last_cell() {
+    let terminal = TerminalManager::new_with_scrollback(20, 5, 0).expect("terminal");
+    terminal.process_data(b"\x1b[?2032h");
+    assert_eq!(
+        dropped_file_bytes(&terminal, Some((20, 5)), "x"),
+        b"\x1b[?2032;20;5nx".to_vec()
+    );
 }

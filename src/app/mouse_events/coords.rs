@@ -1,3 +1,4 @@
+use super::dropped_file::dropped_file_bytes;
 use crate::app::window_state::WindowState;
 use std::sync::Arc;
 
@@ -355,11 +356,15 @@ impl WindowState {
             }
             .unwrap_or_else(|| Arc::clone(&tab.terminal));
 
+            // The cell the file landed on, for a program that asked where the
+            // drop hit its own layout (DECSET 2032).
+            let drop_cell = drop_pos.and_then(|(x, y)| self.dropped_file_cell(x, y));
+
             let runtime = Arc::clone(&self.runtime);
 
             runtime.spawn(async move {
                 let term = terminal_clone.read().await;
-                let bytes = quoted_path.as_bytes().to_vec();
+                let bytes = dropped_file_bytes(&term, drop_cell, &quoted_path);
                 if let Err(e) = term.write(&bytes) {
                     log::error!("Failed to write dropped file path to terminal: {}", e);
                 }
@@ -408,6 +413,23 @@ impl WindowState {
             // Update tmux focused pane so send-keys targets it
             self.set_tmux_focused_pane_from_native(pane_id);
             self.focus_state.needs_redraw = true;
+        }
+    }
+
+    /// The cell a dropped file landed on, in the grid of the terminal its
+    /// path is written into: the focused pane's grid in a split tab, else
+    /// the tab's. `None` without a renderer, off that grid, or while the
+    /// tab is scrolled away from its live screen.
+    fn dropped_file_cell(&self, x: f64, y: f64) -> Option<(usize, usize)> {
+        let tab = self.tab_manager.active_tab()?;
+        if tab.has_multiple_panes() {
+            tab.pane_manager()?
+                .focused_pane()
+                .and_then(|pane| self.pixel_to_pane_cell(x, y, &pane.bounds))
+        } else if tab.active_scroll_state().offset != 0 {
+            None
+        } else {
+            self.pixel_to_cell(x, y)
         }
     }
 

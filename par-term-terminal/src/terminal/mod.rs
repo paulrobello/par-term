@@ -582,6 +582,14 @@ impl TerminalManager {
         terminal.read().focus_tracking()
     }
 
+    /// Whether the application asked for drop-target reporting (DECSET 2032):
+    /// the gate for writing a dropped file's cell ahead of its path.
+    pub fn drop_target_reporting(&self) -> bool {
+        let pty = self.pty_session.lock();
+        let terminal = pty.terminal();
+        terminal.read().drop_target_reporting()
+    }
+
     /// Send focus event to PTY if the application has enabled focus tracking (DECSET 1004).
     /// Returns true if the event was sent.
     pub fn report_focus_change(&self, focused: bool) -> bool {
@@ -770,5 +778,24 @@ mod budget_event_tests {
         let manager = TerminalManager::new(80, 24).unwrap();
         manager.process_data(b"plain shell output\r\n");
         assert!(manager.take_budget_events().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod drop_target_reporting_tests {
+    use super::TerminalManager;
+
+    /// DECSET 2032 arms the drop-target report and DECRST disarms it. A
+    /// fresh terminal has it off, so a program that never asked gets none.
+    #[test]
+    fn follows_decset_2032() {
+        let manager = TerminalManager::new(80, 24).unwrap();
+        assert!(!manager.drop_target_reporting());
+
+        manager.process_data(b"\x1b[?2032h");
+        assert!(manager.drop_target_reporting());
+
+        manager.process_data(b"\x1b[?2032l");
+        assert!(!manager.drop_target_reporting());
     }
 }
