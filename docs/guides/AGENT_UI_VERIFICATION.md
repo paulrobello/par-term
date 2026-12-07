@@ -48,6 +48,11 @@ A JSON object with a `steps` array. Each step is one object with an optional
 }
 ```
 
+Every step carries one action. `wait_ms` only delays the step it sits on,
+and a step with nothing but `wait_ms` is rejected when the script loads
+(`data did not match any variant of untagged enum UiTestAction`). For a
+plain wait, pair it with an assert, as the first step above does.
+
 ### Steps
 
 | Step | Meaning |
