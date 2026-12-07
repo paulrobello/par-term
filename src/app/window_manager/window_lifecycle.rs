@@ -120,12 +120,11 @@ impl WindowManager {
             Ok(window) => {
                 let window_id = window.id();
 
-                // Initialize menu BEFORE the blocking GPU init so that macOS
+                // Initialize the menu BEFORE `initialize_async` so that macOS
                 // menu accelerators (Cmd+, for Settings, Cmd+Q for Quit) are
-                // registered immediately. Without this, there is a multi-second
-                // window during GPU setup where winit's default menu is active
-                // and unhandled key combos can cause the app to exit via
-                // [NSApp terminate:].
+                // registered immediately. Until then winit's default menu is
+                // active, and an unhandled key combo can cause the app to exit
+                // via [NSApp terminate:].
                 if self.menu.is_none() {
                     match MenuManager::new_with(&self.config.load().keybindings) {
                         Ok(menu) => {
@@ -145,8 +144,9 @@ impl WindowManager {
                 // Set window index for title formatting (window_number calculated earlier)
                 window_state.window_index = window_number;
 
-                // Initialize async components using the shared runtime
-                // (GPU setup — this blocks for 2-3 seconds)
+                // Initialize async components on the shared runtime. This runs
+                // on the event loop every window shares, so all windows stall
+                // for its duration (measured: card QA-012).
                 let runtime = Arc::clone(&self.runtime);
                 if let Err(e) = runtime.block_on(window_state.initialize_async(window, false, None))
                 {
