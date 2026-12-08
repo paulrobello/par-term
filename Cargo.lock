@@ -3680,9 +3680,9 @@ dependencies = [
 
 [[package]]
 name = "par-mux"
-version = "0.97.0"
+version = "0.98.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c848102756fcb2d734f26f75b6384d6e1bc361da2bd47e6ced0911b4363d79b"
+checksum = "c646bab05f6279b1e172023ee976cffabba354a651653c58520afa8334797012"
 dependencies = [
  "base64",
  "crossbeam-channel",
@@ -3835,9 +3835,9 @@ dependencies = [
 
 [[package]]
 name = "par-term-emu-core"
-version = "0.97.0"
+version = "0.98.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a104fb26a88be45ca1c814ccd592f0cf246196a32e5256d9242a0e2c94fd1885"
+checksum = "f0000aeb59bd69bd906ba64ca3101071ae9f854a4f5dc1f593b6e2c5ce4a91b4"
 dependencies = [
  "base64",
  "bitflags 2.13.2",
@@ -3865,9 +3865,9 @@ dependencies = [
 
 [[package]]
 name = "par-term-emu-core-rust"
-version = "0.97.0"
+version = "0.98.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbb91080ea1574736f09029c75d42699482f275f344cca2e6a43472b870fc18e"
+checksum = "0c06d6a9613e4e27cb5b1ca56ab45b1716b62e6ae68339a5fcd6a26c07185830"
 dependencies = [
  "base64",
  "flate2",
