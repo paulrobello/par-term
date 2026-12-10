@@ -146,9 +146,9 @@ jobs:
           node-version: 22
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           components: rustfmt, clippy
 
       - name: Install Linux dependencies
@@ -184,9 +184,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
 
       - name: Install Linux dependencies
         run: |
@@ -238,9 +238,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           targets: x86_64-unknown-linux-gnu
 
       - name: Add Rust target (ensure installed)
@@ -296,9 +296,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           targets: x86_64-pc-windows-msvc
 
       - name: Add Rust target (ensure installed)
@@ -352,9 +352,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           targets: x86_64-apple-darwin
 
       - name: Add Rust target (ensure installed)
@@ -450,9 +450,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           targets: aarch64-apple-darwin
 
       - name: Add Rust target (ensure installed)
@@ -559,9 +559,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Add Rust targets (ensure installed)
@@ -694,9 +694,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
 
       - name: Install Linux dependencies
         run: |

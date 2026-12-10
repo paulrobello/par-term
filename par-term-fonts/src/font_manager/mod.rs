@@ -476,7 +476,7 @@ impl FontManager {
             .unwrap_or_else(|| (self.primary.face_index(), Arc::clone(&self.primary.data)));
         self.text_shaper.shape_text(
             text,
-            font_data_arc.as_ref().as_ref(),
+            Arc::clone(&font_data_arc),
             font_index,
             face_index,
             options,
@@ -531,7 +531,7 @@ impl FontManager {
         for range_font in &self.range_fonts {
             if char_code >= range_font.start && char_code <= range_font.end {
                 // Shape the grapheme with this font
-                let font_data = range_font.font.bytes();
+                let font_data = Arc::clone(&range_font.font.data);
                 let options = ShapingOptions::default();
                 let shaped = self.text_shaper.shape_text(
                     grapheme,
@@ -563,7 +563,7 @@ impl FontManager {
         let options = ShapingOptions::default();
         let shaped = self.text_shaper.shape_text(
             grapheme,
-            font_data_arc.as_ref().as_ref(),
+            Arc::clone(&font_data_arc),
             font_index,
             face_index,
             options,
@@ -587,7 +587,7 @@ impl FontManager {
             let options = ShapingOptions::default();
             let shaped = self.text_shaper.shape_text(
                 grapheme,
-                fallback.bytes(),
+                Arc::clone(&fallback.data),
                 font_idx,
                 fallback.face_index(),
                 options,

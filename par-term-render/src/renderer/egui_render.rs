@@ -102,6 +102,8 @@ impl Renderer {
                         }
                     }
                     egui::epaint::Primitive::Callback(_) => {}
+                    // A clear rect has no vertices; opacity forcing does not apply
+                    egui::epaint::Primitive::Clear(_) => {}
                 }
             }
         }

@@ -28,9 +28,8 @@
 //! );
 //! ```
 
-use harfrust::{
-    Feature, FontRef, GlyphBuffer, Language, Script, ShapeOptions, ShaperData, UnicodeBuffer,
-};
+use crate::font_manager::SharedFontBytes;
+use harfrust::{Buffer, Feature, Font, Language, Script, ShapeOptions, ShaperFont, shape};
 use lru::LruCache;
 use std::num::NonZeroUsize;
 use std::str::FromStr;
@@ -216,7 +215,7 @@ impl TextShaper {
     ///
     /// # Arguments
     /// * `text` - The text to shape
-    /// * `font_data` - The font data (TrueType/OpenType)
+    /// * `font_data` - The font data (TrueType/OpenType), shared bytes
     /// * `font_index` - Which loaded font `font_data` is. Identifies the
     ///   font in the shape cache, so it must differ for different fonts.
     /// * `face_index` - Which face of `font_data` to shape: 0 for a
@@ -230,7 +229,7 @@ impl TextShaper {
     pub fn shape_text(
         &mut self,
         text: &str,
-        font_data: &[u8],
+        font_data: SharedFontBytes,
         font_index: usize,
         face_index: usize,
         options: ShapingOptions,
@@ -256,15 +255,13 @@ impl TextShaper {
         let cluster_boundaries: Vec<usize> = clusters.iter().map(|(idx, _)| *idx).collect();
 
         // The face named by `face_index`. A face that does not exist, or
-        // bytes that are not a font, shape nothing.
-        let face = u32::try_from(face_index)
+        // bytes that are not a font, shape nothing. `Font` keeps the shared
+        // bytes alive; the bytes are not copied.
+        let font = u32::try_from(face_index)
             .ok()
-            .and_then(|i| FontRef::from_index(font_data, i).ok());
-        let (font, shaper_data) = match face {
-            Some(font) => {
-                let data = ShaperData::new(&font);
-                (font, data)
-            }
+            .and_then(|i| Font::new(Arc::clone(&font_data), i));
+        let font = match font {
+            Some(font) => font,
             None => {
                 // No such face, or not a font: return an empty shaped run
                 let run = Arc::new(ShapedRun {
@@ -277,12 +274,12 @@ impl TextShaper {
             }
         };
 
-        // Create Unicode buffer and add text
-        let mut unicode_buffer = UnicodeBuffer::new();
-        unicode_buffer.push_str(text);
+        // Create the shaping buffer and add text
+        let mut buffer = Buffer::new();
+        buffer.push_str(text);
 
         // Set direction
-        unicode_buffer.set_direction(if options.rtl {
+        buffer.set_direction(if options.rtl {
             harfrust::Direction::RightToLeft
         } else {
             harfrust::Direction::LeftToRight
@@ -291,17 +288,15 @@ impl TextShaper {
         // Set the script. harfrust applies no OpenType feature to a buffer
         // whose script is unset, so a missing hint is inferred from the
         // first character that carries one.
-        if let Some(script) = script_for(options.script.as_deref(), text) {
-            unicode_buffer.set_script(script);
-        }
+        buffer.set_script(script_for(options.script.as_deref(), text));
 
         // Set language hint if provided
-        if let Some(ref lang_str) = options.language {
-            // Convert language code to Language (e.g., "en", "ar", "zh")
-            if let Ok(lang) = Language::from_str(lang_str) {
-                unicode_buffer.set_language(lang);
-            }
-        }
+        buffer.set_language(
+            options
+                .language
+                .as_deref()
+                .and_then(|lang_str| Language::from_str(lang_str).ok()),
+        );
 
         // Build OpenType feature list based on options
         // Use Feature::from_str() which parses standard feature notation
@@ -348,16 +343,26 @@ impl TextShaper {
 
         // Shape the text with OpenType features. The scale is set to the
         // font's units per em so advances come out in font units.
-        let shaper = shaper_data.shaper(&font).build();
-        let glyph_buffer = shaper.shape(
-            unicode_buffer,
-            ShapeOptions::new()
-                .features(&features)
-                .scale(Some(shaper.units_per_em())),
-        );
+        let shaper_font = ShaperFont::new(&font).with_scale(i32::from(font.units_per_em()));
+        if shape(
+            &shaper_font,
+            &mut buffer,
+            ShapeOptions::new().features(&features),
+        )
+        .is_err()
+        {
+            // Shaping failed: return an empty shaped run
+            let run = Arc::new(ShapedRun {
+                text: text.to_string(),
+                glyphs: vec![],
+                total_advance: 0.0,
+                cluster_boundaries,
+            });
+            return run;
+        }
 
         // Extract shaped glyphs
-        let glyphs = self.extract_shaped_glyphs(&glyph_buffer);
+        let glyphs = self.extract_shaped_glyphs(&buffer);
 
         // Calculate total advance
         let total_advance = glyphs.iter().map(|g| g.x_advance).sum();
@@ -376,8 +381,8 @@ impl TextShaper {
         shaped_run
     }
 
-    /// Extract shaped glyphs from HarfBuzz glyph buffer
-    fn extract_shaped_glyphs(&self, buffer: &GlyphBuffer) -> Vec<ShapedGlyph> {
+    /// Extract shaped glyphs from the harfrust buffer
+    fn extract_shaped_glyphs(&self, buffer: &Buffer) -> Vec<ShapedGlyph> {
         let glyph_infos = buffer.glyph_infos();
         let glyph_positions = buffer.glyph_positions();
 

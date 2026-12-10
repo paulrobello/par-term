@@ -59,16 +59,16 @@ half = "2.7.1"
 # Font handling
 swash = "0.2.9"
 fontdb = "0.24"
-harfrust = "0.12"
+harfrust = "0.16"
 unicode-segmentation = "1.13"
 unicode-script = "0.5.9"
 lru = "0.19"
 
 # GUI
-egui = { version = "0.37", features = ["default_fonts", "monochrome_emoji_fonts"] } # both left the default set in 0.37; without monochrome_emoji_fonts the bundled NotoEmoji/emoji-icon fonts drop out of the stack and every emoji icon renders tofu
-egui-wgpu = "0.37"
-egui-winit = "0.37"
-rfd = "0.17.2"
+egui = { version = "0.38", features = ["default_fonts", "monochrome_emoji_fonts"] } # both left the default set in 0.37; without monochrome_emoji_fonts the bundled NotoEmoji/emoji-icon fonts drop out of the stack and every emoji icon renders tofu
+egui-wgpu = "0.38"
+egui-winit = "0.38"
+rfd = "0.18"
 
 # Image / media
 # default-features = false drops only the `avif` feature from image's
@@ -102,7 +102,7 @@ open = "5.3.5"
 # Network / HTTP
 ureq = { version = "3.3.0", default-features = false, features = ["native-tls", "gzip"] }
 native-tls = "0.2.18"
-mdns-sd = "0.21"
+mdns-sd = "0.22"
 url = "2"
 
 # Date / time
@@ -122,7 +122,7 @@ hostname = "0.4.2"
 sysinfo = "0.40"
 
 # File watching
-notify = "8.2"
+notify = "9"
 
 # Dev dependencies
 tempfile = "3.27"
@@ -276,8 +276,8 @@ half.workspace = true
 naga.workspace = true
 
 # Native window menus
-muda = "0.21"
-libc = "0.2.186"
+muda = "0.22"
+libc = "0.2.191"
 clap = { version = "4.6.1", features = ["derive"] }
 ureq.workspace = true
 native-tls.workspace = true
@@ -297,7 +297,7 @@ mdns-sd = { workspace = true, optional = true }       # mDNS/Bonjour service dis
 
 # Linux-specific: GTK for native menus (muda requires the gtk3 feature on Linux)
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies.muda]
-version = "0.21"
+version = "0.22"
 features = ["gtk3"]
 
 # macOS-specific: Access CAMetalLayer for performance optimization

@@ -144,6 +144,8 @@ exceptions = [
     { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
     # Community Data License Agreement Permissive 2.0 — Mozilla CA root certs via ureq.
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    # Boost Software License 1.0 (OSI-approved permissive) — file-change hashing via notify 9.
+    { allow = ["BSL-1.0"], crate = "xxhash-rust" },
 ]
 
 # ---------------------------------------------------------------------------

@@ -13,12 +13,18 @@ use std::sync::Arc;
 
 const FONT: &[u8] = include_bytes!("../fonts/DejaVuSansMono.ttf");
 
+/// `shape_text` takes shared font bytes since the harfrust 0.16 move; the
+/// test constants are `'static` slices, so wrap per call.
+fn shared(b: &'static [u8]) -> par_term_fonts::font_manager::SharedFontBytes {
+    Arc::new(b)
+}
+
 /// One shaped glyph as the tests compare it: glyph id, cluster, x advance.
 type Golden = (u32, u32, f32);
 
 fn shape(text: &str, options: ShapingOptions) -> (Vec<Golden>, f32) {
     let mut shaper = TextShaper::new();
-    let run = shaper.shape_text(text, FONT, 0, 0, options);
+    let run = shaper.shape_text(text, shared(FONT), 0, 0, options);
     (
         run.glyphs
             .iter()
@@ -168,7 +174,13 @@ fn empty_text_shapes_to_no_glyphs() {
 #[test]
 fn unparsable_font_data_shapes_to_no_glyphs() {
     let mut shaper = TextShaper::new();
-    let run = shaper.shape_text("abc", b"not a font at all", 0, 0, ShapingOptions::default());
+    let run = shaper.shape_text(
+        "abc",
+        shared(b"not a font at all"),
+        0,
+        0,
+        ShapingOptions::default(),
+    );
     assert!(run.glyphs.is_empty());
     assert_eq!(run.total_advance, 0.0);
 }
@@ -208,7 +220,7 @@ fn an_unknown_script_hint_falls_back_to_inference() {
 fn a_face_that_does_not_exist_shapes_nothing() {
     for face in [1usize, 5, usize::MAX] {
         let mut shaper = TextShaper::new();
-        let run = shaper.shape_text("fi", FONT, 0, face, ShapingOptions::default());
+        let run = shaper.shape_text("fi", shared(FONT), 0, face, ShapingOptions::default());
         assert!(
             run.glyphs.is_empty(),
             "face {face} does not exist in a single-face font, yet shaped {:?}",
@@ -231,17 +243,17 @@ fn face_zero_still_shapes_the_single_face_font() {
 #[test]
 fn the_cache_does_not_return_one_faces_run_for_another_face() {
     let mut shaper = TextShaper::new();
-    let valid = shaper.shape_text("fi", FONT, 0, 0, ShapingOptions::default());
+    let valid = shaper.shape_text("fi", shared(FONT), 0, 0, ShapingOptions::default());
 
     // Same text, same options, different face: must not be the cached run.
-    let missing = shaper.shape_text("fi", FONT, 0, 1, ShapingOptions::default());
+    let missing = shaper.shape_text("fi", shared(FONT), 0, 1, ShapingOptions::default());
     assert!(
         missing.glyphs.is_empty(),
         "the cached face 0 run was returned for face 1"
     );
 
     // And the cached face 0 run is still served correctly afterwards.
-    let again = shaper.shape_text("fi", FONT, 0, 0, ShapingOptions::default());
+    let again = shaper.shape_text("fi", shared(FONT), 0, 0, ShapingOptions::default());
     assert!(Arc::ptr_eq(&valid, &again), "face 0 should stay cached");
 }
 
@@ -255,20 +267,20 @@ fn two_fonts_with_the_same_face_number_do_not_share_a_cache_entry() {
     let mut shaper = TextShaper::new();
     let options = ShapingOptions::default();
 
-    let real = shaper.shape_text("fi", FONT, 0, 0, options.clone());
+    let real = shaper.shape_text("fi", shared(FONT), 0, 0, options.clone());
     assert_eq!(real.glyphs.len(), 1);
 
     // A different font_index with the same face number: the second font
     // is not a font at all, so it must shape nothing rather than return
     // the first font's cached run.
-    let other = shaper.shape_text("fi", OTHER, 1, 0, options.clone());
+    let other = shaper.shape_text("fi", shared(OTHER), 1, 0, options.clone());
     assert!(
         other.glyphs.is_empty(),
         "font 1 returned font 0's cached run"
     );
 
     // And the same face of the same font is still served from the cache.
-    let again = shaper.shape_text("fi", FONT, 0, 0, options);
+    let again = shaper.shape_text("fi", shared(FONT), 0, 0, options);
     assert!(
         Arc::ptr_eq(&real, &again),
         "font 0 face 0 should stay cached"
@@ -286,8 +298,8 @@ fn two_faces_of_one_collection_shape_differently() {
     let text = "WWWWW office fi";
     let options = ShapingOptions::default();
     let mut shaper = TextShaper::new();
-    let face_zero = shaper.shape_text(text, COLLECTION, 0, 0, options.clone());
-    let face_one = shaper.shape_text(text, COLLECTION, 0, 1, options.clone());
+    let face_zero = shaper.shape_text(text, shared(COLLECTION), 0, 0, options.clone());
+    let face_one = shaper.shape_text(text, shared(COLLECTION), 0, 1, options.clone());
 
     assert!(
         !face_zero.glyphs.is_empty() && !face_one.glyphs.is_empty(),
@@ -306,7 +318,7 @@ fn two_faces_of_one_collection_shape_differently() {
 
     // Face 0 of the collection is the repo font, byte for byte, so it
     // shapes exactly as the standalone file does.
-    let standalone = shaper.shape_text(text, FONT, 1, 0, options);
+    let standalone = shaper.shape_text(text, shared(FONT), 1, 0, options);
     let ids = |run: &par_term_fonts::ShapedRun| {
         run.glyphs
             .iter()
@@ -316,6 +328,6 @@ fn two_faces_of_one_collection_shape_differently() {
     assert_eq!(ids(&face_zero), ids(&standalone));
 
     // A collection with two faces has no face 2.
-    let missing = shaper.shape_text(text, COLLECTION, 0, 2, ShapingOptions::default());
+    let missing = shaper.shape_text(text, shared(COLLECTION), 0, 2, ShapingOptions::default());
     assert!(missing.glyphs.is_empty(), "face 2 does not exist");
 }

@@ -42,9 +42,9 @@ jobs:
     - name: Install Rust toolchain
       # Pinned to a stable release tag; update SHA when bumping toolchain version.
       # To find the SHA: git ls-remote https://github.com/dtolnay/rust-toolchain refs/heads/1.99.1
-      uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       with:
-        toolchain: 1.100.0
+        toolchain: 1.100.1
         components: rustfmt, clippy
 
     - name: Install Linux dependencies
@@ -101,9 +101,9 @@ jobs:
 
     - name: Install Rust toolchain
       # Same pinned SHA as the lint job and release.yml.
-      uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
       with:
-        toolchain: 1.100.0
+        toolchain: 1.100.1
 
     - name: Install Linux dependencies
       if: runner.os == 'Linux'
