@@ -103,8 +103,6 @@ impl WindowState {
 
             clipboard_image_click_guard: None,
 
-            last_osc52_clipboard: None,
-
             osc22_pointer_shape: None,
 
             overlay_state: OverlayState::default(),

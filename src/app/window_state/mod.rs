@@ -264,8 +264,6 @@ pub struct WindowState {
     pub(crate) file_transfer_state: crate::app::file_transfers::FileTransferState,
     /// Snapshot of clipboard image for restore after tmux clicks
     pub(crate) clipboard_image_click_guard: Option<ClipboardImageClickGuard>,
-    /// Last OSC 52 clipboard content applied to the system clipboard (dedup).
-    pub(crate) last_osc52_clipboard: Option<String>,
     /// The OSC 22 pointer shape last seen on the focused terminal (card
     /// 01a1476e) — the change-detection cache for `check_pointer_shape`.
     pub(crate) osc22_pointer_shape: Option<String>,

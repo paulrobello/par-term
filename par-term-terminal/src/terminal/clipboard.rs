@@ -20,6 +20,19 @@ impl TerminalManager {
         term.get_clipboard()
     }
 
+    /// Set (or clear, with `None`) the OSC 52 clipboard slot.
+    ///
+    /// The OSC 52 bridge clears the slot after taking a payload, so a
+    /// repeated identical write is a new request instead of a dedup match
+    /// (card 01a266cd). `None` clears only the slot, never the clipboard
+    /// history.
+    pub fn set_clipboard(&self, content: Option<String>) {
+        let pty = self.pty_session.lock();
+        let terminal = pty.terminal();
+        let mut term = terminal.write();
+        term.set_clipboard(content)
+    }
+
     /// Get clipboard history for a specific slot
     pub fn get_clipboard_history(&self, slot: ClipboardSlot) -> Vec<ClipboardEntry> {
         let pty = self.pty_session.lock();
