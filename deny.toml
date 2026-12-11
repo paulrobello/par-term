@@ -68,24 +68,14 @@ ignore = [
 
     # RUSTSEC-2026-0195 and RUSTSEC-2026-0194 (quick-xml <0.41) were retired
     # when the lockfile moved to quick-xml 0.41.0; cargo-deny ≥0.20 fails on
-    # ignore entries that match no crate.
-    # RUSTSEC-2024-0429 — glib 0.18.5 unsound VariantStrIter (fixed only in
-    # glib 0.20). Path: muda 0.21.2 default `gtk3` feature → gtk 0.18.2 →
-    # glib 0.18.5 (Linux menus only; not in the graph on macOS/Windows hosts).
-    # No iterator use of VariantStrIter in this tree; the fix requires muda to
-    # move to the gtk-rs 0.20 stack, which does not exist yet (muda 0.21.2 is
-    # current). Revisit on the next muda upgrade.
-    "RUSTSEC-2024-0429",
+    # ignore entries that match no crate. RUSTSEC-2024-0429 (glib 0.18.5
+    # unsound VariantStrIter, via muda's gtk3 feature) left the same way when
+    # muda 0.22 moved to the gtk 0.19 / glib 0.22 stack.
 ]
 
 # The remaining cargo-audit warnings are transitive unmaintained crates —
 # outside cargo-deny's `unmaintained = "workspace"` scope, so no ignore entry
 # applies to them. Documented here with dependency path and revisit condition:
-#
-# RUSTSEC-2024-0370 — proc-macro-error 1.0.4 unmaintained: build-time only
-#   (proc macros), no runtime code. Path: glib-macros 0.18.5 and gtk3-macros
-#   0.18.2 → the gtk 0.18 stack behind muda's gtk3 feature. Resolves together
-#   with the glib 0.20 move (their replacements use proc-macro-error2).
 #
 # RUSTSEC-2026-0192 — ttf-parser 0.25.1 unmaintained: no direct use. One
 #   arrival path remains: owned_ttf_parser 0.25.1 → ab_glyph 0.2.32 →
@@ -126,7 +116,6 @@ allow = [
     "Zlib",
     "CC0-1.0",
     "MPL-2.0",
-    "OpenSSL",
 ]
 
 # Crates whose license cannot be detected automatically but are known-good.
