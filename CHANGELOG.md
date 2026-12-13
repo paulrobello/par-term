@@ -9,6 +9,23 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ---
 
+## [0.60.0] - 2026-12-13
+
+### Added
+
+- **File drops report where they landed (DECSET 2032).** A program that enables drop-target reporting (DECSET 2032) receives the 1-based cell a dropped file landed on, written ahead of the quoted path in the same write, so a program that lays out several drop targets of its own — the par-mux attach TUI, for example — can route the drop to the part of its layout under the pointer instead of its active target. The report is sent only to programs that asked; the cell is clamped to the grid; and a drop with no cell under the pointer writes the path alone, as before. See [MOUSE_FEATURES.md](docs/features/MOUSE_FEATURES.md#file-drag-and-drop). `par-term-terminal` 0.12.0 (the drop-cell writer and reporter accessor) is a minor bump.
+
+### Changed
+
+- **Updated the terminal core and bundled par-mux to 0.99.0.** A program can ask for drop-target reporting (DECSET 2032, core 0.98.0) and par-term answers drops into that program with the cell they landed on. The bundled par-mux daemon limits each new pane's live scrollback (`[daemon] scrollback-lines`, default 10 000) and can cap the cells reserved across all live panes (`scrollback-budget-cells`, default unlimited); the attach TUI can recolor its borders, per-pane borders and scrollbar thumb at runtime (`prefix b` cycles border colors, `prefix m` colors the focused pane, a settings-dialog row recolors scrollbar thumbs), and promoting a pane to a tab names the tab, refusing a name a tab of the session already shows. A par-mux attach roster badge calms when the pane's agent has answered (core 0.98.0), and a daemon and client built from the same commit no longer warn of a version mismatch (core 0.97.0). Restage the bundled daemon with `scripts/build-par-mux.sh` after installing.
+- **Updated dependencies.** egui/egui-wgpu 0.38, harfrust 0.16.2 (`TextShaper::shape_text` takes the font bytes as `SharedFontBytes`), notify 9, muda 0.22, rfd 0.18, mdns-sd 0.22, and the Rust toolchain to 1.100.1, plus a lockfile refresh of 16 patch/minor bumps. Breaking for library consumers of `par-term-fonts` and `par-term-render` (egui types in the public render API).
+- **Sub-crate versions for this release**: `par-term-fonts` 0.5.0 and `par-term-render` 0.16.0 (breaking 0.x minor bumps — the `SharedFontBytes` shaping parameter and egui 0.38 in the public render API), `par-term-terminal` 0.12.0 (minor bump — the drop-cell report, its reporter accessor and the exit-callback wake), `par-term-scripting` 0.4.1 and `par-term-update` 0.6.3 (patch bumps). All other crates are unchanged from 0.59.0.
+
+### Fixed
+
+- **Copying the same text twice writes the clipboard again.** The OSC 52 clipboard bridge skipped a repeated identical write when the clipboard had changed by another route in between — a local copy, another app, a clipboard manager. The bridge deduplicated on content alone, and nothing invalidated that state when the clipboard changed outside the app, so the par-mux attach TUI flashed "copied N lines" while a paste kept producing the older text. The bridge now treats any pending OSC 52 payload as a new request: it consumes the pending payload from the terminal the user is looking at (the focused pane mirror in mux tabs, else the tab terminal), and a payload whose system-clipboard write fails is kept and retried on the next poll unless a newer payload arrived meanwhile. `par-term-terminal` 0.12.0 shares this fix.
+- **An inactive tab reacts the moment its shell exits.** The tab refresh loop had no wake on child death, so a shell that died without final output could leave the tab on screen up to a second (the backoffed poll interval) before the window noticed. The refresh loop now wakes through the terminal core's exit callback (core 0.99.0), which fires on the PTY reader thread at EOF and on whichever thread observes the exit.
+
 ## [0.59.0] - 2026-12-01
 
 ### Added

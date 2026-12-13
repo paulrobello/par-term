@@ -5,6 +5,7 @@ par-term provides comprehensive mouse support for text selection, URL handling, 
 ## Table of Contents
 - [Overview](#overview)
 - [Text Selection](#text-selection)
+- [File Drag and Drop](#file-drag-and-drop)
 - [URL Handling](#url-handling)
 - [Semantic History](#semantic-history)
 - [Cursor Positioning](#cursor-positioning)
@@ -133,6 +134,20 @@ mouse_triple_click_threshold: 500  # milliseconds (default)
 ### Selecting in Mouse-Tracking Apps
 
 When the program in a pane enables mouse tracking (vim, tmux, `par-mux attach`, …), clicks and drags go to that program instead of starting a local selection. Hold **Shift** while clicking or dragging to bypass tracking and select text locally — the same convention as iTerm2, Kitty, and Alacritty. The first time a pane consumes a press this way, a toast names the Shift bypass (once per pane).
+
+## File Drag and Drop
+
+Dropping a file onto a pane types its path into the program running there, quoted per the `dropped_file_quote_style` setting (single quotes by default). The drop lands on the focused pane of a split, or the tab's terminal otherwise. On a mux tab the path is not pasted at all: the file is uploaded to the daemon and its daemon-side path is pasted instead (see [MUX.md](MUX.md#inline-graphics-and-file-drops)), and a tmux gateway tab receives the path through the tmux paste path.
+
+### Drop-Target Reporting (DECSET 2032)
+
+A program that enables DECSET 2032 wants to know where a drop hit its own layout — the par-mux attach TUI, for example, lays out several targets per session. When that mode is set, par-term writes the drop cell ahead of the path, in the same write, as a device status report:
+
+```
+ESC [ ? 2032 ; col ; row n
+```
+
+The cell is 1-based and clamped to the grid; a drop with no cell under the pointer (a point outside the terminal grid) writes the path alone. A program that never asked gets no report, so drops keep pasting the plain path.
 
 ## URL Handling
 

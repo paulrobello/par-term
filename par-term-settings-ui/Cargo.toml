@@ -18,7 +18,7 @@ par-term-config = { path = "../par-term-config", version = "0.22.0" }
 par-term-keybindings = { path = "../par-term-keybindings", version = "0.3.0" }
 
 # Plugin manifest types (Automation > Plugins section)
-par-term-scripting = { path = "../par-term-scripting", version = "0.4.0" }
+par-term-scripting = { path = "../par-term-scripting", version = "0.4.1" }
 
 # egui for UI
 egui.workspace = true

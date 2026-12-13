@@ -43,6 +43,16 @@ New to par-term? The [Getting Started Guide](docs/guides/GETTING_STARTED.md) wal
 
 ## What's New
 
+### 0.60.0
+
+A clipboard and drag-and-drop release: the OSC 52 clipboard bridge copies the same text twice without silently dropping the second write, file drops report the cell they landed on to programs that ask (DECSET 2032), and a tab whose shell dies closes immediately instead of lingering up to a second. Core 0.99.0 brings the par-mux daemon scrollback limits and attach-TUI color settings; the bundled par-mux daemon needs restaging after install.
+
+- **OSC 52 repeat fix** — copying the same text twice, with another copy in between, writes the clipboard both times; the bridge used to treat the second identical request as a dedup match of the first and skip it while the attach TUI flashed "copied N lines".
+- **Drop-target reporting** — a program that enables DECSET 2032 receives the cell a dropped file landed on ahead of the quoted path, so a multi-target program like the par-mux attach TUI can route the drop; see [MOUSE_FEATURES.md](docs/features/MOUSE_FEATURES.md#file-drag-and-drop).
+- **Instant shell-exit reaction** — a tab closes the moment its shell dies, waking through the core's exit callback instead of waiting out its poll interval (up to 1 s on a backoffed inactive tab).
+- **Core 0.99.0** — the bundled par-mux daemon gains per-pane scrollback limits (`scrollback-lines`, `scrollback-budget-cells`), the attach TUI gains runtime border, per-pane and scrollbar-thumb color settings, and promoting a pane to a tab names the tab. Restage the bundled daemon with `scripts/build-par-mux.sh` after installing.
+- **Sub-crates** — `par-term-fonts` 0.5.0 and `par-term-render` 0.16.0 (breaking for library consumers), `par-term-terminal` 0.12.0, `par-term-scripting` 0.4.1, `par-term-update` 0.6.3.
+
 ### 0.59.0
 
 A rendering release: apps can draw styled lines on cell edges and centrelines through the draft `DCS 1 + b` cell-border protocol, rendered as GPU quads by the geometry engine shared with the terminal core, with a setting to turn it off. Core 0.95.0 keeps par-mux attach render clients in reflow lockstep with the daemon grid and answers cell-border support declarations with a same-frame snapshot; the bundled par-mux daemon needs restaging after install.
