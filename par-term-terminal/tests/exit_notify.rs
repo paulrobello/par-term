@@ -37,15 +37,12 @@ fn exit_notify_fires_when_child_exits() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        tokio::time::timeout(
-            Duration::from_secs(15),
-            async {
-                tokio::select! {
-                    _ = notify.notified() => {}
-                    _ = poll => {}
-                }
-            },
-        )
+        tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::select! {
+                _ = notify.notified() => {}
+                _ = poll => {}
+            }
+        })
         .await
         .expect("child's exit observed within 15s (exit callback or liveness poll)");
     });
