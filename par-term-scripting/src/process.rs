@@ -579,11 +579,34 @@ mod tests {
         p.stop();
     }
 
+    /// Generous ceiling for subprocess-exit waits: CI machines can be slow,
+    /// while a genuinely stuck child fails assertions on the returned status
+    /// instead of hanging.
+    const EXIT_POLL_DEADLINE: Duration = Duration::from_secs(5);
+
+    /// Poll until the child exits or the deadline passes, returning the last
+    /// observed status. A child that has not exited by then reads as Running,
+    /// so assertions on Exited fail cleanly rather than a fixed sleep
+    /// deciding whether the child "has" exited.
+    fn poll_until_exited(p: &mut ScriptProcess, deadline: Duration) -> ScriptStatus {
+        let start = Instant::now();
+        loop {
+            match p.poll_status() {
+                ScriptStatus::Running if start.elapsed() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                final_status => return final_status,
+            }
+        }
+    }
+
     #[test]
     fn poll_status_exited_clean_for_exit_zero() {
         let mut p = ScriptProcess::spawn("true", &[], &no_env()).expect("spawn true");
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(p.poll_status(), ScriptStatus::Exited { success: true });
+        assert_eq!(
+            poll_until_exited(&mut p, EXIT_POLL_DEADLINE),
+            ScriptStatus::Exited { success: true }
+        );
         // sticky: a second poll reports the same outcome without re-querying the OS
         assert_eq!(p.poll_status(), ScriptStatus::Exited { success: true });
     }
@@ -591,15 +614,42 @@ mod tests {
     #[test]
     fn poll_status_exited_failure_for_nonzero_exit() {
         let mut p = ScriptProcess::spawn("false", &[], &no_env()).expect("spawn false");
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(p.poll_status(), ScriptStatus::Exited { success: false });
+        assert_eq!(
+            poll_until_exited(&mut p, EXIT_POLL_DEADLINE),
+            ScriptStatus::Exited { success: false }
+        );
     }
 
     #[test]
     fn is_running_false_after_exit() {
         let mut p = ScriptProcess::spawn("true", &[], &no_env()).expect("spawn true");
-        std::thread::sleep(Duration::from_millis(50));
+        poll_until_exited(&mut p, EXIT_POLL_DEADLINE);
         assert!(!p.is_running());
+    }
+
+    /// Regression guard for the nightly flake: a child that exits after more
+    /// than the old fixed 50 ms sleep is still detected, with the correct
+    /// success flag.
+    #[test]
+    fn poll_status_detects_exit_after_more_than_50ms() {
+        let mut p = ScriptProcess::spawn("sh", &["-c", "sleep 0.2; exit 3"], &no_env())
+            .expect("spawn sh -c 'sleep 0.2; exit 3'");
+        assert_eq!(
+            poll_until_exited(&mut p, EXIT_POLL_DEADLINE),
+            ScriptStatus::Exited { success: false }
+        );
+    }
+
+    /// A child that never exits stays bounded: the helper reports Running at
+    /// the deadline instead of hanging, so an Exited assertion fails cleanly.
+    #[test]
+    fn poll_until_exited_returns_running_at_deadline_for_live_child() {
+        let mut p = ScriptProcess::spawn("sleep", &["30"], &no_env()).expect("spawn sleep");
+        assert_eq!(
+            poll_until_exited(&mut p, Duration::from_millis(300)),
+            ScriptStatus::Running
+        );
+        p.stop();
     }
 
     /// A child that never reads stdin cannot make send_event block: once the
