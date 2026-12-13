@@ -36,6 +36,12 @@ pub(crate) fn spawn_refresh_task(
 
     runtime.spawn(async move {
         let mut last_gen = 0u64;
+        // The core's exit callback pokes this notify when the session's
+        // child is gone; waking on it makes the death-edge redraw immediate
+        // instead of waiting out the poll interval. Fetched on the first
+        // tick that gets the terminal lock; until then the loop falls back
+        // to the plain interval sleep.
+        let mut exit_notify: Option<Arc<tokio::sync::Notify>> = None;
         let mut was_running: Option<bool> = None;
         let mut idle_streak = 0u32;
 
@@ -47,9 +53,23 @@ pub(crate) fn spawn_refresh_task(
             } else {
                 inactive_poll_interval(inactive_interval_ms, idle_streak)
             };
-            tokio::time::sleep(tokio::time::Duration::from_millis(interval_ms)).await;
+            // Until the handle is fetched, the notified branch parks forever
+            // and the select degenerates to the plain interval sleep.
+            let notified = async {
+                match exit_notify.as_ref() {
+                    Some(notify) => notify.notified().await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            tokio::select! {
+                _ = tokio::time::sleep(tokio::time::Duration::from_millis(interval_ms)) => {}
+                _ = notified => {}
+            }
 
             let should_redraw = if let Ok(term) = terminal.try_read() {
+                if exit_notify.is_none() {
+                    exit_notify = Some(term.exit_notify());
+                }
                 let current_gen = term.update_generation();
                 let gen_changed = current_gen > last_gen;
                 if gen_changed {

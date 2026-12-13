@@ -23,6 +23,7 @@ pub use par_term_emu_core_rust::terminal::{ClipboardEntry, ClipboardSlot};
 
 pub(crate) mod border_store;
 pub mod clipboard;
+pub(crate) mod exit_notify;
 pub mod graphics;
 pub mod hyperlinks;
 mod input_queue;
@@ -49,6 +50,8 @@ pub use spawn::coprocess_env;
 pub struct TerminalManager {
     /// The underlying PTY session
     pub(crate) pty_session: Arc<Mutex<PtySession>>,
+    /// Wake handle poked by the core's exit callback; see [`exit_notify`].
+    pub(crate) exit_notify: Arc<tokio::sync::Notify>,
     /// Terminal dimensions (cols, rows)
     pub(crate) dimensions: (usize, usize),
     /// Color theme for ANSI colors
@@ -137,12 +140,13 @@ impl TerminalManager {
             scrollback_size
         );
 
-        let pty_session = PtySession::new(cols, rows, scrollback_size);
+        let mut pty_session = PtySession::new(cols, rows, scrollback_size);
         // Core audit SEC-005 flipped OSC 7 cwd tracking to opt-in; par-term's
         // profile auto-switch and semantic-history cwd consumers predate that
         // flip and opt back in at creation, the same embedder adaptation the
         // core's own mux documents for its pane spawn.
         pty_session.with_terminal_mut(|t| t.set_accept_osc7(true));
+        let exit_notify = exit_notify::wire(&mut pty_session);
         // Cell borders stay at the core default (off) here: the app configures
         // them from `panes.cell_borders` in configure_terminal_from_config, so
         // a terminal created while the setting is off never advertises the
@@ -151,6 +155,7 @@ impl TerminalManager {
 
         Ok(Self {
             pty_session,
+            exit_notify,
             dimensions: (cols, rows),
             theme: Theme::default(),
             scrollback_metadata: ScrollbackMetadata::new(),
