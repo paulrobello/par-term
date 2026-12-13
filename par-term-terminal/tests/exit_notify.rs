@@ -13,6 +13,11 @@ use std::time::Duration;
 #[test]
 fn exit_notify_fires_when_child_exits() {
     let mut mgr = TerminalManager::new(80, 24).expect("terminal manager");
+    // An instant natural exit on each platform; `true` has no Windows binary.
+    #[cfg(windows)]
+    mgr.spawn_custom_shell_with_args("cmd.exe", &["/c".to_string(), "exit".to_string()])
+        .expect("spawn cmd /c exit");
+    #[cfg(not(windows))]
     mgr.spawn_custom_shell("true").expect("spawn true(1)");
     let notify = mgr.exit_notify();
 
