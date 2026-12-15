@@ -68,13 +68,13 @@ fn connect(path: &Path) -> MuxSessionClient {
 /// Poll until an action matching `wanted` arrives; return everything seen.
 fn wait_for(
     client: &mut MuxSessionClient,
-    wanted: impl Fn(&SyncAction) -> bool,
+    mut wanted: impl FnMut(&SyncAction) -> bool,
 ) -> Vec<SyncAction> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut seen = Vec::new();
     while Instant::now() < deadline {
         let actions = client.poll_actions();
-        let hit = actions.iter().any(&wanted);
+        let hit = actions.iter().any(&mut wanted);
         seen.extend(actions);
         if hit {
             return seen;
@@ -82,6 +82,21 @@ fn wait_for(
         std::thread::sleep(Duration::from_millis(25));
     }
     panic!("expected action never arrived within 10s; saw: {seen:?}");
+}
+
+fn wait_for_pane_text(client: &mut MuxSessionClient, text: &[u8]) {
+    let mut output = Vec::new();
+    wait_for(client, |action| {
+        if let SyncAction::PaneOutput {
+            pane_id: 1000,
+            data,
+        } = action
+        {
+            output.extend_from_slice(data);
+            return output.windows(text.len()).any(|window| window == text);
+        }
+        false
+    });
 }
 
 /// Map every daemon pane to a native pane id (`1000 + tmux id`) — the
@@ -248,21 +263,32 @@ fn mixed_payload_with_key_name_text_reaches_the_pane_literally() {
     let _daemon = spawn_daemon(&path);
     let mut client = connect(&path);
 
-    let outcome = client.create_or_attach("mixed").expect("create_or_attach");
-    assert!(
-        matches!(outcome, AttachOutcome::Created(_)),
-        "fresh daemon has no session to attach to: {outcome:?}"
-    );
-    wait_for(&mut client, |a| matches!(a, SyncAction::CreateTab { .. }));
-    adopt_panes(&mut client);
+    #[cfg(unix)]
+    {
+        // CreateTab only means the PTY was spawned, not that its child has
+        // finished configuring echo. Use a reader with no interactive startup.
+        let reply = client
+            .send_checked(
+                "new-session -s mixed -- /bin/sh -c 'stty echo icanon isig && echo compat-ready && read -r line'",
+            )
+            .expect("new-session reply");
+        assert!(reply.ok, "new-session failed: {reply:?}");
+        adopt_panes(&mut client);
+        wait_for_pane_text(&mut client, b"compat-ready");
+    }
+    #[cfg(not(unix))]
+    {
+        let outcome = client.create_or_attach("mixed").expect("create_or_attach");
+        assert!(
+            matches!(outcome, AttachOutcome::Created(_)),
+            "fresh daemon has no session to attach to: {outcome:?}"
+        );
+        wait_for(&mut client, |a| matches!(a, SyncAction::CreateTab { .. }));
+        adopt_panes(&mut client);
+    }
 
     client.send_keys(0, b"say C-c now").expect("send-keys");
-    wait_for(&mut client, |a| match a {
-        SyncAction::PaneOutput { pane_id, data } => {
-            *pane_id == 1000 && String::from_utf8_lossy(data).contains("say C-c now")
-        }
-        _ => false,
-    });
+    wait_for_pane_text(&mut client, b"say C-c now");
 
     let _ = std::fs::remove_file(&path);
 }
