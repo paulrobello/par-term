@@ -27,12 +27,10 @@ impl WindowState {
     pub(crate) fn detect_urls(&mut self, data: UrlDetectData<'_>) {
         let UrlDetectData {
             cells: visible_cells,
-            wrap_flags,
             cols,
-            rows,
             scroll_offset,
+            ..
         } = data;
-
         if visible_cells.is_empty() || cols == 0 {
             return;
         }
@@ -92,11 +90,83 @@ impl WindowState {
             tab.get_cwd()
         };
 
+        let new_urls = data.detect(
+            &hyperlink_urls,
+            self.config.load().semantic_history.semantic_history_enabled,
+            pane_cwd.as_deref(),
+        );
+        // Commit the new URL list.
+        // Hover state (hovered_url, hovered_url_bounds) and cursor are intentionally
+        // NOT touched here — mouse_move owns that state. On the next mouse-move event,
+        // mouse_move will verify the hovered URL still exists in the new list and clear
+        // hover + cursor if it has scrolled away. This avoids cursor flicker that would
+        // occur if we reset the cursor here and then had to restore it immediately after.
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.active_mouse_mut().detected_urls = new_urls;
+            tab.active_mouse_mut().url_detect_scroll_offset = scroll_offset;
+        }
+    }
+}
+
+/// Some TUIs paint each row separately, leaving no soft-wrap marker. Require
+/// an HTTP query at the margin and query syntax at column zero, not just a
+/// full row followed by another word.
+fn continues_query(previous: &[Cell], next: &[Cell]) -> bool {
+    let boundary = |cell: &Cell| cell.hyperlink_id.is_some() || cell.grapheme.trim().is_empty();
+    if boundary(&previous[previous.len() - 1]) || boundary(&next[0]) {
+        return false;
+    }
+    let token: String = next
+        .iter()
+        .take_while(|cell| !boundary(cell))
+        .map(|cell| &*cell.grapheme)
+        .collect();
+    if token.contains("://") || token.starts_with("www.") || !token.contains('=') {
+        return false;
+    }
+    let start = previous.iter().rposition(boundary).map_or(0, |i| i + 1);
+    let prefix: String = previous[start..]
+        .iter()
+        .map(|cell| &*cell.grapheme)
+        .collect();
+    let Some((base, query)) = prefix.split_once('?') else {
+        return false;
+    };
+    if !base.starts_with("https://") && !base.starts_with("http://") {
+        return false;
+    }
+    // A new assignment cannot continue an already assigned value without '&'.
+    let field = query.rsplit('&').next().unwrap_or_default();
+    let leading = token.split('&').next().unwrap_or_default();
+    if field.contains('=') && leading.contains('=') {
+        return false;
+    }
+    token.contains('&')
+        || token
+            .as_bytes()
+            .windows(3)
+            .any(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
+}
+
+impl UrlDetectData<'_> {
+    fn detect(
+        self,
+        hyperlink_urls: &std::collections::HashMap<u32, String>,
+        semantic_history: bool,
+        pane_cwd: Option<&str>,
+    ) -> Vec<url_detection::DetectedUrl> {
+        let UrlDetectData {
+            cells: visible_cells,
+            wrap_flags,
+            cols,
+            rows,
+            scroll_offset,
+        } = self;
+
         // Build new URL list into a local vec — keeps detected_urls stable
         // until the full list is ready so there is no intermediate empty-list frame.
         let mut new_urls: Vec<url_detection::DetectedUrl> = Vec::new();
 
-        let wrapped = wrap_flags;
         let mut row = 0usize;
         while row < rows {
             let start_idx = row * cols;
@@ -109,8 +179,12 @@ impl WindowState {
             // logical line, so a URL split across a wrap is matched as a whole.
             let mut group_end = row + 1;
             while group_end < rows
-                && wrapped.get(group_end).copied().unwrap_or(false)
                 && group_end * cols + cols <= visible_cells.len()
+                && (wrap_flags.get(group_end).copied().unwrap_or(false)
+                    || continues_query(
+                        &visible_cells[row * cols..group_end * cols],
+                        &visible_cells[group_end * cols..(group_end + 1) * cols],
+                    ))
             {
                 group_end += 1;
             }
@@ -161,7 +235,7 @@ impl WindowState {
                     let osc8_urls = url_detection::detect_osc8_hyperlinks(
                         row_cells,
                         r + scroll_offset,
-                        &hyperlink_urls,
+                        hyperlink_urls,
                     );
                     new_urls.extend(osc8_urls);
                 }
@@ -169,13 +243,12 @@ impl WindowState {
 
             // Detect file paths for semantic history (if enabled), using the same
             // wrap-aware segmentation as URLs.
-            if self.config.load().semantic_history.semantic_history_enabled {
+            if semantic_history {
                 let file_paths = url_detection::detect_file_paths_in_line(&line, absolute_row);
                 // Bare-relative matches (e.g. docs/foo.html) are only surfaced
                 // when the path exists under the pane cwd; the other arms
                 // (~/, ./, ../, absolute) pass through unchanged.
-                let file_paths =
-                    url_detection::filter_bare_relative_paths(file_paths, pane_cwd.as_deref());
+                let file_paths = url_detection::filter_bare_relative_paths(file_paths, pane_cwd);
                 for fp in file_paths {
                     crate::debug_trace!(
                         "SEMANTIC",
@@ -200,16 +273,7 @@ impl WindowState {
             row = group_end;
         }
 
-        // Commit the new URL list.
-        // Hover state (hovered_url, hovered_url_bounds) and cursor are intentionally
-        // NOT touched here — mouse_move owns that state. On the next mouse-move event,
-        // mouse_move will verify the hovered URL still exists in the new list and clear
-        // hover + cursor if it has scrolled away. This avoids cursor flicker that would
-        // occur if we reset the cursor here and then had to restore it immediately after.
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.active_mouse_mut().detected_urls = new_urls;
-            tab.active_mouse_mut().url_detect_scroll_offset = scroll_offset;
-        }
+        new_urls
     }
 }
 
@@ -262,5 +326,68 @@ fn push_url_segments(
             hyperlink_id: None,
             item_type: item_type.clone(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detect(first: &str, second: &str, wrapped: bool) -> Vec<url_detection::DetectedUrl> {
+        let cols = first.len();
+        assert!(second.len() <= cols);
+        let cells: Vec<Cell> = format!("{first}{second:cols$}")
+            .chars()
+            .map(|ch| Cell {
+                grapheme: ch.into(),
+                ..Cell::default()
+            })
+            .collect();
+        UrlDetectData {
+            cells: &cells,
+            wrap_flags: &[false, wrapped],
+            cols,
+            rows: 2,
+            scroll_offset: 3,
+        }
+        .detect(&Default::default(), false, None)
+    }
+
+    #[test]
+    fn hard_break_keeps_unrelated_rows_separate() {
+        let first = "https://example.org/auth?client=test";
+        for next in [
+            "ordinary text",
+            "HOME=/tmp",
+            "other=one&more=two",
+            "https://other.org/?a=1&b=2",
+            " &other=x",
+        ] {
+            let urls = detect(first, next, false);
+            assert_eq!(urls[0].url, first);
+        }
+        assert_eq!(
+            detect("https://example.org/path", "&other=x", false)[0].url,
+            "https://example.org/path"
+        );
+    }
+
+    #[test]
+    fn wrapped_query_click() {
+        let first = "https://example.org/auth?client=test&redir";
+        let second = "ect_uri=http%3A%2F%2Fexample.org&state=x";
+        for wrapped in [true, false] {
+            let urls = detect(first, second, wrapped);
+            for (col, row) in [(0, 3), (first.len() - 1, 3), (0, 4), (second.len() - 1, 4)] {
+                assert_eq!(
+                    url_detection::find_url_at_position(&urls, col, row)
+                        .unwrap()
+                        .url,
+                    format!("{first}{second}"),
+                    "wrapped={wrapped}"
+                );
+            }
+            assert!(url_detection::find_url_at_position(&urls, second.len(), 4).is_none());
+        }
     }
 }
