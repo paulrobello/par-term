@@ -3839,7 +3839,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-config"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "anyhow",
  "dirs",
@@ -3909,7 +3909,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-fonts"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "fontdb",
@@ -3979,7 +3979,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-render"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4004,7 +4004,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-scripting"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "libc",
  "log",
@@ -4045,7 +4045,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-ssh"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "dirs",
  "log",
@@ -4055,7 +4055,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-terminal"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "log",
  "par-term-config",
@@ -4083,7 +4083,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-update"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "anyhow",
  "jiff",
