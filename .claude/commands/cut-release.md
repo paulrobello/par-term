@@ -7,9 +7,10 @@ description: Bump version, update docs, sanity check and deploy project
 - Bump version update changelog and readme
 
 **IMPORTANT: Subcrate Version Bumping**
-Before committing, check if any workspace subcrates have changes since their last published version:
-1. Run `git log --oneline <last-tag>..HEAD -- par-term-*/` to find changes in each subcrate
-2. For each subcrate with changes, bump in dependency order:
+Before committing, find every workspace subcrate that differs from its last published version:
+1. Run `git log --oneline <last-tag>..HEAD -- par-term-*/` for a first look at changed subcrates. It is not sufficient on its own: a subcrate that inherits a dependency version from the root `[workspace.dependencies]` table (the core pin, egui, notify) gets a different published manifest although no file in its directory changed.
+2. Decide by packaged form. Run `cargo package --workspace --no-verify --allow-dirty`, then compare the files in each `target/package/<name>-<version>.crate` with the published crate at `https://static.crates.io/crates/<name>/<name>-<version>.crate` (ignore `Cargo.lock`, `Cargo.toml.orig` and `.cargo_vcs_info.json`). A version that is already on crates.io and differs is stale and needs a bump; a version missing from crates.io is already being published.
+3. For each subcrate with changes, bump in dependency order:
 
 ```
 Layer 0 — No internal deps (bump in any order):
@@ -39,20 +40,21 @@ Layer 4 — Root crate (bump last):
   par-term              → all of the above
 ```
 
-3. For each bumped subcrate:
+4. For each bumped subcrate:
    - Bump the `version` field in the subcrate's own `Cargo.toml` (patch for bug fixes, minor for features)
    - Update all crates that depend on it to reference the new version in their `[dependencies]` section
 
-4. **Workspace Dependencies**:
+5. **Workspace Dependencies**:
    The root `Cargo.toml` has a `[workspace.dependencies]` table that centralizes all shared external dependency versions. When upgrading external deps:
    - Update the version ONLY in the root `[workspace.dependencies]` table — subcrates inherit via `dep.workspace = true`
    - Do NOT edit individual subcrate `Cargo.toml` files for external dep version bumps
    - If a subcrate needs an extra feature on a workspace dep, it uses `dep = { workspace = true, features = ["extra"] }`
-   - Internal workspace crate references (par-term-config, par-term-fonts, etc.) are still path deps with explicit version fields — these DO need updating per step 3
+   - Internal workspace crate references (par-term-config, par-term-fonts, etc.) are still path deps with explicit version fields — these DO need updating per step 4
 
-5. Run `cargo check --workspace` to verify all version references are correct
-6. Run `cargo publish --workspace --dry-run --allow-dirty` before deploying. It packages and compiles every crate in dependency order against a local overlay, so a never-published internal crate, a stale version requirement, or a file outside a crate's directory fails here instead of mid-publish. A crates.io publish cannot be undone.
-7. A new sub-crate must also be added to the `publish_if_needed` list in `.github/workflows/release.yml`, in its layer. The workflow does not discover crates on its own.
+6. Run `cargo check --workspace` to verify all version references are correct
+7. Run `cargo publish --workspace --dry-run --allow-dirty` before deploying. It packages and compiles every crate in dependency order against a local overlay, so a never-published internal crate, a stale version requirement, or a file outside a crate's directory fails here instead of mid-publish. A crates.io publish cannot be undone. It compiles each crate against the local path crates, so a stale published manifest of another subcrate does not fail here.
+8. A new sub-crate must also be added to the `publish_if_needed` list in `.github/workflows/release.yml`, in its layer. The workflow does not discover crates on its own.
+9. Prove the published graph before tagging. Unpack the packages into one directory each, write a scratch project with `par-term = "=<version>"` and a `[patch.crates-io]` path entry for every crate being republished (subcrates that stay published come from the registry), then run `cargo generate-lockfile` and `cargo check` in it. The lockfile must hold one version of each par-term crate and the check must pass; otherwise fix the bump set. v0.60.1 is the worked case: the published 0.59.0 and 0.60.0 did not compile from crates.io.
 
 This ensures crates.io publishes have the correct versions with all changes, preventing build failures like missing type exports.
 
@@ -68,7 +70,7 @@ commit changes, then sync with remote before pushing:
    `git rebase origin/main` — resolve any conflicts, then continue. Never `git push --force` to `main` — it would discard those remote-only commits.
 4. Push: `git push origin main` (fast-forwards cleanly after the rebase).
 
-- Run `make deploy` — publishing is tag-gated: it creates+pushes the `v<version>` tag, which is the release approval and triggers Release and Deploy. A plain `gh workflow run "Release and Deploy"` builds/tests only and publishes nothing.
+- Run `make deploy` — publishing is tag-gated: it creates+pushes the `v<version>` tag, which is the release approval and triggers Release and Deploy. A plain `gh workflow run "Release and Deploy"` builds/tests only and publishes nothing. When the tag already exists locally, check `git rev-list -n1 v<version>` against HEAD first: the target pushes an existing local tag instead of creating one, and `git fetch` re-imports a tag deleted from origin. After a tag move, delete the tag on origin first, then locally.
 - After the tag exists: `make bump-installer-ref REF=v<version>` (RELEASING.md step 4) and commit `gh-pages/install-shell-integration.sh` — the `check-installer-ref` gate fails while any released tag is newer than the pin, so this step is required for the next gate to pass. If a failed release leg forces a tag move (fix + delete remote tag + re-tag), re-run the bump so the pin references the new tag commit, and commit that as a follow-up.
 - Monitor cicd every 5 minutes for issues and fix any found and re-trigger deploy
 - After deploy is completed run `git pull; make install clean`
