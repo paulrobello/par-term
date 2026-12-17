@@ -9,6 +9,19 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ---
 
+## [0.60.1] - 2026-12-17
+
+### Changed
+
+- **Updated the terminal core and bundled par-mux to 0.100.2.** par-mux repairs the 42 defects of a second adversarial review. A control client that half-closes its socket after one command still reads its reply, a connection closed for a protocol violation delivers the error reply first, a `-t` target with a control character is refused instead of being pasted into a protocol line, `--stop` and `--restart` against a stopped or wedged daemon wait on one reply deadline instead of forever, `--stop` exits non-zero when the final state save fails, and restore re-validates the saved tree instead of trusting it. One wrong-typed config value now costs that key instead of the whole config file. Resize reflow keeps every cell: lines that hold wide characters are no longer deleted at one column, and the cursor line's overflow wraps instead of truncating. A name or title with an apostrophe (`rename-window -t @N it's docs`) is accepted again, after the 0.100.0 quote-balance gate refused it as an unterminated quote. Restage the bundled daemon with `scripts/build-par-mux.sh` after installing.
+- **Sub-crate versions for this release**: `par-term-badge` 0.1.1, `par-term-integrations` 0.1.1, `par-term-input` 0.2.3, `par-term-keybindings` 0.3.1, `par-term-mcp` 0.3.3, `par-term-tmux` 0.3.5, `par-term-mux` 0.7.4 and `par-term-settings-ui` 0.24.4 (patch bumps). The first seven were last published at 0.58.0 and still required `par-term-config` 0.21 or the terminal core 0.92 on crates.io, so a build of the published `par-term` 0.59.0 or 0.60.0 resolved more than one version of each. Their library sources are unchanged; `par-term-mux` 0.7.4 also carries a compat integration test that waits for the pane's readiness marker before it types. All other crates are unchanged from 0.60.0.
+
+### Fixed
+
+- **Resizing a window no longer leaves blank strips at the right and bottom of a full-screen program.** The `snap_window_to_grid` setting asked the window system for a cell-aligned size on every resize event of a drag. macOS holds those requests until the drag ends and then honors them back to back, so the terminal passed through every cell size the drag had crossed within a few milliseconds. An alternate-screen grid cropped by the smallest of them and regrown stays blank, because the program sees no net size change and never repaints. A resize now arms one alignment request, sent after the window has stopped changing size for 250 ms and is no longer in a live resize. See [TROUBLESHOOTING.md](docs/guides/TROUBLESHOOTING.md#blank-strips-at-the-right-or-bottom-after-resizing-a-window).
+- **A pane backed by a par-mux daemon redraws at its new size after a layout change.** A resize that found the terminal lock busy was skipped and never retried. The daemon had already resized the PTY, so the program redrew at the new size while the pane's stale local grid clipped it at the old bounds, leaving the bottom and the side blank until a later resize won the lock. A lock-contended resize is now parked and applied on a later frame.
+- **A sign-in URL that a program paints across two rows opens whole.** URL detection joined rows only where the terminal's own line-wrap flag marked the continuation. Some programs paint each row of a long sign-in address separately, with no wrap marker, so Cmd+click (Ctrl+click on Windows and Linux) opened only the first row. An `http` or `https` address with a query string that reaches the right margin is now joined with a row that continues the query at column zero. See [MOUSE_FEATURES.md](docs/features/MOUSE_FEATURES.md#known-fixes).
+
 ## [0.60.0] - 2026-12-13
 
 ### Added

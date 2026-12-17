@@ -15,6 +15,8 @@ Centralized guide for diagnosing and resolving common issues with par-term. Each
   - [Font Rendering Problems](#font-rendering-problems)
   - [HiDPI and Scaling Issues](#hidpi-and-scaling-issues)
   - [Window Blank or Stale After a Display Change (macOS)](#window-blank-or-stale-after-a-display-change-macos)
+  - [Blank Strips at the Right or Bottom After Resizing a Window](#blank-strips-at-the-right-or-bottom-after-resizing-a-window)
+  - [Pane Blank at the Bottom or Side After a Layout Change](#pane-blank-at-the-bottom-or-side-after-a-layout-change)
   - [Inline Graphics Not Displaying](#inline-graphics-not-displaying)
 - [Shader Issues](#shader-issues)
   - [Shader Not Loading](#shader-not-loading)
@@ -294,6 +296,22 @@ sudo pacman -S gtk3 libxkbcommon wayland libxcb alsa-lib
 **Cause:** The GPU surface became invalid when the display configuration changed. Older par-term versions only reconfigured the rendering surface on a window resize, so a monitor change without a resize left the surface stale.
 
 **Solution:** par-term 0.45.0 and later recover automatically: screen-parameter change notifications are coalesced and routed through the event loop, and the `CAMetalLayer` and wgpu surface are reconfigured without waiting for a resize. If you see this behavior, update par-term. As a workaround on older versions, briefly resize the affected window.
+
+### Blank Strips at the Right or Bottom After Resizing a Window
+
+**Symptom:** After resizing a window by dragging its edge, a full-screen program such as an editor shows blank strips at the right and bottom edges until the next resize.
+
+**Cause:** The `snap_window_to_grid` setting asked the window system for a cell-aligned size on every resize event of the drag. macOS holds those requests until the drag ends and then honors them back to back, so the terminal passed through every cell size the drag had crossed within a few milliseconds. A grid cropped by the smallest of them and regrown stays blank, because the program sees no net size change and never repaints.
+
+**Solution:** par-term 0.60.1 and later send one alignment request, after the window has stopped changing size for 250 ms and is no longer in a live resize. If you see this behavior, update par-term. As a workaround on older versions, resize the window again; the strips disappear on the next resize.
+
+### Pane Blank at the Bottom or Side After a Layout Change
+
+**Symptom:** After a divider drag or another layout change, one pane keeps blank areas at its bottom or side, although the program in it has already redrawn at the new size.
+
+**Cause:** In a tab attached to a par-mux session the daemon resizes the PTY on its own. par-term applies the same resize to its copy of the pane's grid, and a resize that found the terminal busy was dropped and never retried, so the redraw stayed clipped at the old size until a later resize succeeded.
+
+**Solution:** par-term 0.60.1 and later hold a resize that finds the terminal busy and apply it on a later frame. If you see this behavior, update par-term. As a workaround on older versions, change the layout again.
 
 ### Inline Graphics Not Displaying
 

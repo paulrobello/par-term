@@ -353,6 +353,8 @@ The Pointer > Mouse page in Settings (Settings > Pointer > Mouse) provides the o
 ## Known Fixes
 
 The following mouse-related issues have been resolved:
+- **Sign-in URL painted across two rows** -- an `http` or `https` address with a query string that a program paints across two rows without a line-wrap marker, as the sign-in prompts of command-line tools do, is detected as one URL; Cmd+click (Ctrl+click on Windows and Linux) opens the whole address instead of only its first row
+
 - **Soft-wrapped URL Cmd+click truncation** -- wrap-continuation flags are captured with the rendered cell snapshot, so a URL split across lines no longer opens only the first line when detection reacquires a terminal lock after cell extraction
 
 - **Text Selection in Mouse-Tracking Apps** -- Holding Shift while clicking or dragging now bypasses application mouse tracking to allow local text selection. This matches the standard behavior of iTerm2, Kitty, and Alacritty for apps like `less`, `vim`, and `htop` that enable mouse tracking on the alternate screen

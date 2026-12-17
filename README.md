@@ -43,6 +43,16 @@ New to par-term? The [Getting Started Guide](docs/guides/GETTING_STARTED.md) wal
 
 ## What's New
 
+### 0.60.1
+
+A stability release: resizing a window no longer leaves blank strips on a full-screen program, a par-mux pane redraws at its new size after a layout change, and a sign-in URL painted across two rows opens whole. Core 0.100.2 repairs the par-mux daemon after a second adversarial review; the bundled par-mux daemon needs restaging after install.
+
+- **Resize blank strips fixed** — the `snap_window_to_grid` setting asked macOS for a cell-aligned size on every resize event of a drag, so the terminal passed through every cell size in a few milliseconds; one request now goes out after the window settles. See [TROUBLESHOOTING.md](docs/guides/TROUBLESHOOTING.md#blank-strips-at-the-right-or-bottom-after-resizing-a-window).
+- **Par-mux pane resize fixed** — a resize that found the terminal lock busy was dropped for good, leaving the pane clipped at its old size; it is now parked and applied on a later frame.
+- **Sign-in URLs across rows** — an `http` or `https` address with a query string that a program paints across two rows without a wrap marker is detected as one URL; see [MOUSE_FEATURES.md](docs/features/MOUSE_FEATURES.md#known-fixes).
+- **Core 0.100.2** — control clients read their reply before a half-close, targets with control characters are refused, `--stop` and `--restart` wait on one reply deadline, one wrong-typed config value no longer rejects the file, resize reflow keeps every cell, and names with an apostrophe rename again. Restage the bundled daemon with `scripts/build-par-mux.sh` after installing.
+- **Sub-crates** — `par-term-badge` 0.1.1, `par-term-integrations` 0.1.1, `par-term-input` 0.2.3, `par-term-keybindings` 0.3.1, `par-term-mcp` 0.3.3, `par-term-tmux` 0.3.5, `par-term-mux` 0.7.4, `par-term-settings-ui` 0.24.4 (patch bumps that bring their crates.io requirements for `par-term-config` and the core in line with this release).
+
 ### 0.60.0
 
 A clipboard and drag-and-drop release: the OSC 52 clipboard bridge copies the same text twice without silently dropping the second write, file drops report the cell they landed on to programs that ask (DECSET 2032), and a tab whose shell dies closes immediately instead of lingering up to a second. Core 0.99.0 brings the par-mux daemon scrollback limits and attach-TUI color settings; the bundled par-mux daemon needs restaging after install.
