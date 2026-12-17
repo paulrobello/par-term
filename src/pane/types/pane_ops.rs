@@ -159,24 +159,34 @@ impl Pane {
     /// (`update_layout_from_tmux`) sizes daemon leaves through here.
     pub fn resize_terminal(&self, cols: usize, rows: usize) -> bool {
         let mut resized = false;
-        if let Ok(mut term) = self.terminal.try_write()
-            && term.dimensions() != (cols, rows)
-        {
-            // The core reflows the grid BEFORE the PTY ioctl/SIGWINCH, so a
-            // failed resize leaves the grid at the new size while the child
-            // keeps drawing old-width lines the TUI never rewrites — exactly
-            // the persistent pane-corruption shape of card 01a198054b5d.
-            // Surface the failure instead of swallowing it.
-            if let Err(e) = term.resize(cols, rows) {
-                log::warn!(
-                    "Pane {} resize to {}x{} failed: {e} — PTY child may still hold the old size",
-                    self.id,
-                    cols,
-                    rows
-                );
+        match self.terminal.try_write() {
+            Ok(mut term) => {
+                self.pending_resize.set(None);
+                if term.dimensions() != (cols, rows) {
+                    // The core reflows the grid BEFORE the PTY ioctl/SIGWINCH, so a
+                    // failed resize leaves the grid at the new size while the child
+                    // keeps drawing old-width lines the TUI never rewrites — exactly
+                    // the persistent pane-corruption shape of card 01a198054b5d.
+                    // Surface the failure instead of swallowing it.
+                    if let Err(e) = term.resize(cols, rows) {
+                        log::warn!(
+                            "Pane {} resize to {}x{} failed: {e} — PTY child may still hold the old size",
+                            self.id,
+                            cols,
+                            rows
+                        );
+                    }
+                    resized = true;
+                    crate::session_logger::record_slot_resize(&self.session_logger, cols, rows);
+                }
             }
-            resized = true;
-            crate::session_logger::record_slot_resize(&self.session_logger, cols, rows);
+            Err(_) => {
+                // Park for the per-frame retry: a skipped resize is not
+                // cosmetic for a daemon-backed pane, whose PTY is already
+                // the new size while this stale local grid clips the
+                // child's redraw at the old bounds.
+                self.pending_resize.set(Some((cols, rows)));
+            }
         }
         resized
     }
@@ -195,27 +205,46 @@ impl Pane {
         cell_height: u32,
     ) -> bool {
         let mut resized = false;
-        if let Ok(mut term) = self.terminal.try_write() {
-            // ARC-001: set_cell_dimensions takes the blocking core locks, so it
-            // runs only when the dimensions actually changed.
-            if self.last_cell_dims.get() != Some((cell_width, cell_height)) {
-                term.set_cell_dimensions(cell_width, cell_height);
-                self.last_cell_dims.set(Some((cell_width, cell_height)));
-            }
-            if term.dimensions() != (cols, rows) {
-                if let Err(e) = term.resize(cols, rows) {
-                    log::warn!(
-                        "Pane {} resize (cell-dims) to {}x{} failed: {e} — PTY child may still hold the old size",
-                        self.id,
-                        cols,
-                        rows
-                    );
+        match self.terminal.try_write() {
+            Ok(mut term) => {
+                self.pending_resize.set(None);
+                // ARC-001: set_cell_dimensions takes the blocking core locks, so it
+                // runs only when the dimensions actually changed.
+                if self.last_cell_dims.get() != Some((cell_width, cell_height)) {
+                    term.set_cell_dimensions(cell_width, cell_height);
+                    self.last_cell_dims.set(Some((cell_width, cell_height)));
                 }
-                resized = true;
-                crate::session_logger::record_slot_resize(&self.session_logger, cols, rows);
+                if term.dimensions() != (cols, rows) {
+                    if let Err(e) = term.resize(cols, rows) {
+                        log::warn!(
+                            "Pane {} resize (cell-dims) to {}x{} failed: {e} — PTY child may still hold the old size",
+                            self.id,
+                            cols,
+                            rows
+                        );
+                    }
+                    resized = true;
+                    crate::session_logger::record_slot_resize(&self.session_logger, cols, rows);
+                }
+            }
+            Err(_) => {
+                // Park for the per-frame retry: see `resize_terminal`.
+                self.pending_resize.set(Some((cols, rows)));
             }
         }
         resized
+    }
+
+    /// Apply a resize parked by a contended attempt (see the pane's
+    /// `pending_resize`): a skipped resize is not cosmetic for a
+    /// daemon-backed pane, whose PTY is already the new size while the
+    /// stale local grid clips the child's redraw. One `try_write` per
+    /// rendered frame bounds the cost; `resize_terminal` re-parks on
+    /// another miss and clears the slot on success.
+    pub(crate) fn apply_pending_resize(&self) {
+        if let Some((cols, rows)) = self.pending_resize.get() {
+            self.resize_terminal(cols, rows);
+        }
     }
 }
 
@@ -299,6 +328,51 @@ impl PaneTitleCache {
 mod tests {
     use super::{PaneTitleCache, resolve_pane_title};
     use crate::tab::pane_badges::AgentAttention;
+
+    /// A resize that loses the `try_write` (the renderer's own per-frame
+    /// lock, the core PTY reader holding the core locks under it, any
+    /// other UI-side writer) must not be lost: the sync loop parks it and
+    /// a later `apply_pending_resize` lands it. The reported blank-edge
+    /// shape — the daemon resizes its PTY, the child redraws at the new
+    /// size, and a stale local grid clips the redraw at the old bounds
+    /// until the next resize event wins the lock — needs exactly this
+    /// retry to self-heal.
+    #[test]
+    fn a_contended_resize_parks_and_lands_when_the_lock_frees() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+
+        let terminal = par_term_terminal::TerminalManager::new_with_scrollback(80, 24, 100)
+            .expect("stub terminal");
+        let pane = super::super::Pane::new_wrapping_terminal(
+            1,
+            Arc::new(tokio::sync::RwLock::new(terminal)),
+            None,
+            Arc::new(AtomicBool::new(false)),
+        );
+
+        // Hold the terminal lock the way a renderer pass would.
+        let guard = pane.terminal.blocking_write();
+        assert!(
+            !pane.resize_terminal(100, 30),
+            "the contended resize reports no resize"
+        );
+        assert_eq!(
+            pane.pending_resize.get(),
+            Some((100, 30)),
+            "the resize parked"
+        );
+        drop(guard);
+
+        // The next rendered frame applies it; the slot clears.
+        pane.apply_pending_resize();
+        assert_eq!(
+            pane.terminal.blocking_read().dimensions(),
+            (100, 30),
+            "the parked resize landed"
+        );
+        assert_eq!(pane.pending_resize.get(), None, "the parking slot cleared");
+    }
 
     /// ARC-017: the decorated pane title is rebuilt only when one of its
     /// inputs changes. Break it catches: an unchanged pane allocating a new

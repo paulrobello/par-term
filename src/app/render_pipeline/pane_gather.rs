@@ -488,6 +488,12 @@ impl PaneGeometry {
 /// fought, flipping 104<->107 (measured). Content may draw a few pixels
 /// under the divider padding or scrollbar; that is the cost.
 fn resize_terminal(ctx: &PaneGatherContext<'_>, pane: &Pane, geometry: &PaneGeometry) {
+    // A resize that lost its lock parks on the pane (see
+    // `Pane::apply_pending_resize`) and is retried here, once per frame.
+    // This must run for daemon-backed panes too: their parked size comes
+    // from the daemon's own layout (the local-geometry resize below stays
+    // daemon-owned and never parks on them).
+    pane.apply_pending_resize();
     if ctx.tab_is_daemon_driven {
         return;
     }

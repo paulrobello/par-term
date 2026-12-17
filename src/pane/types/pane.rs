@@ -100,6 +100,14 @@ pub struct Pane {
     /// value and only calls the terminal when it actually changed. A `Cell`
     /// because the resize paths hold `&self`.
     pub(crate) last_cell_dims: std::cell::Cell<Option<(u32, u32)>>,
+    /// A resize that lost the terminal lock parks here and is retried
+    /// once per rendered frame (`apply_pending_resize`) until it lands.
+    /// The sync loop never blocks, but a skipped resize is not cosmetic
+    /// for a daemon-backed pane: the daemon has already resized its PTY
+    /// and the child redraws at the new size, which a stale local grid
+    /// clips at its old bounds (the blank right/bottom edge a resize
+    /// leaves behind until the next resize wins the lock).
+    pub(crate) pending_resize: std::cell::Cell<Option<(usize, usize)>>,
 }
 
 impl Pane {
@@ -171,6 +179,7 @@ impl Pane {
             is_active: Arc::new(AtomicBool::new(false)),
             shutdown_fast: false,
             last_cell_dims: std::cell::Cell::new(None),
+            pending_resize: std::cell::Cell::new(None),
         })
     }
 
@@ -285,6 +294,7 @@ impl Pane {
             is_active,
             shutdown_fast: false,
             last_cell_dims: std::cell::Cell::new(None),
+            pending_resize: std::cell::Cell::new(None),
         }
     }
 
@@ -346,6 +356,7 @@ impl Pane {
             is_active: Arc::new(AtomicBool::new(false)),
             shutdown_fast: false,
             last_cell_dims: std::cell::Cell::new(None),
+            pending_resize: std::cell::Cell::new(None),
         })
     }
 
