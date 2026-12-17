@@ -2,6 +2,7 @@
 //! functions per the ARC-001 impl-block budget).
 
 use crate::app::window_state::WindowState;
+use crate::app::window_state::snap_to_grid;
 
 /// A scale-factor change is a display change: reconfigure through the
 /// present-mode-cycling path and resize every tab's terminal with pixel
@@ -141,21 +142,25 @@ pub(super) fn resized(ws: &mut WindowState, physical_size: winit::dpi::PhysicalS
         // Goal: eliminate the partial-cell gap between the terminal grid
         // and the window edge that appears after a user drag.
         //
+        // The request is not sent here: it is armed and `tick_snap_to_grid`
+        // sends it once the resize has settled (`window_state::snap_to_grid`
+        // says why — a request per event becomes a burst after the drag).
+        //
         // Anti-loop guard: if this Resized event IS the response to our
-        // own request_inner_size call, skip — we're already at the snapped size.
-        // We allow a ±1 px tolerance because the OS may round to even physical
-        // pixels (e.g. Retina 2× requires integer logical pixels).
-        if let Some(pending) = ws.pending_snap_size.take() {
-            let dw = (pending.width as i32 - physical_size.width as i32).unsigned_abs();
-            let dh = (pending.height as i32 - physical_size.height as i32).unsigned_abs();
-            if dw > 1 || dh > 1 {
+        // own request_inner_size call, the event already sits on the grid
+        // (within the 1 px the OS may round to), so nothing is re-armed.
+        if let Some(snap) = ws.pending_snap_size.take() {
+            let size = snap.size;
+            let dw = (size.width as i32 - physical_size.width as i32).unsigned_abs();
+            let dh = (size.height as i32 - physical_size.height as i32).unsigned_abs();
+            if snap.is_requested() && (dw > 1 || dh > 1) {
                 // Not our snap response (concurrent user drag or OS constraint).
                 // Clear pending — the snap logic below will re-evaluate.
                 crate::debug_info!(
                     "RESIZE",
                     "snap guard: pending {}x{} != physical {}x{} (dw={} dh={}), clearing",
-                    pending.width,
-                    pending.height,
+                    size.width,
+                    size.height,
                     physical_size.width,
                     physical_size.height,
                     dw,
@@ -165,7 +170,7 @@ pub(super) fn resized(ws: &mut WindowState, physical_size: winit::dpi::PhysicalS
             // else: this resize was triggered by our own snap request — done.
         }
 
-        if ws.pending_snap_size.is_none() && ws.config.load().window.snap_window_to_grid {
+        if ws.config.load().window.snap_window_to_grid {
             // Only snap in single-pane mode (split pane handled separately).
             let is_split = ws
                 .tab_manager
@@ -173,36 +178,38 @@ pub(super) fn resized(ws: &mut WindowState, physical_size: winit::dpi::PhysicalS
                 .map(|t| t.pane_count() > 1)
                 .unwrap_or(false);
 
-            if !is_split && let Some(renderer) = &ws.renderer {
-                let (chrome_x, chrome_y) = renderer.chrome_overhead();
-                let cell_w = renderer.cell_width();
-                let cell_h = renderer.cell_height();
-                let snapped_w = (chrome_x + cols as f32 * cell_w).round() as u32;
-                let snapped_h = (chrome_y + rows as f32 * cell_h).round() as u32;
+            let target = if is_split {
+                None
+            } else {
+                ws.renderer.as_ref().and_then(|renderer| {
+                    let (chrome_x, chrome_y) = renderer.chrome_overhead();
+                    let cell_w = renderer.cell_width();
+                    let cell_h = renderer.cell_height();
+                    let snapped_w = (chrome_x + cols as f32 * cell_w).round() as u32;
+                    let snapped_h = (chrome_y + rows as f32 * cell_h).round() as u32;
 
-                crate::debug_info!(
-                    "RESIZE",
-                    "snap: physical={}x{} snapped={}x{} chrome=({:.1},{:.1}) cell=({:.1},{:.1}) grid={}x{}",
-                    physical_size.width,
-                    physical_size.height,
-                    snapped_w,
-                    snapped_h,
-                    chrome_x,
-                    chrome_y,
-                    cell_w,
-                    cell_h,
-                    cols,
-                    rows
-                );
+                    crate::debug_info!(
+                        "RESIZE",
+                        "snap: physical={}x{} snapped={}x{} chrome=({:.1},{:.1}) cell=({:.1},{:.1}) grid={}x{}",
+                        physical_size.width,
+                        physical_size.height,
+                        snapped_w,
+                        snapped_h,
+                        chrome_x,
+                        chrome_y,
+                        cell_w,
+                        cell_h,
+                        cols,
+                        rows
+                    );
 
-                if snapped_w != physical_size.width || snapped_h != physical_size.height {
-                    let snapped = winit::dpi::PhysicalSize::new(snapped_w, snapped_h);
-                    ws.pending_snap_size = Some(snapped);
-                    ws.with_window(|w| {
-                        let _ = w.request_inner_size(snapped);
-                    });
-                }
-            }
+                    snap_to_grid::snap_target(
+                        winit::dpi::PhysicalSize::new(snapped_w, snapped_h),
+                        physical_size,
+                    )
+                })
+            };
+            snap_to_grid::arm(&mut ws.pending_snap_size, target, std::time::Instant::now());
         }
     }
 }

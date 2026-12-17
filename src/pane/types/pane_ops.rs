@@ -332,11 +332,10 @@ mod tests {
     /// A resize that loses the `try_write` (the renderer's own per-frame
     /// lock, the core PTY reader holding the core locks under it, any
     /// other UI-side writer) must not be lost: the sync loop parks it and
-    /// a later `apply_pending_resize` lands it. The reported blank-edge
-    /// shape — the daemon resizes its PTY, the child redraws at the new
-    /// size, and a stale local grid clips the redraw at the old bounds
-    /// until the next resize event wins the lock — needs exactly this
-    /// retry to self-heal.
+    /// a later `apply_pending_resize` lands it. A daemon-backed pane is
+    /// why: its daemon has already resized the PTY, so a stale local grid
+    /// clips the child's redraw at the old bounds until the next resize
+    /// event wins the lock.
     #[test]
     fn a_contended_resize_parks_and_lands_when_the_lock_frees() {
         use std::sync::Arc;

@@ -7,8 +7,8 @@
 //!    iteration. Its call order is the queue-priority contract; see there.
 //! 2. [`frame_budget`] — the render cadence, computed once.
 //! 3. Render-delay batching — [`flicker_delay`], [`throughput_delay`].
-//! 4. Timers — cursor blink, overlay/toast/leader timers, the animated
-//!    background shader, anti-idle.
+//! 4. Timers — cursor blink, the snap-to-grid request, overlay/toast/leader
+//!    timers, the animated background shader, anti-idle.
 //! 5. [`poll_tasks::run_poll_tasks`] — the declarative poll-task table
 //!    (gate, redraw policy, wake request). A new poller is a new row there.
 //! 6. [`self_heal_redraw`] — re-arm a frame stranded by the FPS gate. Runs
@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::handler::wake::WakeRequest;
 use crate::app::window_state::WindowState;
+use crate::app::window_state::snap_to_grid::{self, SnapStep};
 
 use poll_tasks::{DrainOutcome, FrameBudget, TaskEffects, WakeSchedule};
 
@@ -110,6 +111,7 @@ impl WindowState {
             poll_tasks::TaskEffects::default()
         } else {
             tick_cursor_blink(self, budget, &mut schedule);
+            tick_snap_to_grid(self, &mut schedule);
             tick_overlay_timers(self, budget, &mut schedule);
             // PTY output flowing since the last iteration asks for `Poll`:
             // on macOS a `WaitUntil` deadline starves cross-thread
@@ -371,6 +373,32 @@ fn tick_hide_deadline(
     }
     schedule.wake_by(hide_time);
     false
+}
+
+/// The snap a resize armed (`window_state::snap_to_grid`): requested once,
+/// after the resize settled and the live drag is over.
+fn tick_snap_to_grid(ws: &mut WindowState, schedule: &mut WakeSchedule) {
+    let dragging = ws.pending_snap_size.is_some()
+        && ws
+            .window
+            .as_ref()
+            .is_some_and(|window| crate::macos_metal::window_in_live_resize(window));
+    let step = snap_to_grid::advance(&mut ws.pending_snap_size, schedule.now, dragging);
+    match step {
+        SnapStep::Idle => {}
+        SnapStep::Waiting(due) => schedule.wake_by(due),
+        SnapStep::Send(size) => {
+            crate::debug_info!(
+                "RESIZE",
+                "snap: requesting {}x{} — the resize settled",
+                size.width,
+                size.height
+            );
+            ws.with_window(|w| {
+                let _ = w.request_inner_size(size);
+            });
+        }
+    }
 }
 
 /// Phase 4b — overlay timers: the resize overlay, the toast stack (UX.md

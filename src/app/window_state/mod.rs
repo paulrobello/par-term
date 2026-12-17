@@ -85,6 +85,7 @@ pub(crate) mod scroll_ops;
 pub(crate) mod search_highlight;
 mod shader_ops;
 pub(crate) mod shader_state;
+pub(crate) mod snap_to_grid;
 pub(crate) mod text_selection;
 mod trigger_state;
 mod ui_query_helpers;
@@ -289,7 +290,8 @@ pub struct WindowState {
     // =========================================================================
     // Window snap-to-grid
     // =========================================================================
-    /// Tracks the last size we requested via `request_inner_size` for snap-to-grid.
-    /// Cleared once we receive a Resized event matching this size, preventing infinite re-snap.
-    pub(crate) pending_snap_size: Option<winit::dpi::PhysicalSize<u32>>,
+    /// The window's pending snap-to-grid request: armed by a resize, sent
+    /// once the resize settles ([`snap_to_grid`]). The Resized event matching
+    /// a sent request takes it, which is the re-snap guard.
+    pub(crate) pending_snap_size: Option<snap_to_grid::SnapToGrid>,
 }

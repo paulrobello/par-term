@@ -385,3 +385,43 @@ pub fn pointer_position_in_window(window: &winit::window::Window) -> Result<(f64
         anyhow::bail!("the pointer position is only read on macOS")
     }
 }
+
+/// Whether `window` is inside a user's live resize drag (AppKit's
+/// `inLiveResize`). The snap-to-grid request waits it out: AppKit queues
+/// every size request made during the drag and honors them back to back when
+/// it ends (`app::window_state::snap_to_grid`).
+#[allow(unused_variables)]
+pub fn window_in_live_resize(window: &winit::window::Window) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSView;
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        let Ok(window_handle) = window.window_handle() else {
+            return false;
+        };
+        let RawWindowHandle::AppKit(handle) = window_handle.as_raw() else {
+            return false;
+        };
+        let ns_view_ptr = handle.ns_view.as_ptr();
+        if ns_view_ptr.is_null() {
+            return false;
+        }
+
+        // SAFETY: same extraction pattern as set_window_background_for_translucency.
+        // The calls after it are plain AppKit messages on live objects: the
+        // view's window, then its live-resize flag.
+        unsafe {
+            let ns_view = ns_view_ptr as *mut NSView;
+            (*ns_view)
+                .window()
+                .is_some_and(|ns_window| ns_window.inLiveResize())
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        false
+    }
+}
