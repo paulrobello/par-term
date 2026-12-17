@@ -194,12 +194,13 @@ Layer 4 — Root crate (bump last):
 `[+ emu-core]` marks a dependency on **`par-term-emu-core-rust`**, the *external* crates.io library, declared once in the root `[workspace.dependencies]` and consumed as `par-term-emu-core-rust.workspace = true`. It lives in a separate repository, so it never participates in this bump order — it is shown only so that a publish-order or version-bump decision made from this diagram does not miss the coupling.
 
 **Quick bump checklist:**
-1. Bump `par-term-config` version + update refs in all Layer 2/3 crates
-2. Bump Layer 0 crate versions
-3. Bump Layer 2 crate versions
-4. Bump `par-term-render` version + update its `par-term-fonts` ref
-5. Update all version refs in root `Cargo.toml`
-6. Run `cargo check --workspace` to verify
+1. Run `make check-published` before bumping to list the crates already on crates.io whose packaged form differs (those are the crates to bump below), and run it again with `make check-publish-graph` after step 7; both must pass before tagging. A crate that inherits a dependency version from the root `[workspace.dependencies]` table gets a different published manifest although no file in its directory changes, and the release publishes only versions missing from crates.io.
+2. Bump `par-term-config` version + update refs in all Layer 2/3 crates
+3. Bump Layer 0 crate versions
+4. Bump Layer 2 crate versions
+5. Bump `par-term-render` version + update its `par-term-fonts` ref
+6. Update all version refs in root `Cargo.toml`
+7. Run `cargo check --workspace` to verify
 
 ### par-mux daemon for local runs
 

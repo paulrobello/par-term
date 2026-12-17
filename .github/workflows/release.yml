@@ -129,6 +129,21 @@ jobs:
 
           echo "✓ All Cargo.toml files are ready for release"
 
+      # A sub-crate that inherits a dependency version from the root
+      # [workspace.dependencies] table gets a different published manifest
+      # although no file in its directory changes, and publish_if_needed below
+      # publishes only versions missing from crates.io: a kept version ships its
+      # stale crates.io copy, and the published par-term 0.59.0 and 0.60.0 did
+      # not compile for a cargo install consumer. The git checkout always
+      # builds, so only the packaged form compared with crates.io shows this.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.100.1
+
+      - name: Fail on crates whose published form is stale
+        run: python3 scripts/check_published_crates.py
+
   # Lint (fmt + clippy) — runs in parallel with the builds and gates publish,
   # so a formatting or clippy regression can't ship even though push CI no
   # longer runs the full suite. cargo-deny stays on the push-CI lint job.
@@ -678,7 +693,7 @@ jobs:
   publish-crates:
     name: Publish to crates.io
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     # Tag-gated (see the file-top comment): dispatch runs stop before this job.
     if: github.event_name == 'push'
     needs:
@@ -717,6 +732,14 @@ jobs:
 
       - name: Run tests
         run: cargo test --verbose
+
+      # The graph a cargo install consumer gets mixes the crates published
+      # below with the crates.io copies of every member that keeps its
+      # version. `cargo test` above builds the git checkout, where path
+      # dependencies always agree, so only this check sees two versions of a
+      # workspace crate or a requirement no published crate satisfies.
+      - name: Type-check the graph a crates.io consumer gets
+        run: python3 scripts/check_publish_graph.py
 
       - name: Publish all crates in dependency order
         env:

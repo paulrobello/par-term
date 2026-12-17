@@ -1,7 +1,7 @@
 # Makefile for par-term
 # Cross-platform terminal emulator frontend
 
-.PHONY: help build build-debug run run-release run-error run-warn run-info run-debug run-trace release test check check-all typecheck clean fmt lint checkall checkall-ci ci with-local-core secret-scan install install-shell-integration completions-install install-acp acp-harness acp-smoke doc doc-open doc-check check-line-counts check-window-state-budget check-terminology check-nomux check-installer-ref bump-installer-ref docs-settings coverage test-fonts benchmark-shaping test-text-shaping bench-frame-path bundle bundle-install bundle-install-local-core run-bundle deploy grind-start grind-start-anthropic grind-start-zai grind-start-grok grind-start-codex grind-start-omp grind-stop grind-clean-logs
+.PHONY: help build build-debug run run-release run-error run-warn run-info run-debug run-trace release test check check-all typecheck clean fmt lint checkall checkall-ci ci with-local-core secret-scan install install-shell-integration completions-install install-acp acp-harness acp-smoke doc doc-open doc-check check-line-counts check-window-state-budget check-terminology check-nomux check-installer-ref bump-installer-ref check-published check-publish-graph docs-settings coverage test-fonts benchmark-shaping test-text-shaping bench-frame-path bundle bundle-install bundle-install-local-core run-bundle deploy grind-start grind-start-anthropic grind-start-zai grind-start-grok grind-start-codex grind-start-omp grind-stop grind-clean-logs
 
 ACP_AGENT ?= claude-ollama.local
 ACP_TIMEOUT ?= 45
@@ -834,3 +834,34 @@ check-version-refs:
 		exit 1; \
 	}
 	@python3 scripts/check_version_refs.py
+
+# ---------------------------------------------------------------------------
+# Published-crate gates: a sub-crate that inherits a dependency version from
+# the root [workspace.dependencies] table (the core pin, egui, notify) gets a
+# different published manifest although no file in its directory changes, and
+# the release publishes only versions missing from crates.io. `git log` over
+# the crate directories sees neither, so a kept version ships its stale
+# crates.io copy (the published par-term 0.59.0 and 0.60.0 did not compile for
+# a cargo install consumer).
+# ---------------------------------------------------------------------------
+check-published:
+	@command -v python3 >/dev/null 2>&1 || { \
+		echo "python3 not found; it is required by scripts/check_published_crates.py"; \
+		exit 1; \
+	}
+	@echo "Comparing the packaged crates with crates.io..."
+	python3 -I scripts/test_check_published_crates.py
+	python3 scripts/check_published_crates.py
+
+# The graph a crates.io consumer gets mixes the crates this release publishes
+# with the crates.io copies of every member that keeps its version; only that
+# mixture shows two versions of a workspace crate or a requirement no
+# published crate satisfies. CI and `cargo publish --dry-run` build the git
+# checkout, where path dependencies always agree.
+check-publish-graph:
+	@command -v python3 >/dev/null 2>&1 || { \
+		echo "python3 not found; it is required by scripts/check_publish_graph.py"; \
+		exit 1; \
+	}
+	@echo "Type-checking the graph a crates.io consumer gets..."
+	python3 scripts/check_publish_graph.py

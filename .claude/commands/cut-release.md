@@ -9,7 +9,7 @@ description: Bump version, update docs, sanity check and deploy project
 **IMPORTANT: Subcrate Version Bumping**
 Before committing, find every workspace subcrate that differs from its last published version:
 1. Run `git log --oneline <last-tag>..HEAD -- par-term-*/` for a first look at changed subcrates. It is not sufficient on its own: a subcrate that inherits a dependency version from the root `[workspace.dependencies]` table (the core pin, egui, notify) gets a different published manifest although no file in its directory changed.
-2. Decide by packaged form. Run `cargo package --workspace --no-verify --allow-dirty`, then compare the files in each `target/package/<name>-<version>.crate` with the published crate at `https://static.crates.io/crates/<name>/<name>-<version>.crate` (ignore `Cargo.lock`, `Cargo.toml.orig` and `.cargo_vcs_info.json`). A version that is already on crates.io and differs is stale and needs a bump; a version missing from crates.io is already being published.
+2. Decide by packaged form. Run `make check-published`: it packages the workspace and compares each crate with the crate of the same version on crates.io. A version that is already on crates.io and differs is reported `STALE` and needs a bump; a version missing from crates.io is reported `NEW` and is already being published.
 3. For each subcrate with changes, bump in dependency order:
 
 ```
@@ -54,7 +54,7 @@ Layer 4 — Root crate (bump last):
 6. Run `cargo check --workspace` to verify all version references are correct
 7. Run `cargo publish --workspace --dry-run --allow-dirty` before deploying. It packages and compiles every crate in dependency order against a local overlay, so a never-published internal crate, a stale version requirement, or a file outside a crate's directory fails here instead of mid-publish. A crates.io publish cannot be undone. It compiles each crate against the local path crates, so a stale published manifest of another subcrate does not fail here.
 8. A new sub-crate must also be added to the `publish_if_needed` list in `.github/workflows/release.yml`, in its layer. The workflow does not discover crates on its own.
-9. Prove the published graph before tagging. Unpack the packages into one directory each, write a scratch project with `par-term = "=<version>"` and a `[patch.crates-io]` path entry for every crate being republished (subcrates that stay published come from the registry), then run `cargo generate-lockfile` and `cargo check` in it. The lockfile must hold one version of each par-term crate and the check must pass; otherwise fix the bump set. v0.60.1 is the worked case: the published 0.59.0 and 0.60.0 did not compile from crates.io.
+9. Prove the published graph before tagging. Run `make check-publish-graph`: it writes a scratch project with `par-term = "=<version>"` and a `[patch.crates-io]` path entry for every crate being republished (subcrates that stay published come from the registry), and requires its lockfile to hold one version of each par-term crate and `cargo check` to pass; otherwise fix the bump set. v0.60.1 is the worked case: the published 0.59.0 and 0.60.0 did not compile from crates.io.
 
 This ensures crates.io publishes have the correct versions with all changes, preventing build failures like missing type exports.
 
