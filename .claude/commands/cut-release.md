@@ -41,7 +41,7 @@ Layer 4 — Root crate (bump last):
 ```
 
 4. For each bumped subcrate:
-   - Bump the `version` field in the subcrate's own `Cargo.toml` (patch for bug fixes, minor for features)
+   - Bump the `version` field in the subcrate's own `Cargo.toml` (patch for bug fixes, minor for features; also minor, or major from 1.0.0, when its requirement on a sibling workspace crate moves to an incompatible version — `make check-published` reports that as `INCOMPATIBLE` and fails until the bump is incompatible; external dependencies are out of scope)
    - Update all crates that depend on it to reference the new version in their `[dependencies]` section
 
 5. **Workspace Dependencies**:
@@ -49,7 +49,7 @@ Layer 4 — Root crate (bump last):
    - Update the version ONLY in the root `[workspace.dependencies]` table — subcrates inherit via `dep.workspace = true`
    - Do NOT edit individual subcrate `Cargo.toml` files for external dep version bumps
    - If a subcrate needs an extra feature on a workspace dep, it uses `dep = { workspace = true, features = ["extra"] }`
-   - Internal workspace crate references (par-term-config, par-term-fonts, etc.) are still path deps with explicit version fields — these DO need updating per step 4
+   - Internal workspace crate references (par-term-config, par-term-fonts, etc.) are still path deps with explicit version fields, and the root uses `=x.y.z` so a later sub-crate patch cannot change what an installed par-term resolves — these DO need updating per step 4
 
 6. Run `cargo check --workspace` to verify all version references are correct
 7. Run `cargo publish --workspace --dry-run --allow-dirty` before deploying. It packages and compiles every crate in dependency order against a local overlay, so a never-published internal crate, a stale version requirement, or a file outside a crate's directory fails here instead of mid-publish. A crates.io publish cannot be undone. It compiles each crate against the local path crates, so a stale published manifest of another subcrate does not fail here.

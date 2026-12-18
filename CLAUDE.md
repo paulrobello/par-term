@@ -159,7 +159,7 @@ See `par-term-config/src/config/config_struct/mod.rs` for all available settings
 
 ## Sub-Crate Dependency Graph (for version bumps)
 
-When bumping sub-crate versions for crates.io publishing, bump in dependency order. Update both the crate's own `version` field and any `version = "..."` in dependents' `Cargo.toml` references.
+When bumping sub-crate versions for crates.io publishing, bump in dependency order. Update both the crate's own `version` field and any `version = "..."` in dependents' `Cargo.toml` references; the root pins each sibling exactly (`version = "=x.y.z"`), because a caret requirement let a later sub-crate patch change what an installed par-term resolved.
 
 ```
 Layer 0 — No internal deps (bump in any order):
@@ -194,12 +194,12 @@ Layer 4 — Root crate (bump last):
 `[+ emu-core]` marks a dependency on **`par-term-emu-core-rust`**, the *external* crates.io library, declared once in the root `[workspace.dependencies]` and consumed as `par-term-emu-core-rust.workspace = true`. It lives in a separate repository, so it never participates in this bump order — it is shown only so that a publish-order or version-bump decision made from this diagram does not miss the coupling.
 
 **Quick bump checklist:**
-1. Run `make check-published` before bumping to list the crates already on crates.io whose packaged form differs (those are the crates to bump below), and run it again with `make check-publish-graph` after step 7; both must pass before tagging. A crate that inherits a dependency version from the root `[workspace.dependencies]` table gets a different published manifest although no file in its directory changes, and the release publishes only versions missing from crates.io.
+1. Run `make check-published` before bumping to list the crates already on crates.io whose packaged form differs (those are the crates to bump below), and run it again with `make check-publish-graph` after step 7; both must pass before tagging. A crate that inherits a dependency version from the root `[workspace.dependencies]` table gets a different published manifest although no file in its directory changes, and the release publishes only versions missing from crates.io. The same check fails with `ROOT PINS` when the root does not pin a sibling exactly and with `INCOMPATIBLE` when a sub-crate whose requirement on a sibling workspace crate moved to an incompatible version is published at a version a caret on the old one still selects, which needs a minor bump (major from 1.0.0) instead; external dependencies are out of scope.
 2. Bump `par-term-config` version + update refs in all Layer 2/3 crates
 3. Bump Layer 0 crate versions
 4. Bump Layer 2 crate versions
 5. Bump `par-term-render` version + update its `par-term-fonts` ref
-6. Update all version refs in root `Cargo.toml`
+6. Update all version refs in root `Cargo.toml` (exact pins, `version = "=x.y.z"`)
 7. Run `cargo check --workspace` to verify
 
 ### par-mux daemon for local runs

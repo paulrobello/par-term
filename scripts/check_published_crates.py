@@ -13,8 +13,24 @@ crates. This gate packages every member and compares the files with the crate
 of the same version on crates.io; a version already published whose package
 differs is stale and needs a bump before the release.
 
-Python 3.11+ stdlib only. Exits 0 when nothing is stale, 1 when a crate is
-stale, 2 when cargo or the network failed (a network failure is never NEW).
+Two more rules keep the published graph stable after the release:
+
+- The root `par-term` crate pins every sibling crate exactly (`=x.y.z`). A
+  caret requirement let a later sub-crate patch change what an installed
+  par-term resolved: 0.58.0 required settings-ui `^0.24.2` and stopped
+  compiling once settings-ui 0.24.3 was published against config 0.22.
+- A crate whose requirement on a sibling workspace crate moves to an
+  incompatible version takes an incompatible bump of its own. settings-ui
+  0.24.3 should have been 0.25.0: a dependent requiring `^0.24.2` could
+  select it and inherit the move. Every member not yet on crates.io is
+  compared with the newest version crates.io holds, over its sibling
+  workspace crates only: a private external bump (notify inside
+  par-term-config) must not force minor bumps through every dependent, and
+  the staleness gate and the root pins already cover the stale and
+  retro-break cases for external dependencies.
+
+Python 3.11+ stdlib only. Exits 0 when every rule holds, 1 when one is broken,
+2 when cargo or the network failed (a network failure is never NEW).
 """
 
 from __future__ import annotations
@@ -23,9 +39,11 @@ import difflib
 import http.client
 import io
 import json
+import re
 import subprocess
 import sys
 import tarfile
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -37,6 +55,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # crate. Cargo.toml is the normalized manifest a consumer builds from.
 IGNORED_FILES = frozenset({"Cargo.lock", "Cargo.toml.orig", ".cargo_vcs_info.json"})
 CRATE_URL = "https://static.crates.io/crates/{name}/{name}-{version}.crate"
+CRATE_API_URL = "https://crates.io/api/v1/crates/{name}"
 # crates.io rejects a request without a User-Agent.
 USER_AGENT = "par-term-check-published"
 DOWNLOAD_TIMEOUT_SECONDS = 60
@@ -50,6 +69,7 @@ class Workspace(NamedTuple):
     members: list[tuple[str, str]]
     root: tuple[str, str]
     target_dir: Path
+    root_dependencies: list[dict]
 
 
 def crate_files(data: bytes) -> dict[str, bytes]:
@@ -82,6 +102,48 @@ def classify(on_crates_io: bool, differing: list[str]) -> str:
     if not on_crates_io:
         return "NEW"
     return "STALE" if differing else "IDENTICAL"
+
+
+def version_key(text: str) -> tuple[int, int, int]:
+    """The first three numeric components of a version; pre-release and build are ignored."""
+    components = [int(digits) for digits in re.findall(r"\d+", text)[:3]]
+    if not components:
+        raise ValueError(f"{text!r} holds no version number")
+    major, minor, patch = (components + [0, 0, 0])[:3]
+    return major, minor, patch
+
+
+def requirement_base(req: str) -> str | None:
+    """The version a simple requirement names: `*`, `=X`, `^X`, `~X` or bare `X`, partial forms included.
+
+    `*` is the unbounded requirement and reads as 0.0.0. A range, a union or a
+    comparator is None.
+    """
+    text = req.strip()
+    if text == "*":
+        return "0.0.0"
+    match = re.fullmatch(r"[=^~]?\s*(\d+(?:\.\d+){0,2}(?:[-+][0-9A-Za-z.-]+)?)", text)
+    return match.group(1) if match else None
+
+
+def caret_admits(base: str, version: str) -> bool:
+    """Whether `^base` accepts `version`: at least base, then the same major from 1.0.0 on,
+    the same minor for 0.Y.Z with Y above zero, and exactly base for 0.0.Z."""
+    lower = version_key(base)
+    candidate = version_key(version)
+    if candidate < lower:
+        return False
+    if lower[0]:
+        return candidate[0] == lower[0]
+    if lower[1]:
+        return candidate[:2] == lower[:2]
+    return candidate == lower
+
+
+def minimum_incompatible(version: str) -> str:
+    """The lowest version a `^version` dependent cannot select: 0.(minor+1).0, or (major+1).0.0 from 1.0.0."""
+    major, minor, _ = version_key(version)
+    return f"{major + 1}.0.0" if major else f"0.{minor + 1}.0"
 
 
 def _section(lines: list[str], index: int) -> str:
@@ -144,9 +206,80 @@ def describe_member(
     return kind, lines
 
 
-def fetch_crate(name: str, version: str) -> bytes | None:
-    """The .crate crates.io holds at this exact version, or None when there is none."""
-    url = CRATE_URL.format(name=name, version=version)
+def dependency_requirements(manifest: bytes) -> dict[str, str]:
+    """name -> requirement for the normal and build dependencies, target tables included."""
+    try:
+        document = tomllib.loads(manifest.decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        raise ToolFailure(f"a normalized manifest does not parse: {error}") from error
+    tables = [document.get("dependencies", {}), document.get("build-dependencies", {})]
+    for target in document.get("target", {}).values():
+        tables += [target.get("dependencies", {}), target.get("build-dependencies", {})]
+    requirements: dict[str, str] = {}
+    for table in tables:
+        for name, spec in table.items():
+            requirements[name] = spec["version"] if isinstance(spec, dict) else spec
+    return requirements
+
+
+def root_pin_lines(root: tuple[str, str], dependencies: list[dict], members: list[tuple[str, str]]) -> list[str]:
+    """The ROOT PINS line for the root crate, empty when every path dependency is pinned to its member's version."""
+    versions = dict(members)
+    problems: list[str] = []
+    for dependency in dependencies:
+        version = versions.get(dependency["name"]) if "path" in dependency else None
+        if version is not None and dependency["req"] != f"={version}":
+            problems.append(f'{dependency["name"]} "={version}" expected, found "{dependency["req"]}"')
+    if not problems:
+        return []
+    return [f"{root[0]} {root[1]}: ROOT PINS ({'; '.join(problems)})"]
+
+
+def incompatible_moves(
+    name: str,
+    previous: str,
+    version: str,
+    published_manifest: bytes,
+    packaged_manifest: bytes,
+    siblings: set[str],
+) -> list[str]:
+    """INCOMPATIBLE lines for a new version that a `^previous` dependent can still select.
+
+    Only sibling workspace crates are compared. A sibling both manifests
+    require whose requirement moved off the old version line (and the new one
+    does not contain the old) makes the new version incompatible: the
+    dependent would select it and inherit the move. A sibling only one
+    manifest requires is not a move, and an unreadable requirement is a tool
+    failure for a sibling only.
+    """
+    published = dependency_requirements(published_manifest)
+    packaged = dependency_requirements(packaged_manifest)
+    moves: list[tuple[str, str, str]] = []
+    for dependency in sorted(published.keys() & packaged.keys() & siblings):
+        if published[dependency] == packaged[dependency]:
+            continue
+        before = requirement_base(published[dependency])
+        after = requirement_base(packaged[dependency])
+        if before is None or after is None:
+            raise ToolFailure(
+                f"cannot read {name}'s requirement on sibling {dependency}: "
+                f'"{published[dependency]}" published, "{packaged[dependency]}" packaged'
+            )
+        if caret_admits(before, after) or caret_admits(after, before):
+            continue
+        moves.append((dependency, before, after))
+    if not moves or not caret_admits(previous, version):
+        return []
+    minimum = minimum_incompatible(version)
+    return [
+        f"{name} {version}: INCOMPATIBLE (its requirement on {dependency} moves {before} -> {after}, "
+        f"yet a ^{previous} dependent would still select it; publish at least {minimum})"
+        for dependency, before, after in moves
+    ]
+
+
+def download(url: str) -> bytes | None:
+    """The body at url, or None when it answers 404."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
@@ -158,6 +291,39 @@ def fetch_crate(name: str, version: str) -> bytes | None:
     except (OSError, http.client.HTTPException) as error:
         # URLError, DNS failures and socket timeouts are all OSError subclasses.
         raise ToolFailure(f"could not download {url}: {error}") from error
+
+
+def fetch_crate(name: str, version: str) -> bytes | None:
+    """The .crate crates.io holds at this exact version, or None when there is none."""
+    return download(CRATE_URL.format(name=name, version=version))
+
+
+def newest_published_version(name: str) -> str | None:
+    """The highest non-yanked version crates.io lists for the crate, or None when there is none."""
+    body = download(CRATE_API_URL.format(name=name))
+    if body is None:
+        return None
+    try:
+        listed = json.loads(body)["versions"]
+        published = [entry["num"] for entry in listed if not entry["yanked"]]
+        return max(published, key=version_key) if published else None
+    except (ValueError, KeyError, TypeError) as error:
+        raise ToolFailure(f"crates.io's version list for {name} does not parse: {error}") from error
+
+
+def incompatible_bump_lines(
+    name: str, version: str, packaged_manifest: bytes, siblings: set[str]
+) -> list[str]:
+    """INCOMPATIBLE lines for a member missing from crates.io: its sibling requirements
+    read against the newest version crates.io holds."""
+    previous = newest_published_version(name)
+    if previous is None:
+        return []
+    published_crate = fetch_crate(name, previous)
+    published_manifest = crate_files(published_crate).get("Cargo.toml") if published_crate else None
+    if published_manifest is None:
+        raise ToolFailure(f"crates.io lists {name} {previous} but holds no manifest for it")
+    return incompatible_moves(name, previous, version, published_manifest, packaged_manifest, siblings)
 
 
 def run_cargo(args: list[str], cwd: Path = REPO_ROOT) -> tuple[int, str]:
@@ -180,7 +346,7 @@ def run_cargo_or_fail(args: list[str], cwd: Path = REPO_ROOT) -> str:
 
 
 def load_workspace() -> Workspace:
-    """Members, root package and target directory, from cargo metadata."""
+    """Members, the root package with its dependencies, and the target directory, from cargo metadata."""
     metadata = json.loads(run_cargo_or_fail(["metadata", "--no-deps", "--format-version", "1"]))
     root_manifest = (Path(metadata["workspace_root"]) / "Cargo.toml").resolve()
     packages = sorted(metadata["packages"], key=lambda pkg: pkg["name"])
@@ -190,7 +356,12 @@ def load_workspace() -> Workspace:
     if root is None:
         raise ToolFailure("no workspace member has its manifest at the workspace root")
     members = [(pkg["name"], pkg["version"]) for pkg in packages]
-    return Workspace(members, (root["name"], root["version"]), Path(metadata["target_directory"]))
+    return Workspace(
+        members,
+        (root["name"], root["version"]),
+        Path(metadata["target_directory"]),
+        root["dependencies"],
+    )
 
 
 def package_workspace() -> None:
@@ -204,32 +375,44 @@ def crate_path(target_dir: Path, name: str, version: str) -> Path:
 
 def main() -> int:
     classes: dict[str, list[str]] = {"NEW": [], "IDENTICAL": [], "STALE": []}
+    root_pins: list[str] = []
+    incompatible: list[str] = []
     try:
         workspace = load_workspace()
         package_workspace()
-        report: list[str] = []
+        root_pins = root_pin_lines(workspace.root, workspace.root_dependencies, workspace.members)
+        siblings = {member for member, _ in workspace.members}
+        report: list[str] = list(root_pins)
         for name, version in workspace.members:
             packaged = crate_files(crate_path(workspace.target_dir, name, version).read_bytes())
             kind, lines = describe_member(name, version, packaged, fetch_crate(name, version))
             classes[kind].append(f"{name} {version}")
             report.extend(lines)
+            if kind == "NEW":
+                moves = incompatible_bump_lines(name, version, packaged["Cargo.toml"], siblings)
+                incompatible.extend(moves)
+                report.extend(moves)
     except (ToolFailure, OSError, tarfile.TarError) as failure:
         print(f"error: {failure}", file=sys.stderr)
         return 2
 
     print("\n".join(report))
-    if classes["STALE"]:
+    if not (classes["STALE"] or root_pins or incompatible):
         print(
-            f"FAIL: {len(classes['STALE'])} stale ({len(classes['NEW'])} new, "
-            f"{len(classes['IDENTICAL'])} identical); bump the stale crates before releasing:"
+            f"OK: {len(classes['NEW'])} new, {len(classes['IDENTICAL'])} identical to crates.io, "
+            "none stale, the root pins its siblings, no incompatible bump"
         )
-        for entry in classes["STALE"]:
-            print(f"  {entry}")
-        return 1
+        return 0
     print(
-        f"OK: {len(classes['NEW'])} new, {len(classes['IDENTICAL'])} identical to crates.io, none stale"
+        f"FAIL: {len(classes['STALE'])} stale, {len(root_pins)} root-pin and "
+        f"{len(incompatible)} incompatible-bump failures ({len(classes['NEW'])} new, "
+        f"{len(classes['IDENTICAL'])} identical); fix them before releasing:"
     )
-    return 0
+    for entry in classes["STALE"]:
+        print(f"  {entry}")
+    for line in root_pins + incompatible:
+        print(f"  {line}")
+    return 1
 
 
 if __name__ == "__main__":

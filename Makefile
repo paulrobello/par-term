@@ -842,7 +842,10 @@ check-version-refs:
 # the release publishes only versions missing from crates.io. `git log` over
 # the crate directories sees neither, so a kept version ships its stale
 # crates.io copy (the published par-term 0.59.0 and 0.60.0 did not compile for
-# a cargo install consumer).
+# a cargo install consumer). The same gate fails when the root does not pin a
+# sibling exactly (=x.y.z) and when a crate whose requirement on a sibling
+# workspace crate moved to an incompatible version is published at a version a
+# caret on the old one still selects (external dependencies are out of scope).
 # ---------------------------------------------------------------------------
 check-published:
 	@command -v python3 >/dev/null 2>&1 || { \

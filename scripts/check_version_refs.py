@@ -5,7 +5,11 @@ ARC-108 (audit 2026-11-27): sub-crate publish choreography is a manual
 checklist in CLAUDE.md ("Sub-Crate Dependency Graph"); a missed version ref
 publishes a crate against a nonexistent released version. This gate mechanizes
 the checklist: every `par-term-*` dependency declared with `path` + `version`
-must ref the dependency's own `[package] version`.
+must ref the dependency's own `[package] version`. In the root `par-term`
+package the ref is `=` plus that version: the root pins every sibling exactly,
+because a caret requirement let a later sub-crate patch change what an
+installed par-term resolved (0.58.0 stopped compiling once settings-ui 0.24.3
+was published against config 0.22).
 """
 
 from __future__ import annotations
@@ -76,16 +80,27 @@ def main() -> int:
 
     failures: list[str] = []
     for name in LAYER_ORDER:
-        manifest = REPO_ROOT / "Cargo.toml" if name == "par-term" else REPO_ROOT / name / "Cargo.toml"
+        is_root = name == "par-term"
+        manifest = REPO_ROOT / "Cargo.toml" if is_root else REPO_ROOT / name / "Cargo.toml"
         for dep, ref in deps_with_version_refs(manifest):
             expected = versions.get(dep)
-            if expected and ref != expected:
+            if not expected:
+                continue
+            if is_root:
+                if ref != f"={expected}":
+                    failures.append(
+                        f'{name}/Cargo.toml refs {dep} "{ref}" but the root pins siblings '
+                        f'exactly: "={expected}"'
+                    )
+            elif ref != expected:
                 failures.append(
                     f'{name}/Cargo.toml refs {dep} "{ref}" but {dep} is "{expected}"'
                 )
 
     if failures:
-        print("FAIL: intra-workspace version refs do not match dependency versions:")
+        print("FAIL: intra-workspace version refs do not match dependency versions")
+        print('(the root par-term crate must pin every sibling exactly, version = "=x.y.z": a caret')
+        print("requirement let a later sub-crate patch change what an installed par-term resolved):")
         for failure in failures:
             print(f"  {failure}")
         return 1

@@ -9,6 +9,12 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- **Two release rules for the published crates, enforced by `make check-published`.** The root `par-term` crate now pins every sibling crate exactly (`version = "=x.y.z"`): a caret requirement let a later sub-crate patch change what an installed par-term resolved, and the published 0.58.0 stopped compiling once `par-term-settings-ui` 0.24.3 arrived requiring `par-term-config` 0.22. A sub-crate whose requirement on a sibling workspace crate moves to an incompatible version must take an incompatible bump of its own, because a caret requirement on the previous version would otherwise select the new one and inherit the move; `par-term-settings-ui` 0.24.3 should have been 0.25.0. External dependencies are out of scope, so a private bump of one does not force minor bumps through every dependent.
+
 ## [0.60.1] - 2026-12-17
 
 ### Changed
@@ -2327,7 +2333,7 @@ Audit remediation pass (Critical + High severity from the 2026-06-25 audit): 18 
 
 ---
 
-[Unreleased]: https://github.com/paulrobello/par-term/compare/v0.50.0...HEAD
+[Unreleased]: https://github.com/paulrobello/par-term/compare/v0.60.1...HEAD
 [0.45.2]: https://github.com/paulrobello/par-term/releases/tag/v0.45.2
 [0.45.1]: https://github.com/paulrobello/par-term/releases/tag/v0.45.1
 [0.45.0]: https://github.com/paulrobello/par-term/releases/tag/v0.45.0

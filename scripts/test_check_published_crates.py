@@ -155,5 +155,236 @@ class MemberReportTests(unittest.TestCase):
         self.assertEqual(lines, ["probe 0.1.0: IDENTICAL to crates.io"])
 
 
+def manifest(name: str, version: str, requirements: dict[str, str]) -> bytes:
+    """A normalized-style manifest: one [dependencies.<name>] table per requirement."""
+    lines = ["[package]", f'name = "{name}"', f'version = "{version}"', ""]
+    for dependency, requirement in requirements.items():
+        lines += [f"[dependencies.{dependency}]", f'version = "{requirement}"']
+    return ("\n".join(lines) + "\n").encode()
+
+
+class SemverHelperTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.gate = load_gate()
+
+    def test_version_key_keeps_three_numeric_components_and_drops_the_rest(self) -> None:
+        for text, key in [
+            ("0.100.2", (0, 100, 2)),
+            ("0.22", (0, 22, 0)),
+            ("1", (1, 0, 0)),
+            ("1.2.3-alpha.1", (1, 2, 3)),
+            ("0.0.7+build.5", (0, 0, 7)),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(self.gate.version_key(text), key)
+
+    def test_version_key_refuses_a_text_without_a_number(self) -> None:
+        with self.assertRaises(ValueError):
+            self.gate.version_key("beta")
+
+    def test_requirement_base_strips_the_operator_and_accepts_partial_versions(self) -> None:
+        for requirement, base in [
+            ("0.22.1", "0.22.1"),
+            ("^0.22.1", "0.22.1"),
+            ("=0.22.1", "0.22.1"),
+            ("~0.22", "0.22"),
+            ("*", "0.0.0"),
+        ]:
+            with self.subTest(requirement=requirement):
+                self.assertEqual(self.gate.requirement_base(requirement), base)
+
+    def test_requirement_base_returns_none_for_a_form_it_cannot_read(self) -> None:
+        for requirement in (">=1.0", ">=0.1, <0.3", "1.0 || 2.0", "$0.22.1"):
+            with self.subTest(requirement=requirement):
+                self.assertIsNone(self.gate.requirement_base(requirement))
+
+    def test_caret_admits_exactly_the_base_for_0_0_z(self) -> None:
+        self.assertTrue(self.gate.caret_admits("0.0.3", "0.0.3"))
+        self.assertFalse(self.gate.caret_admits("0.0.3", "0.0.4"))
+        self.assertFalse(self.gate.caret_admits("0.0.3", "0.1.0"))
+
+    def test_caret_admits_the_same_minor_for_0_y_z(self) -> None:
+        self.assertTrue(self.gate.caret_admits("0.22.1", "0.22.1"))
+        self.assertTrue(self.gate.caret_admits("0.22.1", "0.22.9"))
+        self.assertFalse(self.gate.caret_admits("0.22.1", "0.22.0"))
+        self.assertFalse(self.gate.caret_admits("0.21.0", "0.22.0"))
+        self.assertFalse(self.gate.caret_admits("0.99.0", "0.100.2"))
+
+    def test_caret_admits_the_same_major_from_1_0_0(self) -> None:
+        self.assertTrue(self.gate.caret_admits("1.2.3", "1.9.0"))
+        self.assertFalse(self.gate.caret_admits("1.2.3", "2.0.0"))
+        self.assertFalse(self.gate.caret_admits("1.2.3", "1.2.2"))
+
+    def test_caret_admits_pads_a_partial_base_with_zeros(self) -> None:
+        self.assertTrue(self.gate.caret_admits("0.22", "0.22.5"))
+        self.assertFalse(self.gate.caret_admits("0.22", "0.23.0"))
+
+    def test_minimum_incompatible_bumps_the_minor_below_1_0_0_and_the_major_from_it(self) -> None:
+        self.assertEqual(self.gate.minimum_incompatible("0.24.5"), "0.25.0")
+        self.assertEqual(self.gate.minimum_incompatible("0.0.7"), "0.1.0")
+        self.assertEqual(self.gate.minimum_incompatible("1.2.3"), "2.0.0")
+
+
+class DependencyRequirementsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.gate = load_gate()
+
+    def test_reads_normal_build_and_target_tables_but_not_dev(self) -> None:
+        manifest_bytes = (
+            b'[package]\nname = "probe"\nversion = "0.1.0"\n\n'
+            b'[dependencies]\npar-term-config = "0.22.1"\n\n'
+            b"[build-dependencies]\ncc = \"1.0\"\n\n"
+            b"[dev-dependencies]\ntempfile = \"3.0\"\n\n"
+            b'[target."cfg(windows)".dependencies]\nwinapi = "0.3"\n\n'
+            b'[target."cfg(windows)".build-dependencies]\nwindres = "0.2"\n'
+        )
+        self.assertEqual(
+            self.gate.dependency_requirements(manifest_bytes),
+            {"par-term-config": "0.22.1", "cc": "1.0", "winapi": "0.3", "windres": "0.2"},
+        )
+
+    def test_a_manifest_that_does_not_parse_is_a_tool_failure(self) -> None:
+        with self.assertRaises(self.gate.ToolFailure):
+            self.gate.dependency_requirements(b"[dependencies\n")
+
+
+class IncompatibleMoveTests(unittest.TestCase):
+    """A sibling requirement that moves off its old version line needs a version `^previous` cannot select."""
+
+    SIBLINGS = {"par-term-config", "par-term-keybindings", "par-term-scripting", "par-term-tmux", "par-term-mux"}
+
+    def setUp(self) -> None:
+        self.gate = load_gate()
+
+    def moves(
+        self, name: str, previous: str, version: str, published: bytes, packaged: bytes
+    ) -> list[str]:
+        return self.gate.incompatible_moves(name, previous, version, published, packaged, self.SIBLINGS)
+
+    def test_settings_ui_0_24_3_with_a_config_minor_move_is_a_violation(self) -> None:
+        # The real case: par-term 0.58.0 required settings-ui ^0.24.2 and
+        # stopped compiling once 0.24.3 arrived requiring config 0.22.
+        published = manifest("par-term-settings-ui", "0.24.2", {"par-term-config": "^0.21.0"})
+        packaged = manifest("par-term-settings-ui", "0.24.3", {"par-term-config": "^0.22.0"})
+        self.assertEqual(
+            self.moves("par-term-settings-ui", "0.24.2", "0.24.3", published, packaged),
+            [
+                "par-term-settings-ui 0.24.3: INCOMPATIBLE (its requirement on par-term-config moves "
+                "0.21.0 -> 0.22.0, yet a ^0.24.2 dependent would still select it; publish at least 0.25.0)"
+            ],
+        )
+
+    def test_settings_ui_0_25_0_with_the_same_move_is_fine(self) -> None:
+        published = manifest("par-term-settings-ui", "0.24.3", {"par-term-config": "^0.22.1"})
+        packaged = manifest("par-term-settings-ui", "0.25.0", {"par-term-config": "^0.23.0"})
+        self.assertEqual(self.moves("par-term-settings-ui", "0.24.3", "0.25.0", published, packaged), [])
+
+    def test_tmux_patch_with_a_config_minor_move_is_a_violation(self) -> None:
+        published = manifest("par-term-tmux", "0.3.4", {"par-term-config": "^0.21.0"})
+        packaged = manifest("par-term-tmux", "0.3.5", {"par-term-config": "^0.22.0"})
+        self.assertEqual(
+            self.moves("par-term-tmux", "0.3.4", "0.3.5", published, packaged),
+            [
+                "par-term-tmux 0.3.5: INCOMPATIBLE (its requirement on par-term-config moves "
+                "0.21.0 -> 0.22.0, yet a ^0.3.4 dependent would still select it; publish at least 0.4.0)"
+            ],
+        )
+
+    def test_terminal_patch_with_a_core_minor_move_is_out_of_scope(self) -> None:
+        # The core is an external crate, not a sibling workspace crate. A private
+        # external bump must not force minor bumps through every dependent; the
+        # staleness gate and the root pins cover the stale and retro-break cases.
+        published = manifest("par-term-terminal", "0.12.0", {"par-term-emu-core-rust": "^0.99.0"})
+        packaged = manifest("par-term-terminal", "0.12.1", {"par-term-emu-core-rust": "^0.100.2"})
+        self.assertEqual(self.moves("par-term-terminal", "0.12.0", "0.12.1", published, packaged), [])
+
+    def test_an_unreadable_requirement_on_an_external_crate_is_not_looked_at(self) -> None:
+        published = manifest("par-term-terminal", "0.12.0", {"notify": ">=8.0, <10.0"})
+        packaged = manifest("par-term-terminal", "0.12.1", {"notify": "^9.0"})
+        self.assertEqual(self.moves("par-term-terminal", "0.12.0", "0.12.1", published, packaged), [])
+
+    def test_a_root_pin_move_inside_the_same_minor_is_fine(self) -> None:
+        published = manifest("par-term", "0.60.1", {"par-term-mux": "=0.7.4"})
+        packaged = manifest("par-term", "0.60.2", {"par-term-mux": "=0.7.5"})
+        self.assertEqual(self.moves("par-term", "0.60.1", "0.60.2", published, packaged), [])
+
+    def test_a_lowered_requirement_is_fine(self) -> None:
+        published = manifest("par-term-settings-ui", "0.24.4", {"par-term-config": "^0.22.1"})
+        packaged = manifest("par-term-settings-ui", "0.24.5", {"par-term-config": "^0.22.0"})
+        self.assertEqual(self.moves("par-term-settings-ui", "0.24.4", "0.24.5", published, packaged), [])
+
+    def test_a_sibling_only_one_manifest_requires_is_not_a_move(self) -> None:
+        published = manifest("par-term-settings-ui", "0.24.4", {"par-term-config": "^0.22.1"})
+        packaged = manifest("par-term-settings-ui", "0.24.5", {"par-term-config": "^0.22.1", "par-term-mux": "^0.7.0"})
+        self.assertEqual(self.moves("par-term-settings-ui", "0.24.4", "0.24.5", published, packaged), [])
+
+    def test_an_unreadable_sibling_requirement_is_a_tool_failure_naming_it(self) -> None:
+        published = manifest("par-term-settings-ui", "0.24.4", {"par-term-config": ">=0.21, <0.23"})
+        packaged = manifest("par-term-settings-ui", "0.24.5", {"par-term-config": "^0.22.1"})
+        with self.assertRaises(self.gate.ToolFailure) as caught:
+            self.moves("par-term-settings-ui", "0.24.4", "0.24.5", published, packaged)
+        self.assertIn("par-term-settings-ui", str(caught.exception))
+        self.assertIn("par-term-config", str(caught.exception))
+        self.assertIn(">=0.21, <0.23", str(caught.exception))
+
+
+class RootPinTests(unittest.TestCase):
+    """The root's every path dependency is `=` plus the member's version."""
+
+    MEMBERS = [("par-term-config", "0.22.1"), ("par-term-render", "0.16.1"), ("par-term", "0.60.1")]
+
+    def setUp(self) -> None:
+        self.gate = load_gate()
+        self.pins = self.gate.root_pin_lines
+
+    @staticmethod
+    def dependency(name: str, req: str, path: bool = True) -> dict:
+        entry: dict = {"name": name, "req": req, "kind": None, "optional": False}
+        if path:
+            entry["path"] = f"/repo/{name}"
+        return entry
+
+    def test_exact_pins_on_every_path_dependency_pass(self) -> None:
+        dependencies = [
+            self.dependency("par-term-config", "=0.22.1"),
+            self.dependency("par-term-render", "=0.16.1"),
+            self.dependency("serde", "^1.0", path=False),
+        ]
+        self.assertEqual(self.pins(("par-term", "0.60.1"), dependencies, self.MEMBERS), [])
+
+    def test_a_caret_ref_fails(self) -> None:
+        dependencies = [
+            self.dependency("par-term-config", "^0.22.1"),
+            self.dependency("par-term-render", "=0.16.1"),
+        ]
+        self.assertEqual(
+            self.pins(("par-term", "0.60.1"), dependencies, self.MEMBERS),
+            ['par-term 0.60.1: ROOT PINS (par-term-config "=0.22.1" expected, found "^0.22.1")'],
+        )
+
+    def test_a_pin_to_the_wrong_version_fails(self) -> None:
+        dependencies = [
+            self.dependency("par-term-config", "=0.22.0"),
+            self.dependency("par-term-render", "=0.16.1"),
+        ]
+        self.assertEqual(
+            self.pins(("par-term", "0.60.1"), dependencies, self.MEMBERS),
+            ['par-term 0.60.1: ROOT PINS (par-term-config "=0.22.1" expected, found "=0.22.0")'],
+        )
+
+    def test_every_wrong_ref_is_listed_on_the_one_line(self) -> None:
+        dependencies = [
+            self.dependency("par-term-config", "^0.22.1"),
+            self.dependency("par-term-render", "0.16.1"),
+        ]
+        self.assertEqual(
+            self.pins(("par-term", "0.60.1"), dependencies, self.MEMBERS),
+            [
+                'par-term 0.60.1: ROOT PINS (par-term-config "=0.22.1" expected, found "^0.22.1"; '
+                'par-term-render "=0.16.1" expected, found "0.16.1")'
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -12,9 +12,23 @@ step has an owner command.
 2. **Bump the version** in the root `Cargo.toml` (`par-term` package) and in
    every crate the first step listed as stale (CLAUDE.md "Quick bump
    checklist"), then run `cargo check --workspace` to settle `Cargo.lock`.
+   Two rules decide the refs and the bump size, and `make check-published`
+   fails on both:
+   - The root pins every sibling crate exactly (`version = "=x.y.z"`),
+     because a caret requirement let a later sub-crate patch change what an
+     installed par-term resolved: 0.58.0 stopped compiling once
+     `par-term-settings-ui` 0.24.3 was published against `par-term-config` 0.22.
+   - A sub-crate whose requirement on a sibling workspace crate moves to an
+     incompatible version takes an incompatible bump of its own (minor below
+     1.0.0, major from it), because a caret requirement on the previous
+     version would otherwise select the new one and inherit the move:
+     `par-term-settings-ui` 0.24.3 should have been 0.25.0. External
+     dependencies are out of scope: a private bump of one must not force
+     minor bumps through every dependent.
 3. **Cut the release build**: `make release` (full LTO build, ~3 min).
-4. **Prove the published crates**: `make check-published` (nothing `STALE`)
-   and `make check-publish-graph` must both pass before the tag is pushed. The
+4. **Prove the published crates**: `make check-published` (nothing `STALE`,
+   no `ROOT PINS` or `INCOMPATIBLE` line) and `make check-publish-graph`
+   must both pass before the tag is pushed. The
    second one patches the crates this release publishes over the crates.io
    copies of the rest and type-checks that graph, which is what a `cargo
    install` consumer resolves. The release workflow runs both.
