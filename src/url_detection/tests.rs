@@ -790,3 +790,47 @@ fn osc8_labeled_link_is_detected_end_to_end() {
     assert_eq!(detected[0].start_col, 0, "label starts at col 0");
     assert_eq!(detected[0].end_col, 13, "label 'Open the docs' is 13 cells");
 }
+
+/// Card 01a28ab0: the attach TUI re-emits OSC 8 (core 25d5f888) — every
+/// linked run is bracketed by an open carrying `id=p<pane>i<link>` and a
+/// close, both ST-terminated, per crates/par-mux/src/mux/attach/render/
+/// hyperlinks.rs `push_link`. A label wrapped across two rows re-opens with
+/// the SAME id key, so downstream both fragments are one link. Feed those
+/// composite bytes and assert each fragment detects with the shared URI.
+#[test]
+fn osc8_attach_composite_wrapped_link_is_detected() {
+    use par_term_terminal::TerminalManager;
+
+    let tm = TerminalManager::new(80, 24).expect("terminal manager");
+    const URI: &str = "https://example.com/very/long/doc";
+    // Row 0: label fragment "Open the"; row 1: fragment "docs page". Both
+    // runs bracketed with the same id key p0i1, exactly as the attach
+    // composite emits a link that wraps.
+    tm.process_mux_output(
+        b"\x1b]8;id=p0i1;https://example.com/very/long/doc\x1b\\Open the\x1b]8;;\x1b\\\r\n\
+          \x1b]8;id=p0i1;https://example.com/very/long/doc\x1b\\docs page\x1b]8;;\x1b\\\r\n",
+    );
+
+    let cells = tm.get_cells_with_scrollback(0, None, false, None);
+    let all = tm
+        .try_get_all_hyperlinks()
+        .expect("no lock contention in this test");
+    assert!(!all.is_empty(), "the core must report the OSC 8 link");
+    let map = crate::app::window_state::url_hover::build_hyperlink_url_map(&cells, 80, &all);
+    assert!(!map.is_empty(), "the id->url map must be non-empty");
+
+    let row0 = crate::url_detection::detect_osc8_hyperlinks(&cells[0..80], 0, &map);
+    let row1 = crate::url_detection::detect_osc8_hyperlinks(&cells[80..160], 1, &map);
+    assert_eq!(row0.len(), 1, "one linked run on row 0");
+    assert_eq!(row1.len(), 1, "one linked run on row 1");
+    assert_eq!(row0[0].url, URI);
+    assert_eq!(row1[0].url, URI, "both fragments carry the same URI");
+    assert_eq!(row0[0].start_col, 0);
+    assert_eq!(row0[0].end_col, 8, "'Open the' is 8 cells");
+    assert_eq!(row1[0].start_col, 0);
+    assert_eq!(row1[0].end_col, 9, "'docs page' is 9 cells");
+    assert_eq!(
+        row0[0].hyperlink_id, row1[0].hyperlink_id,
+        "one shared id across the wrap: the fragments are one link"
+    );
+}
