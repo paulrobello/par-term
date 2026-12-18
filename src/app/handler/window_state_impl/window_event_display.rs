@@ -99,15 +99,24 @@ pub(super) fn resized(ws: &mut WindowState, physical_size: winit::dpi::PhysicalS
             // On miss: this tab's terminal keeps its old dimensions; the cell
             // cache is still invalidated below so rendering uses the correct
             // grid size. The terminal size will be fixed on the next resize event.
+            let mut resized_dims = None;
             let new_scrollback_len = if let Ok(mut term) = tab.terminal.try_write() {
+                let dims_before = term.dimensions();
                 if let Err(e) = term.resize_with_pixels(cols, rows, width_px, height_px) {
                     crate::debug_error!("TERMINAL", "resize_with_pixels failed (Resized): {e}");
+                }
+                let dims_after = term.dimensions();
+                if dims_after != dims_before {
+                    resized_dims = Some(dims_after);
                 }
                 Some(term.scrollback_len())
             } else {
                 crate::debug::record_try_lock_failure("resize");
                 None
             };
+            if let Some((c, r)) = resized_dims {
+                tab.record_pixel_resize(c, r);
+            }
             if let Some(sl) = new_scrollback_len {
                 tab.active_cache_mut().scrollback_len = sl;
             }

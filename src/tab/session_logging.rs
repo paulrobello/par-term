@@ -100,6 +100,22 @@ pub(crate) fn arm_auto_session_logger(
 }
 
 impl Tab {
+    /// Record the tab terminal's post-resize geometry as an `r` event.
+    ///
+    /// The window `Resized` handler resizes tab terminals directly through
+    /// `TerminalManager::resize_with_pixels`, a path the relayout seams that
+    /// record their own resizes never see; without this call the cast keeps
+    /// its birth-size header and every replay reconstructs at the wrong
+    /// geometry. A tmux/mux display tab's `tab.terminal` is the hidden shell,
+    /// whose resizes are not part of the recorded mirror stream (same rule as
+    /// `set_pane_bounds_with_padding`), so those tabs record nothing.
+    pub(crate) fn record_pixel_resize(&mut self, cols: usize, rows: usize) {
+        if self.tmux.tmux_pane_id.is_some() {
+            return;
+        }
+        crate::session_logger::record_slot_resize(&self.session_logger, cols, rows);
+    }
+
     /// Toggle session logging on/off.
     ///
     /// Returns `Ok(true)` if logging is now active, `Ok(false)` if stopped.
@@ -450,6 +466,38 @@ mod arm_tests {
         assert!(
             content.contains("\"r\",\"120x40\""),
             "pane recording must carry the resize event: {content:?}"
+        );
+    }
+
+    /// Card 01a28a0f: the window `Resized` handler's direct pixel-resize
+    /// path must land an `r` event on the tab's cast, or every launch-born
+    /// cast keeps its 80x24 header and replays reconstruct at the wrong
+    /// geometry (measured: four production casts, zero r events).
+    #[test]
+    fn pixel_resize_path_records_r_event() {
+        let temp = TempDir::new().unwrap();
+        let config = test_config(&temp);
+        let mut tab = source_tab(&config); // armed via new_internal
+
+        let dims_before = tab.terminal.try_read().unwrap().dimensions();
+        tab.terminal
+            .try_write()
+            .unwrap()
+            .resize_with_pixels(100, 30, 1000, 600)
+            .expect("resize must succeed");
+        let dims_after = tab.terminal.try_read().unwrap().dimensions();
+        assert_ne!(
+            dims_after, dims_before,
+            "the pixel resize must actually change the grid"
+        );
+        tab.record_pixel_resize(dims_after.0, dims_after.1);
+
+        let guard = tab.session_logger.lock();
+        let logger = guard.as_ref().unwrap();
+        let content = std::fs::read_to_string(logger.output_path()).unwrap();
+        assert!(
+            content.contains("\"r\",\"100x30\""),
+            "cast must carry the resize event: {content:?}"
         );
     }
 }
