@@ -59,20 +59,11 @@ impl WindowState {
             // try_read: intentional — hyperlink metadata only needs read access.
             // On miss: skip OSC 8 hyperlink detection (regex URLs still detected).
             if let Ok(term) = pane_terminal.try_read() {
-                let mut map = std::collections::HashMap::new();
                 if let Some(all_hyperlinks) = term.try_get_all_hyperlinks() {
-                    for hyperlink_info in all_hyperlinks {
-                        if let Some((col, row)) = hyperlink_info.positions.first() {
-                            let cell_idx = row * cols + col;
-                            if let Some(cell) = visible_cells.get(cell_idx)
-                                && let Some(id) = cell.hyperlink_id
-                            {
-                                map.insert(id, hyperlink_info.url.clone());
-                            }
-                        }
-                    }
+                    build_hyperlink_url_map(visible_cells, cols, &all_hyperlinks)
+                } else {
+                    std::collections::HashMap::new()
                 }
-                map
             } else {
                 std::collections::HashMap::new()
             }
@@ -106,6 +97,32 @@ impl WindowState {
             tab.active_mouse_mut().url_detect_scroll_offset = scroll_offset;
         }
     }
+}
+
+/// Map OSC 8 hyperlink ids seen on the visible cells to their URLs.
+///
+/// `HyperlinkInfo::positions` from the core names live-grid `(col, row)`
+/// pairs; the cells snapshot the render pipeline gathered is the visible
+/// viewport of that same grid, so indexing `row * cols + col` resolves the
+/// id only when the viewport is not scrolled. Callers pass the pane's own
+/// cells and grid width.
+pub(crate) fn build_hyperlink_url_map(
+    visible_cells: &[Cell],
+    cols: usize,
+    all_hyperlinks: &[par_term_terminal::HyperlinkInfo],
+) -> std::collections::HashMap<u32, String> {
+    let mut map = std::collections::HashMap::new();
+    for hyperlink_info in all_hyperlinks {
+        if let Some((col, row)) = hyperlink_info.positions.first() {
+            let cell_idx = row * cols + col;
+            if let Some(cell) = visible_cells.get(cell_idx)
+                && let Some(id) = cell.hyperlink_id
+            {
+                map.insert(id, hyperlink_info.url.clone());
+            }
+        }
+    }
+    map
 }
 
 /// Some TUIs paint each row separately, leaving no soft-wrap marker. Require

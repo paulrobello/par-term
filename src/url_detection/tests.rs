@@ -759,3 +759,34 @@ fn test_resolve_absolute_unchanged() {
     let resolved = render::resolve_clickable_path("/tmp", Some(&cwd));
     assert_eq!(resolved, "/tmp", "unexpected resolved path: {:?}", resolved);
 }
+
+/// An OSC 8 hyperlink whose label text is not URL-shaped must still be
+/// cmd+clickable end-to-end: real TerminalManager, real core OSC 8 parse,
+/// the production map builder, the production detector. (Paul's sighting:
+/// "unable to cmd click a link in the terminal when its text differs from
+/// the url".)
+#[test]
+fn osc8_labeled_link_is_detected_end_to_end() {
+    use par_term_terminal::TerminalManager;
+
+    let tm = TerminalManager::new(80, 24).expect("terminal manager");
+    tm.process_mux_output(
+        b"\x1b]8;;https://example.com/some/very/long/link\x1b\\Open the docs\x1b]8;;\x1b\\\r\n",
+    );
+
+    let cells = tm.get_cells_with_scrollback(0, None, false, None);
+    assert_eq!(cells.len(), 80 * 24, "snapshot must cover the viewport");
+    let all = tm
+        .try_get_all_hyperlinks()
+        .expect("no lock contention in this test");
+    assert!(!all.is_empty(), "the core must report the OSC 8 link");
+
+    let map = crate::app::window_state::url_hover::build_hyperlink_url_map(&cells, 80, &all);
+    assert!(!map.is_empty(), "the id->url map must be non-empty");
+
+    let detected = crate::url_detection::detect_osc8_hyperlinks(&cells[0..80], 0, &map);
+    assert_eq!(detected.len(), 1, "one labeled link on row 0");
+    assert_eq!(detected[0].url, "https://example.com/some/very/long/link");
+    assert_eq!(detected[0].start_col, 0, "label starts at col 0");
+    assert_eq!(detected[0].end_col, 13, "label 'Open the docs' is 13 cells");
+}
