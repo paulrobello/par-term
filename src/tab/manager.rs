@@ -179,13 +179,22 @@ impl TabManager {
 
             // If we closed the active tab, switch to another
             if self.active_tab_id == Some(id) {
-                let new_id = if self.tabs.is_empty() {
-                    None
-                } else {
-                    // Prefer the tab at the same index (or previous if at end)
-                    let new_idx = idx.min(self.tabs.len().saturating_sub(1));
-                    Some(self.tabs[new_idx].id)
-                };
+                // Prefer a VISIBLE successor: the nearest visible tab at or
+                // after the closed tab's index, else the nearest visible
+                // before it. The raw successor index can name a hidden tab
+                // (mux gateway, hidden last-pane tabs), whose content then
+                // renders while the visible-only tab bar highlights
+                // nothing — the "highlighted tab does not change"
+                // sighting. The raw clamp stays as the fallback for the
+                // all-hidden case.
+                let new_id = self
+                    .tabs
+                    .iter()
+                    .skip(idx)
+                    .find(|t| !t.is_hidden)
+                    .or_else(|| self.tabs.iter().take(idx).rev().find(|t| !t.is_hidden))
+                    .or_else(|| self.tabs.get(idx.min(self.tabs.len().saturating_sub(1))))
+                    .map(|t| t.id);
                 self.set_active_tab(new_id);
             }
 
@@ -265,12 +274,17 @@ impl TabManager {
 
         // If we removed the active tab, switch to another
         if self.active_tab_id == Some(id) {
-            let new_id = if self.tabs.is_empty() {
-                None
-            } else {
-                let new_idx = idx.min(self.tabs.len().saturating_sub(1));
-                Some(self.tabs[new_idx].id)
-            };
+            // Same visible-first successor rule as `close_tab` above: the
+            // raw successor index can name a hidden tab, whose content
+            // would render with nothing highlighted in the tab bar.
+            let new_id = self
+                .tabs
+                .iter()
+                .skip(idx)
+                .find(|t| !t.is_hidden)
+                .or_else(|| self.tabs.iter().take(idx).rev().find(|t| !t.is_hidden))
+                .or_else(|| self.tabs.get(idx.min(self.tabs.len().saturating_sub(1))))
+                .map(|t| t.id);
             self.set_active_tab(new_id);
         }
 
@@ -709,6 +723,49 @@ mod tests {
         let incoming = Tab::new_stub(9, 3);
         let _ = mgr.insert_tab_at(incoming, 2);
         assert_eq!(titles(&mgr), ["Tab 2", "Tab 3", "Tab 1"]);
+    }
+
+    /// Closing the active tab with a hidden tab at the raw successor index
+    /// must activate a VISIBLE tab, not the hidden one: content renders by
+    /// `active_tab_id` while the tab bar highlights only visible tabs, so
+    /// a hidden successor shows content with nothing highlighted
+    /// (sighting 2026-12-20: "an existing tab is displayed but the
+    /// highlighted tab does not change").
+    #[test]
+    fn closing_the_active_tab_activates_a_visible_successor_not_a_hidden_one() {
+        // Hidden tab directly after the closed one: skip to the next
+        // visible follower.
+        let mut mgr = manager_with_ids(&[1, 2, 3]);
+        mgr.tabs[1].is_hidden = true;
+        mgr.set_active_tab(Some(1));
+        let _was_last = mgr.close_tab(1);
+        assert_eq!(mgr.active_tab_id(), Some(3));
+        assert!(!mgr.get_tab(3).unwrap().is_hidden);
+        assert!(mgr.get_tab(2).unwrap().is_hidden);
+
+        // No visible follower: nearest visible BEFORE the closed tab.
+        let mut mgr = manager_with_ids(&[4, 5, 6]);
+        mgr.tabs[1].is_hidden = true;
+        mgr.set_active_tab(Some(6));
+        mgr.close_tab(6);
+        assert_eq!(mgr.active_tab_id(), Some(4));
+
+        // Every remaining tab hidden: raw clamp fallback (unchanged
+        // behavior — a hidden tab activates; lifecycle's re-show rule
+        // covers the render).
+        let mut mgr = manager_with_ids(&[7, 8]);
+        mgr.tabs[0].is_hidden = true;
+        mgr.close_tab(8);
+        assert_eq!(mgr.active_tab_id(), Some(7));
+
+        // remove_tab (the close_tab_fast / mux teardown path) behaves the
+        // same.
+        let mut mgr = manager_with_ids(&[9, 10, 11]);
+        mgr.tabs[1].is_hidden = true;
+        mgr.set_active_tab(Some(9));
+        let (_, was_empty) = mgr.remove_tab(9).expect("tab present");
+        assert!(!was_empty);
+        assert_eq!(mgr.active_tab_id(), Some(11));
     }
 
     /// UX.md TW9: keyboard tab moves stop at the ends instead of wrapping.
