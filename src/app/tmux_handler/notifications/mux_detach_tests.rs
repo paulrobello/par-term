@@ -50,6 +50,7 @@ fn detach_mux_session_tears_down_local_state_and_the_daemon_survives() {
         reason: None,
         last_input_at: None,
         stalled: None,
+        superseded: None,
     }]);
 
     assert!(ws.detach_mux_session());

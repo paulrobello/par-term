@@ -275,10 +275,11 @@ pub(crate) struct TmuxState {
     /// Empty between refreshes; holds nothing.
     #[cfg(feature = "mux")]
     pub(crate) roster_targets: Vec<super::notifications::mux_attention::AttentionTarget>,
-    /// A queued telemetry `list-agents` re-fetch awaiting its worker reply
-    /// (QA-015). The push handler used to run the query inline on the event
-    /// loop; the drain phase polls this one-shot instead, and the roster
-    /// refill lands one frame later.
+    /// A queued `list-agents` re-fetch awaiting its worker reply (QA-015):
+    /// a telemetry push or a same-agent contention push queues it. The
+    /// push handlers used to run the query inline on the event loop; the
+    /// drain phase polls this one-shot instead, and the roster refill lands
+    /// one frame later.
     #[cfg(feature = "mux")]
     pub(crate) pending_agent_roster:
         Option<std::sync::mpsc::Receiver<std::io::Result<Vec<String>>>>,

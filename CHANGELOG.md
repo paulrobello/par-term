@@ -11,6 +11,10 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ## [Unreleased]
 
+### Added
+
+- **The agent roster marks a superseded claim.** On a par-mux daemon from core 0.100.3, a pane whose agent conversation another pane of the same agent has taken over stays on the roster, marked superseded. par-term now shows that marker in the status-bar roster hover and on the palette row, and refreshes the roster in the background when the marker can have changed instead of waiting for the next attach. The widget summary still counts the pane under the state its agent reported. A telemetry roster refresh no longer clears done-unseen marks. See [MUX.md](docs/features/MUX.md).
+
 ### Changed
 
 - **Two release rules for the published crates, enforced by `make check-published`.** The root `par-term` crate now pins every sibling crate exactly (`version = "=x.y.z"`): a caret requirement let a later sub-crate patch change what an installed par-term resolved, and the published 0.58.0 stopped compiling once `par-term-settings-ui` 0.24.3 arrived requiring `par-term-config` 0.22. A sub-crate whose requirement on a sibling workspace crate moves to an incompatible version must take an incompatible bump of its own, because a caret requirement on the previous version would otherwise select the new one and inherit the move; `par-term-settings-ui` 0.24.3 should have been 0.25.0. External dependencies are out of scope, so a private bump of one does not force minor bumps through every dependent.

@@ -82,6 +82,180 @@ mod tests {
         );
     }
 
+    /// A transport that yields one batch of pushes, records every command,
+    /// and answers `list-agents` with fixed rows.
+    struct PushTransport {
+        pushes: RefCell<Vec<Core>>,
+        commands: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+        reply: Vec<&'static str>,
+    }
+
+    impl TmuxTransport for PushTransport {
+        fn drain(&self) -> (Vec<Core>, bool) {
+            (self.pushes.take(), false)
+        }
+
+        fn send_command(&self, command: &str) -> std::io::Result<Vec<String>> {
+            self.commands.borrow_mut().push(command.to_string());
+            Ok(self.reply.iter().map(|row| row.to_string()).collect())
+        }
+    }
+
+    /// Parse wire lines into notifications. Each line gets its newline
+    /// back: the wire parser buffers a line until it sees one.
+    fn parse_pushes(lines: &[&str]) -> Vec<Core> {
+        let mut parser = TmuxControlParser::new(true);
+        lines
+            .iter()
+            .flat_map(|line| parser.parse(format!("{line}\n").as_bytes()))
+            .collect()
+    }
+
+    /// A hook-reported roster row in the shape a state push carries it: no
+    /// presence tokens and no claim marker.
+    fn pushed(pane: u64, agent: &str, state: &str) -> par_term_mux::AgentEntry {
+        par_term_mux::AgentEntry {
+            pane,
+            agent: agent.to_string(),
+            state: state.to_string(),
+            source: par_term_mux::AgentSource::Hook,
+            reason: None,
+            last_input_at: None,
+            stalled: None,
+            superseded: None,
+        }
+    }
+
+    /// `pane`'s agent finished while the user was elsewhere — `working`,
+    /// then `idle` — which the roster marks done-unseen.
+    fn finish_unseen(ws: &mut crate::app::window_state::WindowState, pane: u64, agent: &str) {
+        let roster = &mut ws.tmux_state.agent_roster;
+        roster.apply_push(pushed(pane, agent, "working"));
+        roster.apply_push(pushed(pane, agent, "idle"));
+    }
+
+    fn install_push_transport(
+        ws: &mut crate::app::window_state::WindowState,
+        pushes: &[&str],
+        reply: &[&'static str],
+    ) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+        let commands = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        ws.tmux_state.transport = Some(Box::new(PushTransport {
+            pushes: RefCell::new(parse_pushes(pushes)),
+            commands: std::rc::Rc::clone(&commands),
+            reply: reply.to_vec(),
+        }));
+        commands
+    }
+
+    /// Core 0.100.3 marks a displaced claim on `list-agents` rows only, so
+    /// a state push between same-agent panes re-fetches the roster instead
+    /// of trusting the push — no reattach, no wait on the event loop, at
+    /// most one query in flight, and the re-fill keeps done-unseen marks.
+    #[test]
+    fn same_agent_contention_push_refreshes_the_roster_without_reattach() {
+        let mut ws = crate::app::tmux_handler::notifications::mux::tests::manners_state();
+        // Pane 0 runs claude and finished unseen; pane 1's first claude
+        // report is the taking that may displace it.
+        finish_unseen(&mut ws, 0, "claude");
+        let commands = install_push_transport(
+            &mut ws,
+            &[
+                "%agent-state-changed %1 claude working source=hook",
+                "%agent-state-changed %1 claude blocked source=hook",
+            ],
+            &["%0 claude idle hook superseded=1", "%1 claude blocked hook"],
+        );
+        assert!(
+            ws.check_mux_notifications_with(|_, _, _| ()),
+            "the pushes landed on the roster"
+        );
+        assert_eq!(
+            commands.borrow().as_slice(),
+            ["list-agents"],
+            "two contention pushes in one batch queue exactly one re-fetch"
+        );
+        assert_eq!(
+            ws.tmux_state.agent_roster.iter().next().unwrap().superseded,
+            None,
+            "the push carries no marker; the reply has not landed yet"
+        );
+
+        assert!(
+            ws.check_mux_notifications_with(|_, _, _| ()),
+            "the collected reply is the roster change"
+        );
+        let markers: Vec<_> = ws
+            .tmux_state
+            .agent_roster
+            .iter()
+            .map(|e| (e.pane, e.superseded))
+            .collect();
+        assert_eq!(markers, vec![(0, Some(true)), (1, None)]);
+        assert!(
+            ws.tmux_state.agent_roster.is_done_unseen(0),
+            "a re-fill is not a new view: the unseen finish survives it"
+        );
+
+        // The displaced pane's own routine push keeps the marker and
+        // queues the re-fetch that learns the daemon cleared it.
+        let commands = install_push_transport(
+            &mut ws,
+            &["%agent-state-changed %0 claude working source=hook"],
+            &["%0 claude working hook", "%1 claude blocked hook"],
+        );
+        ws.check_mux_notifications_with(|_, _, _| ());
+        assert_eq!(commands.borrow().as_slice(), ["list-agents"]);
+        assert_eq!(
+            ws.tmux_state.agent_roster.iter().next().unwrap().superseded,
+            Some(true),
+            "a state push never moves the marker"
+        );
+        ws.check_mux_notifications_with(|_, _, _| ());
+        assert_eq!(
+            ws.tmux_state.agent_roster.iter().next().unwrap().superseded,
+            None,
+            "the fresh row without the token is no longer displaced"
+        );
+
+        // A lone agent's routine push is not contention: no re-fetch.
+        let commands = install_push_transport(
+            &mut ws,
+            &["%agent-state-changed %2 kimi working source=hook"],
+            &[],
+        );
+        ws.check_mux_notifications_with(|_, _, _| ());
+        assert!(
+            commands.borrow().is_empty(),
+            "only same-agent contention re-fetches the roster"
+        );
+        assert_eq!(ws.tmux_state.agent_roster.iter().count(), 3);
+    }
+
+    /// A telemetry re-fetch shares that collector, so it is not a new view
+    /// either: the roster it replaces still owes the same unseen finishes.
+    #[test]
+    fn telemetry_refetch_keeps_done_unseen_marks() {
+        let mut ws = crate::app::tmux_handler::notifications::mux::tests::manners_state();
+        finish_unseen(&mut ws, 0, "claude");
+        assert!(ws.tmux_state.agent_roster.is_done_unseen(0));
+        let commands = install_push_transport(
+            &mut ws,
+            &["%agent-telemetry-changed %0 claude"],
+            &["%0 claude idle hook"],
+        );
+        ws.check_mux_notifications_with(|_, _, _| ());
+        assert_eq!(commands.borrow().as_slice(), ["list-agents"]);
+        assert!(
+            ws.check_mux_notifications_with(|_, _, _| ()),
+            "the collected reply is the roster change"
+        );
+        assert!(
+            ws.tmux_state.agent_roster.is_done_unseen(0),
+            "a telemetry re-fetch is not a new view: the unseen finish survives it"
+        );
+    }
+
     #[test]
     fn mux_notification_drain_delivers_decoded_text_once_without_a_pane() {
         let mut parser = TmuxControlParser::new(true);

@@ -60,6 +60,11 @@ impl WindowState {
     /// return the redraw flag; introducing a focus call, window raise,
     /// notification, or palette open here is the interruption E3 forbids,
     /// and the test below is the alarm.
+    ///
+    /// A push between same-agent panes may have flipped a `superseded`
+    /// claim marker, which rides only `list-agents` rows, so it queues the
+    /// nonblocking roster re-fetch ([`Self::queue_agent_roster_refresh`])
+    /// — the attach stays up, and the marker lands on a later drain.
     pub(super) fn apply_agent_pushes(
         &mut self,
         pushes: Vec<par_term_emu_core_rust::tmux_control::TmuxNotification>,
@@ -88,12 +93,19 @@ impl WindowState {
                             entry.reason
                         );
                         let pane = entry.pane;
+                        let contention = self
+                            .tmux_state
+                            .agent_roster
+                            .push_may_flip_superseded(pane, &entry.agent);
                         self.tmux_state.agent_roster.apply_push(entry);
                         // A working→idle transition on the pane the user is
                         // watching is seen the moment it lands — no focus
                         // event will follow to clear the mark.
                         if self.tmux_state.mux_focused_pane == Some(pane) {
                             self.tmux_state.agent_roster.mark_seen(pane);
+                        }
+                        if contention {
+                            self.queue_agent_roster_refresh();
                         }
                         // Roster surfaces (A2b tasks 2/3) render from this
                         // cache, so a push is a potential visual change.

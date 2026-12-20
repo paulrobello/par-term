@@ -72,22 +72,32 @@ impl WindowState {
             "agent telemetry push for {} pane(s); re-fetching roster",
             pushes.len()
         );
-        // QA-015: the re-fetch runs on the transport's send worker, and the
-        // drain phase collects the one-shot reply on a later iteration
-        // ([`Self::collect_agent_roster`]) — the event loop never waits on
-        // the daemon for it. A refused queue keeps the current roster: a
-        // push is a hint, not evidence.
+        self.queue_agent_roster_refresh();
+        false
+    }
+
+    /// Queue a roster re-fetch on the transport's send worker, for every
+    /// push whose fact lives on the roster rather than in the push (a
+    /// telemetry push, a same-agent contention push). At most one query
+    /// is pending at a time; a push that lands while one is in flight
+    /// rides it, and the next qualifying push fetches again. The drain
+    /// phase collects the reply on a later iteration
+    /// ([`Self::collect_agent_roster`]) — the event loop never waits on
+    /// the daemon for it. A refused queue keeps the current roster: a push
+    /// is a hint, not evidence.
+    pub(super) fn queue_agent_roster_refresh(&mut self) {
         if self.tmux_state.pending_agent_roster.is_none()
             && let Some(transport) = self.tmux_state.transport.as_ref()
             && let Ok(rx) = transport.send_command_deferred("list-agents")
         {
             self.tmux_state.pending_agent_roster = Some(rx);
         }
-        false
     }
 
-    /// Collect a queued telemetry re-fetch: refill the roster from the
-    /// worker's reply once it lands. `true` when the roster was refilled.
+    /// Collect a queued roster re-fetch: refill the roster from the
+    /// worker's reply once it lands. A refill, not an attach fill — the
+    /// view is not new, so done-unseen marks survive it. `true` when the
+    /// roster was refilled.
     pub(super) fn collect_agent_roster(&mut self) -> bool {
         let Some(rx) = self.tmux_state.pending_agent_roster.as_ref() else {
             return false;
@@ -100,7 +110,7 @@ impl WindowState {
                     .filter(|line| !line.trim().is_empty())
                     .filter_map(|line| AgentEntry::parse_list_line(line))
                     .collect::<Vec<_>>();
-                self.tmux_state.agent_roster.fill_from_list(agents);
+                self.tmux_state.agent_roster.refresh_from_list(agents);
                 true
             }
             // Reply not ready yet: keep it pending for a later drain.

@@ -107,6 +107,40 @@ impl AgentRoster {
         }
     }
 
+    /// Replace the daemon entries from a mid-session `list-agents` refresh
+    /// (a telemetry push, or a same-agent contention push — see
+    /// [`Self::push_may_flip_superseded`]). The rows are the daemon's, so
+    /// they replace wholesale exactly as in [`Self::fill_from_list`]; the
+    /// VIEW is not new, though, so the done-unseen marks survive for every
+    /// pane the reply still lists. A mark whose pane left the reply goes
+    /// with it, like every other removal path.
+    pub(crate) fn refresh_from_list(&mut self, agents: Vec<AgentEntry>) {
+        let mut marks = std::mem::take(&mut self.done_unseen);
+        self.fill_from_list(agents);
+        marks.retain(|pane| self.entries.contains_key(pane));
+        self.done_unseen = marks;
+    }
+
+    /// Whether a state push for `pane` running `agent` may have flipped a
+    /// `superseded` marker (core 0.100.3). The daemon sets the marker when
+    /// a pane's report takes a conversation another pane of the SAME agent
+    /// holds, and clears it when the pane re-keys to a different
+    /// conversation or moves to another agent. Every flip happens inside a
+    /// report, and the push grammar carries no marker, so the caller
+    /// re-fetches the roster on such a push instead of trusting it. A pane
+    /// already marked superseded counts too: its own report is what clears
+    /// it, even once the rival that displaced it has left the roster. A
+    /// local row is process detection, not a daemon claim, so it never
+    /// contends.
+    pub(crate) fn push_may_flip_superseded(&self, pane: TmuxPaneId, agent: &str) -> bool {
+        self.entries.iter().any(|(other, entry)| {
+            *other != pane && !Self::is_local_pane(*other) && entry.agent == agent
+        }) || self
+            .entries
+            .get(&pane)
+            .is_some_and(|entry| entry.superseded == Some(true))
+    }
+
     /// Apply one `%agent-state-changed` push: an upsert, because the push
     /// is per pane and a later push replaces the earlier state. A
     /// `working` → `idle` transition marks the pane done-unseen; the drain
@@ -119,7 +153,9 @@ impl AgentRoster {
     /// 0.72 grammar): the fetched row's `last_input_at` stays true, and
     /// `stalled` survives only while the state is still `working` — the
     /// only state the daemon derives it for — so a push away from
-    /// `working` ends the stall.
+    /// `working` ends the stall. The claim marker (`superseded`, core
+    /// 0.100.3) never rides a push either: the row's marker stays through
+    /// every state, and only a roster refresh moves it.
     pub(crate) fn apply_push(&mut self, mut entry: AgentEntry) {
         let prev = self.entries.get(&entry.pane);
         let finished = prev.as_ref().is_some_and(|prev| {
@@ -147,6 +183,9 @@ impl AgentRoster {
         } else {
             None
         };
+        if entry.superseded.is_none() {
+            entry.superseded = prev.as_ref().and_then(|prev| prev.superseded);
+        }
         self.entries.insert(entry.pane, entry);
     }
 
@@ -240,6 +279,7 @@ impl AgentRoster {
                     reason: None,
                     last_input_at: None,
                     stalled: None,
+                    superseded: None,
                 },
             );
         }
@@ -294,7 +334,10 @@ impl AgentRoster {
     /// derived `stalled` flag (core 0.72: a `working` agent with no
     /// activity for five minutes) groups the entry as `stalled` — a hung
     /// agent is not a finished one, so the flag outranks a lingering
-    /// done-unseen mark — and a group holding a client-driven pane (the
+    /// done-unseen mark. A displaced claim (the row's `superseded` marker,
+    /// core 0.100.3) keeps grouping under its state, as on the daemon's own
+    /// roster; the hover and the picker carry the marker instead. A group
+    /// holding a client-driven pane (the
     /// row's `last_input_at`, core 0.72) gains the nerd keyboard marker
     /// after its count. `None` hides the widget (empty roster / no mux
     /// session). `visible` scopes the count to the attached session (see
@@ -361,10 +404,13 @@ impl AgentRoster {
     /// daemon's derived `stalled` flag (core 0.72) renders the state word
     /// `stalled`, outranking a lingering done-unseen mark exactly as in
     /// [`Self::summary_line`]; a client-driven row (the `last_input_at`
-    /// token, core 0.72) adds `· human input`. A stale daemon's rows carry
-    /// neither token and render exactly as before. `None` hides the
-    /// tooltip. `visible` scopes the lines to the attached session, like
-    /// [`Self::summary_line`].
+    /// token, core 0.72) adds `· human input`. A displaced claim (the
+    /// `superseded` marker, core 0.100.3) adds `· superseded` beside its
+    /// state — the state is still what the pane's agent reported, but the
+    /// conversation it names belongs to another pane now. A stale daemon's
+    /// rows carry none of these tokens and render exactly as before.
+    /// `None` hides the tooltip. `visible` scopes the lines to the
+    /// attached session, like [`Self::summary_line`].
     pub(crate) fn tooltip_text(&self, visible: &dyn Fn(TmuxPaneId) -> bool) -> Option<String> {
         let mut lines: Vec<String> = self
             .iter()
@@ -391,6 +437,9 @@ impl AgentRoster {
                 let mut line = format!("{} · {} · {} ({})", entry.agent, state, source, pane_label);
                 if entry.last_input_at.is_some() {
                     line.push_str(" · human input");
+                }
+                if entry.superseded == Some(true) {
+                    line.push_str(" · superseded");
                 }
                 if let Some(reason) = entry.reason.as_ref() {
                     line.push_str(&format!(" — {reason}"));
@@ -432,6 +481,11 @@ impl AgentRoster {
     ///   sort over the pane-ordered cache). Unseen-done rows read `done `
     ///   + nerd check.
     ///
+    ///   A displaced claim (the row's `superseded` marker, core 0.100.3)
+    ///   reads ` (superseded)` after its state, in whatever tier that state
+    ///   put it — the row stays focusable, because the agent process is
+    ///   still in that pane; only the conversation moved.
+    ///
     /// `visible` scopes the rows to the attached session (the module doc's
     /// rule): a row the picker offers must be a pane `focus_agent_roster_pane`
     /// can actually focus, and an unmapped pane — another session's agent, a
@@ -461,6 +515,9 @@ impl AgentRoster {
                     state.push('~');
                 }
                 let mut label = format!("{}: {}", entry.agent, state);
+                if entry.superseded == Some(true) {
+                    label.push_str(" (superseded)");
+                }
                 if let Some(reason) = entry.reason.as_ref() {
                     label.push_str(&format!(" — {reason}"));
                 }
@@ -499,10 +556,11 @@ mod tests {
             state: state.to_string(),
             source,
             reason: None,
-            // The stale-daemon shape: no presence tokens, rendering
-            // exactly as before core 0.72.
+            // The stale-daemon shape: no presence tokens and no claim
+            // marker, rendering exactly as before core 0.72.
             last_input_at: None,
             stalled: None,
+            superseded: None,
         }
     }
 
@@ -877,6 +935,7 @@ mod tests {
             reason: Some("waiting on approval".to_string()),
             last_input_at: None,
             stalled: None,
+            superseded: None,
         });
         assert_eq!(
             roster.tooltip_text(&all_panes).as_deref(),
@@ -926,6 +985,7 @@ mod tests {
             reason: Some("waiting on approval".to_string()),
             last_input_at: None,
             stalled: None,
+            superseded: None,
         });
         let rows = roster.palette_rows(&all_panes);
         // Blocked row leads; scrape marker and reason both render; hook rows
@@ -1106,5 +1166,184 @@ mod tests {
         roster.apply_push(entry(0, "kimi", "idle", AgentSource::Hook));
         roster.clear();
         assert!(!marked_done_unseen(&roster, 0));
+    }
+
+    /// A displaced claim's marker (core 0.100.3) rides only `list-agents`
+    /// rows: every state push keeps it, and only a roster refresh moves it.
+    #[test]
+    fn push_preserves_a_fetched_superseded_marker() {
+        let mut roster = AgentRoster::new();
+        roster.fill_from_list(vec![
+            AgentEntry::parse_list_line("%0 claude blocked hook superseded=1").unwrap(),
+            entry(1, "claude", "working", AgentSource::Hook),
+        ]);
+        for state in ["working", "idle", "question"] {
+            roster.apply_push(entry(0, "claude", state, AgentSource::Hook));
+            assert_eq!(
+                roster.iter().next().unwrap().superseded,
+                Some(true),
+                "a {state} push carries no marker and must keep the row's marker"
+            );
+        }
+        roster.apply_push(entry(1, "claude", "blocked", AgentSource::Hook));
+        assert_eq!(
+            roster.iter().nth(1).unwrap().superseded,
+            None,
+            "an unmarked row gains no marker from a push"
+        );
+
+        // The refresh is where the marker moves: the daemon cleared pane 0
+        // (a re-key) and displaced pane 1.
+        roster.refresh_from_list(vec![
+            entry(0, "claude", "working", AgentSource::Hook),
+            AgentEntry::parse_list_line("%1 claude working hook superseded=1").unwrap(),
+        ]);
+        let markers: Vec<_> = roster.iter().map(|e| (e.pane, e.superseded)).collect();
+        assert_eq!(
+            markers,
+            vec![(0, None), (1, Some(true))],
+            "a fresh row without the token is not displaced"
+        );
+    }
+
+    /// A mid-session refresh is not a new view: a done-unseen mark survives
+    /// it for every pane the reply still lists, and goes with a pane that
+    /// left. An attach fill still starts every pane seen.
+    #[test]
+    fn refresh_preserves_done_unseen_for_panes_still_listed() {
+        let mut roster = AgentRoster::new();
+        for pane in [0, 3] {
+            let agent = if pane == 0 { "kimi" } else { "pi" };
+            roster.apply_push(entry(pane, agent, "working", AgentSource::Hook));
+            roster.apply_push(entry(pane, agent, "idle", AgentSource::Hook));
+        }
+        roster.refresh_from_list(vec![
+            entry(0, "kimi", "idle", AgentSource::Hook),
+            entry(3, "pi", "idle", AgentSource::Hook),
+        ]);
+        assert!(marked_done_unseen(&roster, 0), "the unseen finish survives");
+        assert!(
+            marked_done_unseen(&roster, 3),
+            "both unseen finishes survive"
+        );
+
+        roster.mark_seen(0);
+        // Pane 3 left the reply: its mark goes with it, so a later plain
+        // idle push for the same pane id is not a ghost finish.
+        roster.refresh_from_list(vec![entry(0, "kimi", "idle", AgentSource::Hook)]);
+        assert!(!marked_done_unseen(&roster, 0), "a seen pane stays seen");
+        roster.apply_push(entry(3, "pi", "idle", AgentSource::Hook));
+        assert!(
+            !marked_done_unseen(&roster, 3),
+            "a mark must not outlive the pane that left"
+        );
+
+        roster.apply_push(entry(0, "kimi", "working", AgentSource::Hook));
+        roster.apply_push(entry(0, "kimi", "idle", AgentSource::Hook));
+        roster.fill_from_list(vec![entry(0, "kimi", "idle", AgentSource::Hook)]);
+        assert!(
+            !marked_done_unseen(&roster, 0),
+            "an attach fill is a new view and starts every pane seen"
+        );
+    }
+
+    /// The summary stays grouped by state: a displaced claim counts under
+    /// the state its agent reported, exactly as on the daemon's own roster.
+    /// The marker belongs to the hover and the picker.
+    #[test]
+    fn summary_keeps_grouping_a_displaced_claim_by_its_state() {
+        let mut roster = AgentRoster::new();
+        roster.fill_from_list(vec![
+            AgentEntry::parse_list_line("%0 claude blocked hook superseded=1").unwrap(),
+            AgentEntry {
+                stalled: Some(true),
+                ..AgentEntry::parse_list_line("%1 claude working hook superseded=1").unwrap()
+            },
+            entry(2, "claude", "blocked", AgentSource::Hook),
+            entry(3, "kimi", "working", AgentSource::Hook),
+        ]);
+        assert_eq!(
+            roster.summary_line(&all_panes).as_deref(),
+            Some("\u{1f465} 2 blocked, 1 stalled, 1 working"),
+            "the marker changes no group: blocked stays blocked, stalled stays stalled"
+        );
+        // The displaced pane's agent finishes: an ordinary unseen finish.
+        roster.apply_push(entry(1, "claude", "idle", AgentSource::Hook));
+        assert_eq!(
+            roster.summary_line(&all_panes).as_deref(),
+            Some("\u{1f465} 2 blocked, 1 done, 1 working")
+        );
+    }
+
+    /// The hover and the picker both mark a displaced claim, and the row
+    /// stays focusable — the agent process is still in that pane.
+    #[test]
+    fn tooltip_and_palette_mark_a_displaced_claim() {
+        let mut roster = AgentRoster::new();
+        roster.fill_from_list(vec![
+            AgentEntry::parse_list_line(
+                "%0 claude blocked hook superseded=1 reason=d2FpdGluZyBvbiBvd25lcg==",
+            )
+            .unwrap(),
+            entry(1, "claude", "working", AgentSource::Hook),
+        ]);
+        assert_eq!(
+            roster.tooltip_text(&all_panes).as_deref(),
+            Some(
+                "claude · blocked · reported (pane 0) · superseded — waiting on owner\n\
+                 claude · working · reported (pane 1)"
+            )
+        );
+        let rows = roster.palette_rows(&all_panes);
+        assert_eq!(
+            rows[0].label,
+            "claude: blocked (superseded) — waiting on owner"
+        );
+        assert_eq!(rows[0].action_id, "agent-roster-focus:0");
+        assert_eq!(rows[1].label, "claude: working");
+    }
+
+    /// Only a push that can have flipped a marker re-fetches the roster:
+    /// same-agent panes contend, a displaced pane's own report is what
+    /// clears it, and a lone agent's routine push is neither.
+    #[test]
+    fn only_same_agent_or_displaced_pushes_may_flip_the_marker() {
+        let mut roster = AgentRoster::new();
+        roster.fill_from_list(vec![
+            AgentEntry::parse_list_line("%0 claude working hook superseded=1").unwrap(),
+            entry(2, "kimi", "working", AgentSource::Hook),
+        ]);
+        assert!(
+            roster.push_may_flip_superseded(1, "claude"),
+            "a second claude pane contends with pane 0"
+        );
+        assert!(
+            roster.push_may_flip_superseded(0, "claude"),
+            "the displaced pane's own report clears its marker"
+        );
+        assert!(
+            roster.push_may_flip_superseded(3, "kimi"),
+            "a second kimi pane contends"
+        );
+        assert!(
+            !roster.push_may_flip_superseded(2, "kimi"),
+            "the lone kimi's routine push is not contention"
+        );
+        assert!(
+            !roster.push_may_flip_superseded(4, "codex"),
+            "an agent nowhere on the roster contends with nothing"
+        );
+        // A local row is process detection, not a daemon claim: it cannot
+        // contend with anyone.
+        roster.set_local_agents(vec![(1, 7, "kimi".to_string())]);
+        assert!(
+            !roster.push_may_flip_superseded(2, "kimi"),
+            "a detected local kimi is not a rival daemon claim"
+        );
+        // The rival gone, the displaced pane still re-fetches on its report.
+        roster.fill_from_list(vec![
+            AgentEntry::parse_list_line("%0 claude working hook superseded=1").unwrap(),
+        ]);
+        assert!(roster.push_may_flip_superseded(0, "claude"));
     }
 }

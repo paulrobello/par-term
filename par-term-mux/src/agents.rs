@@ -78,6 +78,14 @@ pub struct AgentEntry {
     /// `working` agent shows no activity for five minutes. `None` when the
     /// row carries no token.
     pub stalled: Option<bool>,
+    /// The pane's claim was displaced (core 0.100.3): another pane of the
+    /// same agent holds the conversation this claim still names. The pane
+    /// stays rostered with its state; only the ownership moved. Rides a
+    /// `list-agents` row as `superseded=1` — the daemon emits the token
+    /// only when displaced. `None` when the row carries no token (a
+    /// pre-0.100.3 daemon, or any row that is not displaced), and always
+    /// `None` on a push, whose grammar carries no marker.
+    pub superseded: Option<bool>,
 }
 
 impl AgentEntry {
@@ -89,9 +97,9 @@ impl AgentEntry {
     /// grammar, or — from a pre-ARC-060 daemon — free reason words. Fixed
     /// positions mean no trailing token can be mistaken for a column;
     /// unknown `key=value` tokens are tolerated and ignored; `reason=`,
-    /// `last_input_at=`, and `stalled=` are consumed. Tokens from a
-    /// daemon that lacks them are simply absent, and their fields stay
-    /// `None` — an old daemon's rows parse exactly as before.
+    /// `last_input_at=`, `stalled=`, and `superseded=` are consumed. Tokens
+    /// from a daemon that lacks them are simply absent, and their fields
+    /// stay `None` — an old daemon's rows parse exactly as before.
     pub fn parse_list_line(line: &str) -> Option<Self> {
         use base64::Engine as _;
         use base64::engine::general_purpose::STANDARD;
@@ -104,6 +112,7 @@ impl AgentEntry {
         let mut reason = None;
         let mut last_input_at = None;
         let mut stalled = None;
+        let mut superseded = None;
         let mut words: Vec<&str> = Vec::new();
         for token in parts {
             if let Some(encoded) = token.strip_prefix("reason=") {
@@ -126,6 +135,11 @@ impl AgentEntry {
                 // The daemon derives only `stalled=1`; `0` and unknown
                 // values degrade to their truth rather than dropping the row.
                 stalled = Some(value == "1");
+            } else if let Some(value) = token.strip_prefix("superseded=") {
+                // Same shape as `stalled`: the daemon emits only
+                // `superseded=1`, and `0` or an unknown value reads as
+                // explicitly not displaced rather than dropping the row.
+                superseded = Some(value == "1");
             } else if !token.contains('=') {
                 words.push(token);
             }
@@ -141,6 +155,7 @@ impl AgentEntry {
             reason,
             last_input_at,
             stalled,
+            superseded,
         })
     }
 
@@ -173,9 +188,11 @@ impl AgentEntry {
             state: state.to_string(),
             source: AgentSource::parse(source)?,
             reason,
-            // The push grammar carries no presence tokens.
+            // The push grammar carries no presence tokens and no claim
+            // marker: a displaced claim's flips ride `list-agents` rows.
             last_input_at: None,
             stalled: None,
+            superseded: None,
         })
     }
 }
@@ -370,6 +387,38 @@ mod tests {
         let entry = AgentEntry::parse_list_line("%9 pi working hook last_input_at=nope").unwrap();
         assert_eq!(entry.last_input_at, None);
         assert_eq!(entry.state, "working");
+    }
+
+    /// Core 0.100.3's claim marker parses into its field the way `stalled`
+    /// does: `superseded=1` is displaced, any other value is an explicit
+    /// not-displaced, an absent token (pre-0.100.3 daemon) stays `None`,
+    /// and a push — whose grammar carries no marker — is always `None`.
+    #[test]
+    fn superseded_token_parses_into_the_entry() {
+        let displaced =
+            AgentEntry::parse_list_line("%3 claude blocked hook superseded=1 reason=d2FpdGluZw==")
+                .unwrap();
+        assert_eq!(displaced.superseded, Some(true));
+        assert_eq!(
+            displaced.reason.as_deref(),
+            Some("waiting"),
+            "neighbouring tokens still parse"
+        );
+
+        let owner = AgentEntry::parse_list_line("%4 claude working hook superseded=0").unwrap();
+        assert_eq!(owner.superseded, Some(false));
+
+        let stale = AgentEntry::parse_list_line("%4 claude working hook").unwrap();
+        assert_eq!(
+            stale.superseded, None,
+            "an old daemon's row carries no marker"
+        );
+
+        let pushed = AgentEntry::from_push("%3", "claude", "blocked", "hook", "").unwrap();
+        assert_eq!(
+            pushed.superseded, None,
+            "the push grammar carries no marker"
+        );
     }
 
     #[test]
