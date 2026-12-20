@@ -389,3 +389,39 @@ fn par_mux_errors_share_one_slot_and_leave_room_for_undo() {
         "an unrelated par-mux error survives the daemon's recovery"
     );
 }
+
+/// A superseded claim (core 0.100.3) is skipped by the next-agent cycle and
+/// raises no badge on its pane or its tab, while a live claim in the same
+/// roster still does.
+#[test]
+fn next_attention_skips_superseded_claims() {
+    use par_term_mux::AgentEntry;
+    let (mut ws, _path) = attached("p4-attn-superseded", 3);
+    // %0 in tab 1, %1 in tab 2, %2 in tab 3. Start on tab 1.
+    ws.switch_to_tab_id(tab_of(&ws, 0));
+    ws.tmux_state.agent_roster.fill_from_list(vec![
+        AgentEntry::parse_list_line("%0 claude blocked hook superseded=1").unwrap(),
+        AgentEntry::parse_list_line("%1 codex working hook superseded=1").unwrap(),
+        AgentEntry::parse_list_line("%2 pi blocked hook").unwrap(),
+    ]);
+    ws.refresh_tab_mux_views();
+    let badge = |ws: &WindowState, pane: u64| {
+        ws.tab_manager
+            .get_tab(tab_of(ws, pane))
+            .expect("tab")
+            .mux_view
+            .agent_badge()
+    };
+    assert_eq!(
+        badge(&ws, 0),
+        None,
+        "a superseded blocked pane raises no badge on its tab"
+    );
+    assert_eq!(badge(&ws, 1), Some(AgentAttention::Working));
+    assert_eq!(badge(&ws, 2), Some(AgentAttention::Blocked));
+
+    // The cycle steps over tabs 1 and 2 straight to the live blocked pane.
+    assert!(ws.execute_keybinding_action("focus_next_attention_agent"));
+    assert_eq!(ws.tab_manager.active_tab_id(), Some(tab_of(&ws, 2)));
+    assert_eq!(focused_mux_pane(&ws), Some(2));
+}

@@ -400,7 +400,7 @@ without a binding there is no way to open the in-app menu.
 - `agent-cmd:<id>` - Run an agent-authored command ([Agent Commands](../features/AGENT_COMMANDS.md))
 - `agent-roster-focus:<pane>` - Focus the pane of a par-mux roster agent ([par-mux](../features/MUX.md))
 - `detach` - Detach this window from its par-mux session, leaving the session running (`mux-detach` still works as an alias)
-- `focus_next_attention_agent` - Jump to the next par-mux agent that is blocked, then to agents that finished and were not looked at, cycling across tabs (`Cmd + Opt + A` / `Ctrl + Alt + A`)
+- `focus_next_attention_agent` - Jump to the next par-mux agent that is blocked, then to agents that finished and were not looked at, cycling across tabs (`Cmd + Opt + A` / `Ctrl + Alt + A`); a superseded agent pane is skipped
 - `new_mux_session` - Create a par-mux session (named `session-N`) and attach this window to it, no profile needed; an attached window switches to it
 - `attach_mux_session:<daemon>/<name>` - Attach this window to a running par-mux session (`attach_mux_session:<name>` finds it by name among the running daemons); the palette lists one row per running session. A name no daemon lists is reported and nothing is created
 - `mux-restart-pane` - Restart the focused par-mux pane's process

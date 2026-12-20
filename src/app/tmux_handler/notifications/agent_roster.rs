@@ -335,9 +335,10 @@ impl AgentRoster {
     /// activity for five minutes) groups the entry as `stalled` — a hung
     /// agent is not a finished one, so the flag outranks a lingering
     /// done-unseen mark. A displaced claim (the row's `superseded` marker,
-    /// core 0.100.3) keeps grouping under its state, as on the daemon's own
-    /// roster; the hover and the picker carry the marker instead. A group
-    /// holding a client-driven pane (the
+    /// core 0.100.3) groups as `superseded` ahead of both: the conversation
+    /// its state describes belongs to another pane, so the pane must not
+    /// count as blocked, stalled, or owed a look. A group holding a
+    /// client-driven pane (the
     /// row's `last_input_at`, core 0.72) gains the nerd keyboard marker
     /// after its count. `None` hides the widget (empty roster / no mux
     /// session). `visible` scopes the count to the attached session (see
@@ -349,8 +350,11 @@ impl AgentRoster {
             // done-unseen renders as its own group, herdr-style — the
             // "who owes you a look" count the widget exists for. The
             // derived stalled flag outranks it: a hung agent is not a
-            // finished one.
-            let state = if entry.stalled == Some(true) {
+            // finished one. A displaced claim leads: its state describes a
+            // conversation another pane owns now.
+            let state = if entry.superseded == Some(true) {
+                "superseded"
+            } else if entry.stalled == Some(true) {
                 "stalled"
             } else if self.shows_done_unseen(entry.pane) {
                 "done"
@@ -482,9 +486,10 @@ impl AgentRoster {
     ///   + nerd check.
     ///
     ///   A displaced claim (the row's `superseded` marker, core 0.100.3)
-    ///   reads ` (superseded)` after its state, in whatever tier that state
-    ///   put it — the row stays focusable, because the agent process is
-    ///   still in that pane; only the conversation moved.
+    ///   reads ` (superseded)` after its state and always takes tier 1: the
+    ///   row stays listed and focusable, because the agent process is still
+    ///   in that pane, but its conversation moved, so no pane that still
+    ///   owes a look is listed below it.
     ///
     /// `visible` scopes the rows to the attached session (the module doc's
     /// rule): a row the picker offers must be a pane `focus_agent_roster_pane`
@@ -527,7 +532,11 @@ impl AgentRoster {
                     chord: None,
                     // Question, blocked, and unseen-done are the "owes
                     // you a look" tiers; everything else keeps pane order.
-                    priority: if entry.state.eq_ignore_ascii_case("question") {
+                    // A displaced claim owes nothing, so it keeps the
+                    // lowest tier whatever its state says.
+                    priority: if entry.superseded == Some(true) {
+                        1
+                    } else if entry.state.eq_ignore_ascii_case("question") {
                         3
                     } else if entry.state.eq_ignore_ascii_case("blocked") || unseen_done {
                         2
@@ -973,6 +982,36 @@ mod tests {
         );
     }
 
+    /// A displaced claim keeps its row, marker and focus action, but takes
+    /// the lowest tier: no superseded pane is offered above a pane that
+    /// still owes a look.
+    #[test]
+    fn palette_rows_put_superseded_claims_after_every_attention_row() {
+        let mut roster = AgentRoster::new();
+        roster.fill_from_list(vec![
+            AgentEntry::parse_list_line("%0 claude blocked hook superseded=1").unwrap(),
+            entry(1, "codex", "blocked", AgentSource::Hook),
+            AgentEntry::parse_list_line("%2 claude question hook superseded=1").unwrap(),
+            entry(3, "pi", "working", AgentSource::Hook),
+            AgentEntry::parse_list_line("%4 claude done hook superseded=1").unwrap(),
+        ]);
+        let rows = roster.palette_rows(&all_panes);
+        let ids: Vec<&str> = rows.iter().map(|r| r.action_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "agent-roster-focus:1",
+                "agent-roster-focus:0",
+                "agent-roster-focus:2",
+                "agent-roster-focus:3",
+                "agent-roster-focus:4",
+            ],
+            "the live blocked pane leads; every superseded row follows in pane order"
+        );
+        assert_eq!(rows[1].label, "claude: blocked (superseded)");
+        assert_eq!(rows[2].label, "claude: question (superseded)");
+    }
+
     #[test]
     fn palette_rows_label_carries_marker_and_reason() {
         let mut roster = AgentRoster::new();
@@ -1247,11 +1286,11 @@ mod tests {
         );
     }
 
-    /// The summary stays grouped by state: a displaced claim counts under
-    /// the state its agent reported, exactly as on the daemon's own roster.
-    /// The marker belongs to the hover and the picker.
+    /// A displaced claim is set apart from the counts that ask for a look:
+    /// whatever state its agent reported, it groups as `superseded`, ahead
+    /// of `stalled` and `done`.
     #[test]
-    fn summary_keeps_grouping_a_displaced_claim_by_its_state() {
+    fn summary_sets_superseded_apart_from_every_attention_group() {
         let mut roster = AgentRoster::new();
         roster.fill_from_list(vec![
             AgentEntry::parse_list_line("%0 claude blocked hook superseded=1").unwrap(),
@@ -1259,19 +1298,21 @@ mod tests {
                 stalled: Some(true),
                 ..AgentEntry::parse_list_line("%1 claude working hook superseded=1").unwrap()
             },
-            entry(2, "claude", "blocked", AgentSource::Hook),
-            entry(3, "kimi", "working", AgentSource::Hook),
+            AgentEntry::parse_list_line("%2 claude question hook superseded=1").unwrap(),
+            AgentEntry::parse_list_line("%3 claude done hook superseded=1").unwrap(),
+            entry(4, "claude", "blocked", AgentSource::Hook),
+            entry(5, "kimi", "working", AgentSource::Hook),
         ]);
         assert_eq!(
             roster.summary_line(&all_panes).as_deref(),
-            Some("\u{1f465} 2 blocked, 1 stalled, 1 working"),
-            "the marker changes no group: blocked stays blocked, stalled stays stalled"
+            Some("\u{1f465} 4 superseded, 1 blocked, 1 working"),
+            "blocked, stalled, question and done all read as one superseded group"
         );
-        // The displaced pane's agent finishes: an ordinary unseen finish.
+        // A superseded pane's agent finishes unseen: still superseded.
         roster.apply_push(entry(1, "claude", "idle", AgentSource::Hook));
         assert_eq!(
             roster.summary_line(&all_panes).as_deref(),
-            Some("\u{1f465} 2 blocked, 1 done, 1 working")
+            Some("\u{1f465} 4 superseded, 1 blocked, 1 working")
         );
     }
 

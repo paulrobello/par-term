@@ -13,7 +13,7 @@ Recent releases use the six Keep a Changelog categories — Added, Changed, Depr
 
 ### Added
 
-- **The agent roster marks a superseded claim.** On a par-mux daemon from core 0.100.3, a pane whose agent conversation another pane of the same agent has taken over stays on the roster, marked superseded. par-term now shows that marker in the status-bar roster hover and on the palette row, and refreshes the roster in the background when the marker can have changed instead of waiting for the next attach. The widget summary still counts the pane under the state its agent reported. A telemetry roster refresh no longer clears done-unseen marks. See [MUX.md](docs/features/MUX.md).
+- **The agent roster sets a superseded claim apart.** On a par-mux daemon from core 0.100.3, a pane whose agent conversation another pane of the same agent has taken over stays on the roster, marked superseded. par-term now shows that marker in the status-bar roster hover and on the palette row, counts the pane in its own `superseded` group instead of under blocked, stalled or done, drops its question, blocked and done-unseen badges on the pane and its tab, and skips it in the next-agent shortcut. The palette keeps the row, with the state the pane reported, after every row that still needs a look. The roster also refreshes in the background when the marker can have changed instead of waiting for the next attach, and a telemetry roster refresh no longer clears done-unseen marks. See [MUX.md](docs/features/MUX.md).
 
 ### Changed
 

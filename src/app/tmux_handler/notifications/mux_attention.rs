@@ -11,6 +11,7 @@ use crate::pane::PaneId;
 use crate::session_chip::{MuxHealth, SessionChip};
 use crate::tab::TabId;
 use crate::tab::pane_badges::{AgentAttention, TabMuxView};
+use par_term_mux::AgentEntry;
 use par_term_tmux::TmuxPaneId;
 
 /// One agent that owes the user a look, in cycle order.
@@ -101,6 +102,22 @@ fn sync_mux_view(
     true
 }
 
+/// The attention a roster entry raises, from its verbatim state and
+/// par-term's own done-unseen mark.
+///
+/// A superseded claim (core 0.100.3) never asks for a look: the
+/// conversation its state describes belongs to another pane, so a
+/// question, a block, or an unseen finish raises nothing, on a pane, on a
+/// tab, or in the A17 cycle. The working marker stays, because an agent
+/// process does still run in the pane.
+fn attention_of(entry: &AgentEntry, done_unseen: bool) -> Option<AgentAttention> {
+    let attention = AgentAttention::from_roster(&entry.state, done_unseen)?;
+    if entry.superseded == Some(true) && attention != AgentAttention::Working {
+        return None;
+    }
+    Some(attention)
+}
+
 impl WindowState {
     /// Every mapped roster agent with its attention state.
     fn roster_attention(&self) -> Vec<AttentionTarget> {
@@ -119,8 +136,7 @@ impl WindowState {
         let roster = &self.tmux_state.agent_roster;
         targets.extend(roster.iter().filter_map(|entry| {
             let (tab, pane) = self.tmux_state.tmux_pane_owner(entry.pane)?;
-            let attention =
-                AgentAttention::from_roster(&entry.state, roster.is_done_unseen(entry.pane))?;
+            let attention = attention_of(entry, roster.is_done_unseen(entry.pane))?;
             Some(AttentionTarget {
                 tab,
                 pane,
@@ -217,7 +233,8 @@ impl WindowState {
     /// A17 `focus_next_attention_agent`: jump to the next roster agent that
     /// has a question, is blocked, then done-unseen, cycling across tabs. Focusing a
     /// done-unseen agent marks it seen, so the order is recomputed on every
-    /// press. Returns false when no agent needs attention.
+    /// press. A superseded claim never enters the cycle ([`attention_of`]).
+    /// Returns false when no agent needs attention.
     pub(crate) fn focus_next_attention_agent(&mut self) -> bool {
         let tab_order: Vec<TabId> = self.tab_manager.tabs().iter().map(|t| t.id).collect();
         let order = attention_order(&tab_order, self.roster_attention());
@@ -241,6 +258,48 @@ mod tests {
             mux_pane,
             attention,
         }
+    }
+
+    /// A superseded claim (core 0.100.3) never asks for a look: whatever
+    /// its agent reported, only the working marker survives.
+    #[test]
+    fn a_superseded_claim_raises_no_attention() {
+        use par_term_mux::{AgentEntry, AgentSource};
+        let row = |state: &str, superseded: Option<bool>| AgentEntry {
+            pane: 0,
+            agent: "claude".to_string(),
+            state: state.to_string(),
+            source: AgentSource::Hook,
+            reason: None,
+            last_input_at: None,
+            stalled: None,
+            superseded,
+        };
+        assert_eq!(attention_of(&row("blocked", None), false), Some(A::Blocked));
+        assert_eq!(
+            attention_of(&row("question", None), false),
+            Some(A::Question)
+        );
+        assert_eq!(attention_of(&row("idle", None), true), Some(A::DoneUnseen));
+        assert_eq!(attention_of(&row("working", None), false), Some(A::Working));
+        assert_eq!(attention_of(&row("idle", None), false), None);
+        for state in ["blocked", "question", "done"] {
+            assert_eq!(
+                attention_of(&row(state, Some(true)), false),
+                None,
+                "a superseded {state} raises nothing"
+            );
+        }
+        assert_eq!(
+            attention_of(&row("idle", Some(true)), true),
+            None,
+            "a superseded unseen finish is not owed a look"
+        );
+        assert_eq!(
+            attention_of(&row("working", Some(true)), false),
+            Some(A::Working),
+            "the working marker is information, not a request"
+        );
     }
 
     #[test]
