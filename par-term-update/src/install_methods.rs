@@ -870,7 +870,12 @@ mod tests {
 
     /// update-02: a failure naming an entry that carries ANSI escapes must
     /// never emit raw control bytes, and must be length-bounded.
+    ///
+    /// The error is triggered with a 508-byte path component, which only unix
+    /// filesystems refuse to create (Windows with long paths accepts it); the
+    /// sanitizer itself is pinned on every OS by pt038_sanitizer_escapes_and_bounds.
     #[test]
+    #[cfg(unix)]
     fn pt038_error_escapes_control_bytes() {
         let long = "k".repeat(250) + "\x1b]0;pwn\x07" + &"k".repeat(250);
         let zip_data = build_zip(&[
