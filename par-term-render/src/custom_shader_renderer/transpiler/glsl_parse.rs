@@ -5,60 +5,242 @@
 //! - Custom shader control (`// control ...`) uniform extraction and replacement
 //! - Safe fallback generation for malformed or over-limit controls
 
+/// Maximum bracket-nesting depth accepted in user GLSL.
+///
+/// naga's recursive-descent GLSL parser and WGSL writer recurse per nesting level and
+/// overflow the thread stack past depth ~2200 in release builds (an uncatchable
+/// SIGABRT); debug builds cost roughly an order of magnitude more stack per level.
+/// 128 keeps every build profile far inside the stack budget while staying several
+/// times deeper than any real shader.
+pub(crate) const MAX_NESTING_DEPTH: usize = 128;
+
+/// Reject GLSL whose `(`/`[`/`{` nesting exceeds [`MAX_NESTING_DEPTH`] before it
+/// reaches naga's recursive parser (PT-005: depth ~2300 aborted the process).
+///
+/// Comments and string literals are skipped so their bracket characters do not count.
+pub(crate) fn check_nesting_depth(source: &str) -> Result<(), String> {
+    let bytes = source.as_bytes();
+    let mut depth: usize = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i = (i + 1).min(bytes.len());
+            }
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                if depth > MAX_NESTING_DEPTH {
+                    return Err(format!(
+                        "nesting too deep: shader exceeds the maximum of {MAX_NESTING_DEPTH} \
+                         levels of (), [], {{}}"
+                    ));
+                }
+            }
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Strip a leading UTF-8 BOM, which every other GLSL toolchain treats as zero-width
+/// (PT-045: naga reported it as `PreprocessorError(UnexpectedCharacter)`).
+pub(crate) fn strip_utf8_bom(source: &str) -> &str {
+    source.strip_prefix('\u{FEFF}').unwrap_or(source)
+}
+
+/// Remove `#version` directives from user source (PT-044: the wrapper already supplies
+/// one, and a second directive anywhere but line 1 is a naga semantic error).
+pub(crate) fn strip_version_directives(source: &str) -> String {
+    if !source.contains("#version") {
+        return source.to_string();
+    }
+    let mut out = String::with_capacity(source.len());
+    for line in source.lines() {
+        if line.trim_start().starts_with("#version") {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// Replace every whole-word occurrence of `from` with `to`.
+///
+/// Whole-word only: renaming `fragCoord` must not touch `gl_FragCoord_st` or `st_fragCoord`.
+fn replace_whole_word(source: &str, from: &str, to: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut copied = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let is_ident_start = (bytes[i].is_ascii_alphabetic() || bytes[i] == b'_')
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'));
+        if !is_ident_start {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        if &source[start..i] == from {
+            out.push_str(&source[copied..start]);
+            out.push_str(to);
+            copied = i;
+        }
+    }
+    out.push_str(&source[copied..]);
+    out
+}
+
+/// Classify the two `mainImage` parameters: the `vec2` input carrying the coordinate
+/// and the `out vec4` carrying the color. Names and order are free (Shadertoy allows
+/// any spelling of the coordinate parameter), only the types and qualifiers matter.
+///
+/// Returns `(coordinate name, color name)`.
+fn parse_main_image_params(params: &str) -> Result<(String, String), String> {
+    let expected =
+        "mainImage must take (out vec4 <color name>, in vec2 <coordinate name>)".to_string();
+    let parts: Vec<&str> = params.split(',').map(str::trim).collect();
+    if parts.len() != 2 {
+        return Err(format!(
+            "{expected}; found {} parameter(s) in '({params})'",
+            parts.len()
+        ));
+    }
+
+    let is_ident = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+
+    let mut coord: Option<&str> = None;
+    let mut color: Option<&str> = None;
+    for part in &parts {
+        let tokens: Vec<&str> = part.split_whitespace().collect();
+        let has_out = tokens.contains(&"out");
+        let has_inout = tokens.contains(&"inout");
+        let Some(name) = tokens.last() else { continue };
+        if tokens.contains(&"vec2") && !has_out && !has_inout {
+            coord = Some(name);
+        } else if tokens.contains(&"vec4") && has_out {
+            color = Some(name);
+        }
+    }
+
+    let (Some(coord), Some(color)) = (coord, color) else {
+        return Err(format!(
+            "{expected}; found '({params})' — the coordinate parameter must be a plain 'in \
+             vec2' (no out/inout), the color parameter an 'out vec4'"
+        ));
+    };
+    if !is_ident(coord) || !is_ident(color) || coord == color {
+        return Err(format!("{expected}; found '({params})'"));
+    }
+    Ok((coord.to_string(), color.to_string()))
+}
+
 /// Pre-process GLSL for Shadertoy conventions **inside** `mainImage`, avoiding
 /// cross-function `var<private>` writes that Metal is dropping.
 ///
 /// Steps:
-/// 1) Rename the `in vec2 <name>` parameter to `_fc_raw` (the y-up position `main()` passes).
-/// 2) Inject at the start of `mainImage` a local `vec2 fragCoord` and set
+/// 1) Normalize the `mainImage` signature to `out vec4 _pt_color, in vec2 _fc_raw`:
+///    both parameters are alpha-renamed wherever they appear, so any valid GLSL names
+///    (not just `fragColor`/`fragCoord`) and either parameter order work (PT-017).
+/// 2) Rename the GLSL builtin `gl_FragCoord` to a local `vec4` seeded from the same
+///    coordinate, so naga does not emit its own `@builtin(position)` parameter and
+///    break the WGSL post-processing patterns (PT-018). `.z`/`.w` are approximated
+///    as 0.0/1.0; uses outside `mainImage` are not seeded.
+/// 3) Inject at the start of `mainImage` a local `vec2 fragCoord` and set
 ///    `gl_FragCoord_st` to it so shaders that read the global also see it.
-/// 3) Route `texture`/`textureLod` calls on `iChannel0`-`iChannel4` through wrapper helpers
+/// 4) Route `texture`/`textureLod` calls on `iChannel0`-`iChannel4` through wrapper helpers
 ///    that flip v, so y-up uvs sample images and terminal content upright (Shadertoy VFlip).
-pub(crate) fn preprocess_glsl_for_shadertoy(glsl_source: &str) -> String {
+pub(crate) fn preprocess_glsl_for_shadertoy(glsl_source: &str) -> Result<String, String> {
     let mut source = rewrite_channel_sampling(glsl_source);
 
-    if let Some(main_pos) = source.find("void mainImage") {
+    if let Some(first_main_pos) = source.find("void mainImage") {
         // Locate parameter list boundaries.
-        if let (Some(paren_start), Some(paren_end)) =
-            (source[main_pos..].find('('), source[main_pos..].find(')'))
-        {
-            let abs_start = main_pos + paren_start + 1;
-            let abs_end = main_pos + paren_end;
-            let params = &source[abs_start..abs_end];
+        let (Some(rel_open), Some(rel_close)) = (
+            source[first_main_pos..].find('('),
+            source[first_main_pos..].find(')'),
+        ) else {
+            return Ok(source);
+        };
+        let paren_start = first_main_pos + rel_open + 1;
+        let paren_end = first_main_pos + rel_close;
+        let params = &source[paren_start..paren_end];
+        let (coord_name, color_name) = parse_main_image_params(params)?;
 
-            // Find the first `in vec2` parameter and rename its identifier to `_fc_raw`.
-            if let Some(in_pos) = params.find("in vec2") {
-                let ident_start = abs_start
-                    + in_pos
-                    + "in vec2".len()
-                    + params[in_pos + "in vec2".len()..]
-                        .chars()
-                        .take_while(|c| c.is_whitespace())
-                        .count();
-
-                let mut ident_end = ident_start;
-                for ch in source[ident_start..abs_end].chars() {
-                    if ch.is_alphanumeric() || ch == '_' {
-                        ident_end += ch.len_utf8();
-                    } else {
-                        break;
-                    }
-                }
-
-                source.replace_range(ident_start..ident_end, "_fc_raw");
-            }
+        // Alpha-rename both parameters to the wrapper's convention before injecting
+        // anything, so the injected text never collides with the user's names. Color
+        // first: a pathological `_fc_raw` color name cannot clobber the coordinate
+        // rename that follows.
+        source = replace_whole_word(&source, &color_name, "_pt_color");
+        if coord_name == "_pt_color" {
+            return Err(format!(
+                "mainImage parameter name '{coord_name}' collides with the transpiler's \
+                 internal names; rename the parameter"
+            ));
         }
+        source = replace_whole_word(&source, &coord_name, "_fc_raw");
+
+        let gl_frag_coord_renamed =
+            replace_whole_word(&source, "gl_FragCoord", "_pt_gl_frag_coord");
+        let uses_gl_frag_coord = gl_frag_coord_renamed != source;
+        source = gl_frag_coord_renamed;
+
+        // The renames above can shift byte offsets, so re-locate mainImage and rewrite
+        // the parameter list to the order `main()` calls it with.
+        let Some(main_pos) = source.find("void mainImage") else {
+            return Ok(source);
+        };
+        let (Some(rel_open), Some(rel_close)) =
+            (source[main_pos..].find('('), source[main_pos..].find(')'))
+        else {
+            return Ok(source);
+        };
+        source.replace_range(
+            main_pos + rel_open + 1..main_pos + rel_close,
+            "out vec4 _pt_color, in vec2 _fc_raw",
+        );
 
         // Find the first '{' after the mainImage declaration to inject our prologue.
         if let Some(rel_brace) = source[main_pos..].find('{') {
             let inject_pos = main_pos + rel_brace + 1; // after '{'
             // `main()` already flipped the raw position, so `fragCoord` is y-up (Shadertoy).
-            let inject = "\n    vec2 fragCoord = _fc_raw;\n    gl_FragCoord_st = fragCoord;\n";
-            source.insert_str(inject_pos, inject);
+            let mut inject =
+                String::from("\n    vec2 fragCoord = _fc_raw;\n    gl_FragCoord_st = fragCoord;\n");
+            if uses_gl_frag_coord {
+                inject.push_str("    vec4 _pt_gl_frag_coord = vec4(fragCoord, 0.0, 1.0);\n");
+            }
+            source.insert_str(inject_pos, &inject);
         }
     }
 
-    source
+    Ok(source)
 }
 
 /// Rewrite `texture(iChannelN, ...)` / `textureLod(iChannelN, ...)` (N = 0..=4) to the
@@ -383,6 +565,28 @@ pub(crate) fn preprocess_custom_control_uniforms(source: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pt005_nesting_depth_scanner_counts_brackets_and_skips_comments() {
+        assert!(check_nesting_depth("void f() { if (a[0]) { b(); } }").is_ok());
+        // Brackets inside comments and strings must not count.
+        assert!(check_nesting_depth("// {{{{\nvoid f() {}\n/* ((( */").is_ok());
+        assert!(check_nesting_depth("x = \"(((\";").is_ok());
+        assert!(check_nesting_depth(&"(".repeat(MAX_NESTING_DEPTH)).is_ok());
+        assert!(check_nesting_depth(&"(".repeat(MAX_NESTING_DEPTH + 1)).is_err());
+    }
+
+    #[test]
+    fn pt017_preprocess_renames_params_whole_word_only() {
+        let out = preprocess_glsl_for_shadertoy(
+            "void mainImage(out vec4 fragColor, in vec2 fragCoord) { fragColor = vec4(fragCoord, 1.0); }",
+        )
+        .expect("canonical signature must preprocess");
+        assert!(out.contains("in vec2 _fc_raw"), "{out}");
+        assert!(out.contains("out vec4 _pt_color"), "{out}");
+        assert!(out.contains("vec2 fragCoord = _fc_raw;"), "{out}");
+        assert!(!out.contains("fragColor"), "{out}");
+    }
 
     #[test]
     fn controlled_uniform_declarations_are_replaced_with_custom_block_macros() {

@@ -279,6 +279,30 @@ fn replace_required(source: &str, from: &str, to: &str, context: &str) -> Result
     Ok(source.replace(from, to))
 }
 
+/// Collapse the per-line indentation naga's WGSL writer emits. Its `back::Level`
+/// Display writes the indent string once per depth level for every line, so deeply
+/// nested blocks cost O(depth) bytes per line and quadratic totals. Leading
+/// whitespace carries no meaning in WGSL (the writer emits no comments with
+/// `WriterFlags::empty()`), so collapse it to keep the generated source linear (PT-016).
+fn collapse_indentation(wgsl: &str) -> String {
+    let mut out = String::with_capacity(wgsl.len());
+    for line in wgsl.lines() {
+        out.push_str(line.trim_start());
+        out.push('\n');
+    }
+    out
+}
+
+/// naga echoes offending source tokens verbatim, so a megabyte-long identifier would
+/// land unbounded in the error text. Cap each diagnostic and mark the cut (PT-045).
+fn truncate_diagnostic(msg: &str, max_chars: usize) -> String {
+    if msg.chars().count() <= max_chars {
+        return msg.to_string();
+    }
+    let head: String = msg.chars().take(max_chars).collect();
+    format!("{head}...[truncated]")
+}
+
 /// Core transpilation logic shared by both public entry points.
 ///
 /// # Arguments
@@ -292,8 +316,15 @@ fn transpile_impl(
     debug_glsl_filename: &str,
     builtin_order: BuiltinPositionOrder,
 ) -> Result<String> {
-    let glsl_source = preprocess_custom_control_uniforms(glsl_source);
-    let glsl_source = preprocess_glsl_for_shadertoy(&glsl_source);
+    let glsl_source = super::glsl_parse::strip_utf8_bom(glsl_source);
+    let glsl_source = super::glsl_parse::strip_version_directives(glsl_source);
+    super::glsl_parse::check_nesting_depth(&glsl_source).map_err(|msg| {
+        anyhow::anyhow!("GLSL parse error in '{name}'. Errors:\n  SemanticError(\"{msg}\")")
+    })?;
+    let glsl_source = preprocess_custom_control_uniforms(&glsl_source);
+    let glsl_source = preprocess_glsl_for_shadertoy(&glsl_source).map_err(|msg| {
+        anyhow::anyhow!("GLSL parse error in '{name}'. Errors:\n  SemanticError(\"{msg}\")")
+    })?;
     let wrapped_glsl = glsl_wrapper_template(&glsl_source);
 
     // DEBUG: Write wrapped GLSL to file for inspection (debug builds only)
@@ -328,8 +359,8 @@ fn transpile_impl(
     let module = parser.parse(&options, &wrapped_glsl).map_err(|errors| {
         let error_messages: Vec<String> = errors
             .errors
-            .iter()
-            .map(|e| format!("  {:?}", e.kind))
+            .into_iter()
+            .map(|e| format!("  {}", truncate_diagnostic(&format!("{:?}", e.kind), 512)))
             .collect();
         anyhow::anyhow!(
             "GLSL parse error in '{}'. Errors:\n{}",
@@ -338,13 +369,21 @@ fn transpile_impl(
         )
     })?;
 
-    // Validate the module
+    // Validate the module. Format via Display (not the WithSpan Debug dump) so the
+    // message carries the validation failure instead of naga IR internals, and cap
+    // its size for the same unbounded-token reason as the parse diagnostics.
     let info = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
     )
     .validate(&module)
-    .map_err(|e| anyhow::anyhow!("Shader validation failed for '{}': {:?}", name, e))?;
+    .map_err(|e| {
+        anyhow::anyhow!(
+            "Shader validation failed for '{}': {}",
+            name,
+            truncate_diagnostic(&e.to_string(), 1024)
+        )
+    })?;
 
     // Generate WGSL output for fragment shader
     let mut fragment_wgsl = String::new();
@@ -354,6 +393,7 @@ fn transpile_impl(
     writer
         .write(&module, &info)
         .map_err(|e| anyhow::anyhow!("WGSL generation failed for '{}': {:?}", name, e))?;
+    let fragment_wgsl = collapse_indentation(&fragment_wgsl);
 
     // Rename main() -> fs_main() (naga always emits "main" for the entry point)
     let fragment_wgsl = fragment_wgsl.replace("fn main(", "fn fs_main(");
@@ -530,10 +570,151 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     fragColor = texture(iChannel4, uv) + texture(iChannel0, uv, 0.5) + textureLod(iChannel1, uv, 0.0);
 }
 "#;
-        let glsl = super::super::glsl_parse::preprocess_glsl_for_shadertoy(source);
+        let glsl = super::super::glsl_parse::preprocess_glsl_for_shadertoy(source)
+            .expect("shadertoy preprocessing should succeed");
         assert!(glsl.contains("vec2 fragCoord = _fc_raw;"), "{glsl}");
         transpile_glsl_to_wgsl_source(source, "channel_flip_test")
             .expect("transpile should succeed");
+    }
+
+    #[test]
+    fn pt005_deep_nesting_returns_err() {
+        // ~2300 levels aborted the process with a stack overflow before the depth cap.
+        let mut nested_ifs =
+            String::from("void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n");
+        nested_ifs.push_str(&"if(true){".repeat(100_000));
+        nested_ifs.push_str(&"}".repeat(100_001));
+        nested_ifs.push('}');
+        let err = transpile_glsl_to_wgsl_source(&nested_ifs, "pt005_ifs")
+            .expect_err("over-deep nesting must be rejected, not abort");
+        assert!(err.to_string().contains("nesting too deep"), "{err}");
+
+        let source = format!(
+            "void mainImage(out vec4 fragColor, in vec2 fragCoord) {{ fragColor = vec4(0.0{}1.0); }}",
+            "(".repeat(100_000)
+        );
+        let err = transpile_glsl_to_wgsl_source(&source, "pt005_parens")
+            .expect_err("over-deep parentheses must be rejected, not abort");
+        assert!(err.to_string().contains("nesting too deep"), "{err}");
+    }
+
+    #[test]
+    fn pt016_nested_block_output_is_linear() {
+        // Without collapsing, naga's per-line depth indent made this quadratic
+        // (~28*depth^2 bytes) and 130+ MB at the old crash depth. Runs on a
+        // dedicated large-stack thread: naga's debug-build recursion is deep.
+        let run = |depth: usize| {
+            let mut s = String::from("void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n");
+            s.push_str(&"while(false){".repeat(depth));
+            s.push_str("fragColor = vec4(0.0);\n");
+            s.push_str(&"}".repeat(depth + 1));
+            s
+        };
+        let result = std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(move || {
+                let small = transpile_glsl_to_wgsl_source(&run(90), "pt016")
+                    .expect("depth-90 chain must transpile")
+                    .len();
+                let large = transpile_glsl_to_wgsl_source(&run(120), "pt016")
+                    .expect("depth-120 chain must transpile")
+                    .len();
+                (small, large)
+            })
+            .expect("spawn transpile thread")
+            .join()
+            .expect("transpile thread must not panic");
+        let (small, large) = result;
+        assert!(
+            large < 150_000,
+            "depth-120 output {large} bytes; quadratic growth would be ~400 KB+"
+        );
+        assert!(
+            (large as f64 / small as f64) <= 1.5,
+            "ratio {large}/{small} exceeds linear growth"
+        );
+        assert!(large > small);
+    }
+
+    #[test]
+    fn pt017_mainimage_param_aliasing() {
+        let base_body = |coord: &str| {
+            format!(
+                r#"void mainImage(out vec4 fragColor, in vec2 {coord}) {{
+    fragColor = vec4({coord}, 0.0, 1.0);
+}}
+"#
+            )
+        };
+        // Same `name` argument so the only difference is the parameter spelling.
+        let with_alias = transpile_glsl_to_wgsl_source(&base_body("uv"), "pt017")
+            .expect("`in vec2 uv` must transpile");
+        let with_fragcoord = transpile_glsl_to_wgsl_source(&base_body("fragCoord"), "pt017")
+            .expect("`in vec2 fragCoord` must transpile");
+        assert_eq!(with_alias, with_fragcoord);
+
+        let vec3_shader = r#"void mainImage(out vec4 fragColor, in vec3 p) {
+    fragColor = vec4(p, 1.0);
+}
+"#;
+        let err = transpile_glsl_to_wgsl_source(vec3_shader, "pt017_vec3")
+            .expect_err("in vec3 coordinate parameter must be rejected");
+        let msg = err.to_string();
+        assert!(msg.contains("mainImage"), "{msg}");
+        assert!(msg.contains("in vec2"), "{msg}");
+        assert!(msg.contains("in vec3"), "{msg}");
+        assert!(!msg.contains("UnknownVariable"), "{msg}");
+    }
+
+    #[test]
+    fn pt018_gl_frag_coord_transpiles_cleanly() {
+        let source = r#"
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    fragColor = vec4(gl_FragCoord.x / iResolution.x, gl_FragCoord.y / iResolution.y, 0.0, 1.0);
+}
+"#;
+        let wgsl = transpile_glsl_to_wgsl_source(source, "pt018")
+            .expect("gl_FragCoord must transpile via the local vec4 seeding");
+        assert!(
+            wgsl.contains("gl_FragCoord_st = vec2<f32>(frag_pos.x, frag_pos.y);"),
+            "position seeding post-processing must still apply: {wgsl}"
+        );
+    }
+
+    #[test]
+    fn pt044_version_directive_is_accepted() {
+        let with = "#version 450\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    fragColor = vec4(0.0);\n}\n";
+        let without = "void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    fragColor = vec4(0.0);\n}\n";
+        let a = transpile_glsl_to_wgsl_source(with, "pt044")
+            .expect("#version directive must be stripped, not rejected");
+        let b =
+            transpile_glsl_to_wgsl_source(without, "pt044").expect("plain shader must transpile");
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn pt045_utf8_bom_is_stripped() {
+        let source = "\u{FEFF}void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    fragColor = vec4(0.0);\n}\n";
+        transpile_glsl_to_wgsl_source(source, "pt045_bom")
+            .expect("UTF-8 BOM must be stripped, not rejected as UnexpectedCharacter");
+    }
+
+    #[test]
+    fn pt045_long_identifier_diagnostic_is_bounded() {
+        let ident = "a".repeat(1_000_000);
+        let source = format!(
+            "void mainImage(out vec4 fragColor, in vec2 fragCoord) {{\n    fragColor = vec4({ident});\n}}\n"
+        );
+        let err = transpile_glsl_to_wgsl_source(&source, "pt045_big_ident")
+            .expect_err("undefined identifier must fail cleanly");
+        let msg = err.to_string();
+        assert!(
+            msg.len() < 2_000,
+            "diagnostic for a 1 MB identifier is {} bytes: {}",
+            msg.len(),
+            &msg[..200]
+        );
+        assert!(msg.contains("[truncated]"), "{msg}");
     }
 
     #[test]
