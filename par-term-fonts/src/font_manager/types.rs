@@ -92,6 +92,20 @@ impl FontData {
             FontRef::from_index(bytes, face_index)?
         };
 
+        // PT-019: swash only checks the sfnt version tag, so any >=4-byte blob
+        // starting with `true`/`OTTO`/0x00010000 used to load and then shape
+        // to zero glyphs with no diagnostic. Require the mandatory tables and
+        // a sane unitsPerEm before treating the bytes as a usable font.
+        if !sfnt_face_has_required_tables(shared.as_ref().as_ref(), face_index) {
+            log::warn!(
+                "Rejecting font data ({} bytes, face {}): missing or unreadable \
+                 required sfnt tables or invalid unitsPerEm",
+                shared.as_ref().as_ref().len(),
+                face_index
+            );
+            return None;
+        }
+
         Some(FontData {
             data: shared,
             face_index,
@@ -164,5 +178,187 @@ mod tests {
         drop(font);
 
         assert_ne!(clone.font_ref().charmap().map('m'), 0);
+    }
+}
+/// Minimum structure an sfnt face needs to be treated as a usable font
+/// (PT-019). Cheap structural checks only: the face's table directory must
+/// fit in the buffer with a bounded table count, the mandatory tables (head,
+/// maxp, hhea, hmtx, cmap, plus `glyf`+`loca` for TrueType or `CFF ` for
+/// CFF-flavoured outlines) must be present with readable in-buffer extents,
+/// and `head.unitsPerEm` must be in 16..=16384 (the OpenType legal range).
+/// This is not a font validator — it only refuses blobs an sfnt magic makes
+/// look like fonts.
+fn sfnt_face_has_required_tables(data: &[u8], face_index: usize) -> bool {
+    fn inner(data: &[u8], face_index: usize) -> Option<bool> {
+        fn u16_at(d: &[u8], off: usize) -> Option<u16> {
+            let b = d.get(off..off.checked_add(2)?)?;
+            Some(u16::from_be_bytes([b[0], b[1]]))
+        }
+        fn u32_at(d: &[u8], off: usize) -> Option<u32> {
+            let b = d.get(off..off.checked_add(4)?)?;
+            Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+        }
+        fn table_extent(d: &[u8], rec: usize) -> Option<(usize, usize)> {
+            let off = u32_at(d, rec + 8)? as usize;
+            let len = u32_at(d, rec + 12)? as usize;
+            let end = off.checked_add(len)?;
+            if end > d.len() {
+                return None;
+            }
+            Some((off, len))
+        }
+
+        // A TTC wraps several table directories; `face_index` selects one.
+        let dir_offset: usize = if data.get(0..4) == Some(b"ttcf".as_slice()) {
+            let num_fonts = u32_at(data, 8)? as usize;
+            if face_index >= num_fonts {
+                return Some(false);
+            }
+            let off = 12usize.checked_add(4usize.checked_mul(face_index)?)?;
+            u32_at(data, off)? as usize
+        } else {
+            0
+        };
+        if dir_offset.checked_add(12)? > data.len() {
+            return Some(false);
+        }
+
+        let num_tables = u16_at(data, dir_offset.checked_add(4)?)? as usize;
+        if num_tables == 0 || num_tables > 512 {
+            return Some(false);
+        }
+        if dir_offset.checked_add(12)? + 16usize.checked_mul(num_tables)? > data.len() {
+            return Some(false);
+        }
+
+        let mut found = std::collections::HashSet::new();
+        for i in 0..num_tables {
+            let rec = dir_offset + 12 + 16 * i;
+            let mut tag = [0u8; 4];
+            tag.copy_from_slice(data.get(rec..rec + 4)?);
+            let is_required = tag == *b"head"
+                || tag == *b"maxp"
+                || tag == *b"hhea"
+                || tag == *b"hmtx"
+                || tag == *b"cmap"
+                || tag == *b"glyf"
+                || tag == *b"loca"
+                || tag == *b"CFF ";
+            if is_required && table_extent(data, rec).is_none() {
+                return Some(false);
+            }
+            found.insert(tag);
+        }
+
+        const HEAD: [u8; 4] = *b"head";
+        const MAXP: [u8; 4] = *b"maxp";
+        const HHEA: [u8; 4] = *b"hhea";
+        const HMTX: [u8; 4] = *b"hmtx";
+        const CMAP: [u8; 4] = *b"cmap";
+        const GLYF: [u8; 4] = *b"glyf";
+        const LOCA: [u8; 4] = *b"loca";
+        const CFF: [u8; 4] = *b"CFF ";
+        for required in [HEAD, MAXP, HHEA, HMTX, CMAP] {
+            if !found.contains(&required) {
+                return Some(false);
+            }
+        }
+        // Outlines: TrueType quad or CFF.
+        if !(found.contains(&GLYF) && found.contains(&LOCA)) && !found.contains(&CFF) {
+            return Some(false);
+        }
+
+        // head.unitsPerEm (u16 BE at head+18); head is at least 54 bytes.
+        for i in 0..num_tables {
+            let rec = dir_offset + 12 + 16 * i;
+            if data.get(rec..rec + 4) == Some(b"head".as_slice()) {
+                let (off, len) = table_extent(data, rec)?;
+                if len < 54 {
+                    return Some(false);
+                }
+                let upem = u16_at(data, off + 18)?;
+                return Some((16..=16384).contains(&upem));
+            }
+        }
+        None
+    }
+    inner(data, face_index) == Some(true)
+}
+
+#[cfg(test)]
+mod pt019_tests {
+    use super::*;
+
+    /// PT-019: a 4-byte blob whose bytes happen to spell an sfnt version tag
+    /// is not a font — it has no table directory at all.
+    #[test]
+    fn pt019_four_byte_sfnt_magic_blob_is_rejected() {
+        for magic in ["true", "OTTO", "\u{0}\u{1}\u{0}\u{0}"] {
+            let data = magic.as_bytes().to_vec();
+            let font = FontData::new(data);
+            assert!(font.is_none(), "{magic:?} blob was accepted as a font");
+        }
+    }
+
+    /// PT-019: an sfnt file whose declared table directory runs past the end
+    /// of the buffer is rejected.
+    #[test]
+    fn pt019_table_directory_beyond_buffer_is_rejected() {
+        // 0x00010000 magic, numTables = 255 -> the 12 + 16*255-byte directory
+        // cannot fit in 64 bytes.
+        let mut data = vec![0u8; 64];
+        data[0..4].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
+        data[4..6].copy_from_slice(&255u16.to_be_bytes());
+        assert!(FontData::new(data).is_none());
+    }
+
+    /// PT-019: a truncation that leaves the table entries pointing past the
+    /// end of the buffer is rejected.
+    #[test]
+    fn pt019_truncated_font_is_rejected() {
+        let full = super::super::loader::load_embedded_font()
+            .expect("embedded font parses")
+            .bytes()
+            .to_vec();
+        assert!(full.len() > 300);
+        let truncated = full[..300].to_vec();
+        assert!(
+            FontData::new(truncated).is_none(),
+            "300-byte truncation of the embedded font was accepted"
+        );
+    }
+
+    /// PT-019: an absurd unitsPerEm in head is rejected.
+    #[test]
+    fn pt019_invalid_units_per_em_is_rejected() {
+        let mut data = super::super::loader::load_embedded_font()
+            .expect("embedded font parses")
+            .bytes()
+            .to_vec();
+
+        // Walk the table directory to find head and corrupt unitsPerEm.
+        let num_tables = u16::from_be_bytes([data[4], data[5]]) as usize;
+        for i in 0..num_tables {
+            let rec = 12 + 16 * i;
+            if data[rec..rec + 4] == *b"head" {
+                let off = u32::from_be_bytes([
+                    data[rec + 8],
+                    data[rec + 9],
+                    data[rec + 10],
+                    data[rec + 11],
+                ]) as usize;
+                data[off + 18..off + 20].copy_from_slice(&3u16.to_be_bytes());
+                assert!(FontData::new(data).is_none(), "unitsPerEm=3 was accepted");
+                return;
+            }
+        }
+        panic!("embedded font has no head table");
+    }
+
+    /// PT-019: the real embedded font still passes the structural gate.
+    #[test]
+    fn pt019_embedded_font_still_loads() {
+        let font = super::super::loader::load_embedded_font().expect("embedded font parses");
+        assert!(font.font_ref().charmap().map('m') != 0);
     }
 }

@@ -4,10 +4,12 @@
 //!
 //! Only the keys par-term can use are read: `Host`, `HostName`, `User`, `Port`,
 //! `IdentityFile`, and `ProxyJump` (case-insensitive, separated by whitespace
-//! or `=`). Every other directive is ignored; `Include` is not followed, so
-//! hosts defined in included files are not discovered. `Match` is not treated
-//! as a block boundary, so directives under a `Match` line are applied to the
-//! preceding `Host` entry.
+//! or `=`, with `=` only acting as a separator when it directly follows the
+//! keyword). Every other directive is ignored; `Include` is not followed, so
+//! hosts defined in included files are not discovered. A `Match` line ends the
+//! current `Host` block: Match-only options cannot be resolved statically, so
+//! the block's directives are ignored (with a warning) rather than applied to
+//! the preceding `Host`.
 
 use super::types::{SshHost, SshHostSource};
 use std::path::Path;
@@ -44,6 +46,7 @@ pub fn parse_ssh_config_str(content: &str) -> Vec<SshHost> {
     let mut port: Option<u16> = None;
     let mut identity_file: Option<String> = None;
     let mut proxy_jump: Option<String> = None;
+    let mut warned_about_match = false;
 
     for line in content.lines() {
         let line = line.trim();
@@ -52,13 +55,7 @@ pub fn parse_ssh_config_str(content: &str) -> Vec<SshHost> {
             continue;
         }
 
-        let (key, value) = if let Some(eq_pos) = line.find('=') {
-            let (k, v) = line.split_at(eq_pos);
-            (k.trim(), v[1..].trim())
-        } else if let Some(space_pos) = line.find(char::is_whitespace) {
-            let (k, v) = line.split_at(space_pos);
-            (k.trim(), v.trim())
-        } else {
+        let Some((key, value)) = split_keyword_value(line) else {
             continue;
         };
 
@@ -84,6 +81,34 @@ pub fn parse_ssh_config_str(content: &str) -> Vec<SshHost> {
                 port = None;
                 identity_file = None;
                 proxy_jump = None;
+            }
+            // PT-010: a `Match` line ends the current Host block. Match-only
+            // options cannot be resolved statically (they depend on the
+            // connection), so the block's directives are ignored rather than
+            // applied to the preceding Host.
+            "match" => {
+                flush_host_block(
+                    &current_aliases,
+                    &hostname,
+                    &user,
+                    &port,
+                    &identity_file,
+                    &proxy_jump,
+                    &mut hosts,
+                );
+                current_aliases.clear();
+                hostname = None;
+                user = None;
+                port = None;
+                identity_file = None;
+                proxy_jump = None;
+                if !warned_about_match {
+                    log::warn!(
+                        "SSH config contains a Match block; Match-aware evaluation is \
+                         not implemented, so its options are ignored"
+                    );
+                    warned_about_match = true
+                }
             }
             "hostname" => hostname = Some(value.to_string()),
             "user" => user = Some(value.to_string()),
@@ -116,6 +141,33 @@ pub fn parse_ssh_config_str(content: &str) -> Vec<SshHost> {
     );
 
     hosts
+}
+
+/// Split a config line into keyword and value following the ssh config
+/// grammar (PT-030): whitespace is the separator; `=` separates only when it
+/// directly follows the keyword token (`Keyword=Value`, optionally with
+/// spaces around it). In `Host a=b` the `=` belongs to the pattern, so the
+/// whole `a=b` stays the value.
+fn split_keyword_value(line: &str) -> Option<(&str, &str)> {
+    let ws = line.find(char::is_whitespace);
+    let eq = line.find('=');
+    match (ws, eq) {
+        // `Keyword=Value...`: '=' comes before any whitespace, so the text
+        // before it is the keyword.
+        (Some(w), Some(e)) if e < w => Some((line[..e].trim(), line[e + 1..].trim())),
+        (Some(w), _) => {
+            // `Keyword value...`, where `Keyword = value` (spaces around the
+            // '=') is the same form; any other '=' belongs to the value.
+            let rest = line[w..].trim();
+            if let Some(stripped) = rest.strip_prefix('=') {
+                Some((line[..w].trim(), stripped.trim()))
+            } else {
+                Some((line[..w].trim(), rest))
+            }
+        }
+        (None, Some(e)) => Some((line[..e].trim(), line[e + 1..].trim())),
+        (None, None) => None,
+    }
 }
 
 fn flush_host_block(
@@ -311,5 +363,92 @@ Host server1
             source: SshHostSource::Config,
         };
         assert_eq!(host.connection_string(), "deploy@10.0.0.1:2222");
+    }
+}
+
+#[cfg(test)]
+mod pt_fix_tests {
+    use super::*;
+
+    /// PT-010: a `Match` block after a `Host` block must not leak its
+    /// options into the preceding Host (the bastion override pattern).
+    #[test]
+    fn pt010_match_block_does_not_leak_into_previous_host() {
+        let config = r#"
+Host prod
+    HostName prod.internal
+    Port 22
+
+Match host web1
+    HostName example.invalid
+    User deploy
+    Port 2222
+"#;
+        let hosts = parse_ssh_config_str(config);
+        assert_eq!(hosts.len(), 1, "hosts were: {:?}", hosts);
+        assert_eq!(hosts[0].alias, "prod");
+        assert_eq!(hosts[0].hostname.as_deref(), Some("prod.internal"));
+        assert_eq!(hosts[0].port, Some(22));
+    }
+
+    /// PT-010: the flushed Host block keeps all its own fields, and
+    /// directives after the Match block attach to no host.
+    #[test]
+    fn pt010_host_before_match_keeps_user_and_identity() {
+        let config = r#"
+Host web1
+    HostName example.invalid
+    User deploy
+    IdentityFile ~/.ssh/id_web
+
+Match finalhost
+    User other
+    ProxyJump bastion
+"#;
+        let hosts = parse_ssh_config_str(config);
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts[0].alias, "web1");
+        assert_eq!(hosts[0].user.as_deref(), Some("deploy"));
+        assert!(hosts[0].identity_file.is_some());
+        assert!(hosts[0].proxy_jump.is_none(), "Match options leaked");
+    }
+
+    /// PT-030: `Host a=b` is the single legal alias `a=b`, not a
+    /// keyword/value split at the first `=`.
+    #[test]
+    fn pt030_host_alias_containing_equals_parses() {
+        let config = "Host a=b\n    HostName real\n";
+        let hosts = parse_ssh_config_str(config);
+        assert_eq!(hosts.len(), 1, "hosts were: {:?}", hosts);
+        assert_eq!(hosts[0].alias, "a=b");
+        assert_eq!(hosts[0].hostname.as_deref(), Some("real"));
+    }
+
+    /// PT-030: `Host foo=bar= baz` keeps both legal aliases.
+    #[test]
+    fn pt030_multi_alias_line_with_equals_keeps_all_aliases() {
+        let config = "Host foo=bar= baz\n    HostName real\n";
+        let hosts = parse_ssh_config_str(config);
+        let aliases: Vec<&str> = hosts.iter().map(|h| h.alias.as_str()).collect();
+        assert_eq!(aliases, vec!["foo=bar=", "baz"]);
+    }
+
+    /// PT-030: the `Keyword=Value` form still splits at the `=`.
+    #[test]
+    fn pt030_equals_form_still_splits() {
+        let config = "Host eqhost\nHostName=eq.example.com\nUser=equser\nPort=3022\n";
+        let hosts = parse_ssh_config_str(config);
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts[0].hostname.as_deref(), Some("eq.example.com"));
+        assert_eq!(hosts[0].user.as_deref(), Some("equser"));
+        assert_eq!(hosts[0].port, Some(3022));
+    }
+
+    /// PT-030: `Keyword = Value` with spaces around `=` still splits.
+    #[test]
+    fn pt030_equals_with_spaces_still_splits() {
+        let config = "Host eqhost\n    HostName = spaced.example.com\n";
+        let hosts = parse_ssh_config_str(config);
+        assert_eq!(hosts[0].hostname.as_deref(), Some("spaced.example.com"));
     }
 }

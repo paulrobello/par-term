@@ -45,6 +45,18 @@ pub fn parse_known_hosts_str(content: &str) -> Vec<SshHost> {
         }
 
         for entry in host_field.split(',') {
+            // PT-031: a `*`/`?` glob or a leading `!` negation is a match
+            // pattern, not a connectable target (the config parser skips
+            // wildcard aliases for the same reason). Skipped entries are
+            // logged so a filtered known_hosts stays diagnosable.
+            if entry.starts_with('!') || entry.contains('*') || entry.contains('?') {
+                log::warn!(
+                    "Skipping known_hosts pattern entry '{}' (not a connectable host)",
+                    entry
+                );
+                continue;
+            }
+
             let (hostname, port) = parse_host_entry(entry);
 
             if hostname.is_empty() {
@@ -147,5 +159,35 @@ mod tests {
     fn test_empty() {
         let hosts = parse_known_hosts_str("");
         assert!(hosts.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod pt031_tests {
+    use super::*;
+
+    /// PT-031: glob and negation patterns are never offered as hosts; only
+    /// the plain entry survives.
+    #[test]
+    fn pt031_pattern_entries_are_skipped() {
+        let content = concat!(
+            "*.example.com ssh-ed25519 AAAA...\n",
+            "!bad.com,ok.com ssh-rsa AAAA...\n",
+            "[10.0.0.*]:2222 ssh-rsa AAAA...\n",
+            "ok.com ssh-ed25519 AAAA...\n",
+        );
+        let hosts = parse_known_hosts_str(content);
+        assert_eq!(hosts.len(), 1, "hosts were: {:?}", hosts);
+        assert_eq!(hosts[0].alias, "ok.com");
+    }
+
+    /// PT-031: bracketed plain host with port still parses.
+    #[test]
+    fn pt031_bracketed_plain_host_still_parses() {
+        let content = "[ok.com]:2222 ssh-rsa AAAA...\n";
+        let hosts = parse_known_hosts_str(content);
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts[0].alias, "ok.com");
+        assert_eq!(hosts[0].port, Some(2222));
     }
 }

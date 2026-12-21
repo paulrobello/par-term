@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use serde_json::value::RawValue;
 use std::io::Write;
 
 // ---------------------------------------------------------------------------
@@ -18,9 +19,12 @@ pub struct IncomingMessage {
     /// Protocol version string; `"2.0"` per spec, not checked by the server.
     #[allow(dead_code)] // Deserialized from JSON-RPC protocol; required by spec
     pub jsonrpc: String,
-    /// Request id. `None` marks a notification, which gets no response.
+    /// Request id, kept as the raw JSON text so the echo is byte-faithful
+    /// even for numbers serde_json would otherwise reformat (a 23-digit
+    /// integer must not come back as `1e+23`). `None` marks a notification,
+    /// which gets no response.
     #[serde(default)]
-    pub id: Option<Value>,
+    pub id: Option<Box<RawValue>>,
     /// Method name. Messages without one are ignored.
     #[serde(default)]
     pub method: Option<String>,
@@ -42,8 +46,9 @@ pub struct Response {
     /// Error object on failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<RpcError>,
-    /// The id of the request being answered (`null` for a parse error).
-    pub id: Value,
+    /// The id of the request being answered (`null` for a parse error),
+    /// echoed as the raw JSON text the client sent.
+    pub id: Box<RawValue>,
 }
 
 /// A JSON-RPC 2.0 error object.
@@ -63,8 +68,18 @@ pub struct RpcError {
 // Response constructors
 // ---------------------------------------------------------------------------
 
+/// Wrap a [`Value`] id as raw JSON text.
+///
+/// Exact for the literal ids callers build here (`1`, `"abc"`, `null`);
+/// the raw path from a parsed request goes through [`IncomingMessage`]
+/// instead, which never round-trips through a lossy `Value`.
+pub fn id_from_value(value: &Value) -> Box<RawValue> {
+    RawValue::from_string(value.to_string())
+        .unwrap_or_else(|_| RawValue::from_string("null".to_string()).expect("static null"))
+}
+
 /// Build a success response.
-pub fn success_response(id: Value, result: Value) -> Response {
+pub fn success_response(id: Box<RawValue>, result: Value) -> Response {
     Response {
         jsonrpc: "2.0",
         result: Some(result),
@@ -74,7 +89,7 @@ pub fn success_response(id: Value, result: Value) -> Response {
 }
 
 /// Build a method-not-found error response.
-pub fn method_not_found(id: Value, method: &str) -> Response {
+pub fn method_not_found(id: Box<RawValue>, method: &str) -> Response {
     Response {
         jsonrpc: "2.0",
         result: None,
@@ -97,7 +112,7 @@ pub fn parse_error() -> Response {
             message: "Parse error".to_string(),
             data: None,
         }),
-        id: Value::Null,
+        id: id_from_value(&Value::Null),
     }
 }
 
@@ -119,5 +134,52 @@ pub fn send_response(stdout: &mut impl Write, response: &Response) {
         Err(e) => {
             eprintln!("[mcp-server] Failed to serialize response: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod pt037_tests {
+    use super::*;
+
+    /// PT-037: a 23-digit integer id is echoed exactly, not reformatted as
+    /// `1e+23` by an f64 round-trip.
+    #[test]
+    fn pt037_huge_integer_id_is_echoed_exactly() {
+        let raw = r#"{"jsonrpc":"2.0","id":99999999999999999999999,"method":"tools/list"}"#;
+        let msg: IncomingMessage = serde_json::from_str(raw).unwrap();
+        let id = msg.id.expect("request id");
+        let resp = success_response(id, serde_json::json!({"tools": []}));
+        let text = serde_json::to_string(&resp).unwrap();
+        assert!(
+            text.contains(r#""id":99999999999999999999999"#),
+            "response was: {text}"
+        );
+        assert!(!text.contains("1e+23"), "response was: {text}");
+    }
+
+    /// PT-037: negative zero echoes as `-0`, not `-0.0`.
+    #[test]
+    fn pt037_negative_zero_id_is_echoed_exactly() {
+        let msg: IncomingMessage =
+            serde_json::from_str(r#"{"jsonrpc":"2.0","id":-0,"method":"tools/list"}"#).unwrap();
+        let id = msg.id.expect("request id");
+        let resp = success_response(id, serde_json::json!({}));
+        let text = serde_json::to_string(&resp).unwrap();
+        assert!(text.contains(r#""id":-0"#), "response was: {text}");
+        assert!(!text.contains("-0.0"), "response was: {text}");
+    }
+
+    /// String ids still echo with their quotes; a notification (no id)
+    /// yields None.
+    #[test]
+    fn pt037_string_id_and_notification_round_trip() {
+        let msg: IncomingMessage =
+            serde_json::from_str(r#"{"jsonrpc":"2.0","id":"abc","method":"m"}"#).unwrap();
+        let id = msg.id.expect("request id");
+        assert_eq!(id.get(), r#""abc""#);
+
+        let note: IncomingMessage =
+            serde_json::from_str(r#"{"jsonrpc":"2.0","method":"m"}"#).unwrap();
+        assert!(note.id.is_none());
     }
 }

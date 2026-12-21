@@ -55,6 +55,7 @@ pub mod jsonrpc;
 pub mod tools;
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::io::BufRead;
 use std::sync::OnceLock;
 
@@ -168,7 +169,7 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
 
 /// Build the JSON-RPC `-32001` "auth required" error response used by the
 /// SEC-006 dispatch gate.
-fn auth_required_error(id: serde_json::Value, message: impl Into<String>) -> Response {
+fn auth_required_error(id: Box<RawValue>, message: impl Into<String>) -> Response {
     Response {
         jsonrpc: "2.0",
         result: None,
@@ -193,7 +194,7 @@ fn auth_required_error(id: serde_json::Value, message: impl Into<String>) -> Res
 ///   rejected with `-32001` until a valid handshake has completed.
 fn dispatch(
     method: &str,
-    id: serde_json::Value,
+    id: Box<RawValue>,
     params: Option<serde_json::Value>,
     expected_token: Option<&str>,
     authenticated: &mut bool,
@@ -537,7 +538,9 @@ fn trace_enabled_for(env_value: Option<&str>) -> bool {
 mod tests {
     use super::*;
     use ipc::{config_update_path, set_ipc_file_permissions, write_json_atomic};
-    use jsonrpc::{IncomingMessage, method_not_found, parse_error, success_response};
+    use jsonrpc::{
+        IncomingMessage, id_from_value, method_not_found, parse_error, success_response,
+    };
     use serial_test::{parallel, serial};
     use std::path::PathBuf;
     use tools::config_update::write_config_updates;
@@ -614,7 +617,7 @@ mod tests {
         let mut authed = false;
         let resp = dispatch(
             "initialize",
-            serde_json::json!(1),
+            id_from_value(&serde_json::json!(1)),
             Some(serde_json::json!({})),
             None,
             &mut authed,
@@ -627,7 +630,7 @@ mod tests {
 
         let resp = dispatch(
             "tools/list",
-            serde_json::json!(2),
+            id_from_value(&serde_json::json!(2)),
             Some(serde_json::json!({})),
             None,
             &mut authed,
@@ -645,7 +648,7 @@ mod tests {
         let params = serde_json::json!({});
         let resp = dispatch(
             "initialize",
-            serde_json::json!(1),
+            id_from_value(&serde_json::json!(1)),
             Some(params),
             Some("secret-token"),
             &mut authed,
@@ -661,7 +664,7 @@ mod tests {
         let params = serde_json::json!({"_meta": {AUTH_TOKEN_FIELD: "wrong"}});
         let resp = dispatch(
             "initialize",
-            serde_json::json!(1),
+            id_from_value(&serde_json::json!(1)),
             Some(params),
             Some("secret-token"),
             &mut authed,
@@ -676,7 +679,7 @@ mod tests {
         let params = serde_json::json!({"_meta": {AUTH_TOKEN_FIELD: "secret-token"}});
         let resp = dispatch(
             "initialize",
-            serde_json::json!(1),
+            id_from_value(&serde_json::json!(1)),
             Some(params),
             Some("secret-token"),
             &mut authed,
@@ -692,7 +695,7 @@ mod tests {
         let params = serde_json::json!({"name": "tools/list"});
         let resp = dispatch(
             "tools/list",
-            serde_json::json!(2),
+            id_from_value(&serde_json::json!(2)),
             Some(params),
             Some("secret-token"),
             &mut authed,
@@ -707,7 +710,7 @@ mod tests {
         let params = serde_json::json!({"name": "tools/list"});
         let resp = dispatch(
             "tools/list",
-            serde_json::json!(3),
+            id_from_value(&serde_json::json!(3)),
             Some(params),
             Some("secret-token"),
             &mut authed,
@@ -812,7 +815,9 @@ mod tests {
             result["content"][0]["text"]
                 .as_str()
                 .unwrap()
-                .contains("Successfully")
+                .contains("Queued config update"),
+            "text was: {:?}",
+            result["content"][0]["text"]
         );
 
         // Verify the file was written
@@ -849,7 +854,7 @@ mod tests {
     #[test]
     fn test_success_response_format() {
         let resp = success_response(
-            serde_json::Value::Number(1.into()),
+            id_from_value(&serde_json::Value::Number(1.into())),
             serde_json::json!({"ok": true}),
         );
         let json = serde_json::to_value(&resp).unwrap();
@@ -861,7 +866,10 @@ mod tests {
 
     #[test]
     fn test_method_not_found_response() {
-        let resp = method_not_found(serde_json::Value::Number(5.into()), "bogus/method");
+        let resp = method_not_found(
+            id_from_value(&serde_json::Value::Number(5.into())),
+            "bogus/method",
+        );
         let json = serde_json::to_value(&resp).unwrap();
         assert_eq!(json["jsonrpc"], "2.0");
         assert_eq!(json["id"], 5);

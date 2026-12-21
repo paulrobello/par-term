@@ -164,6 +164,21 @@ pub fn parse_key_combo(s: &str) -> Result<KeyCombo, ParseError> {
         };
 
         if !is_modifier {
+            // PT-034: in a chord every non-final component is a modifier. One
+            // that is neither a modifier nor a parseable key is a misspelled
+            // modifier word (`windows+a`, `hyper+a`), and an empty component
+            // comes from a bare `+` (spell it `Plus`). Diagnose those instead
+            // of reporting a misleading "Multiple keys specified".
+            if !is_last {
+                if part.is_empty() {
+                    return Err(ParseError(
+                        "Empty key component (use the name 'Plus' for the '+' key)".to_string(),
+                    ));
+                }
+                if parse_key(part).is_err() {
+                    return Err(ParseError(format!("Unknown modifier: '{part}'")));
+                }
+            }
             if key_part.is_some() {
                 return Err(ParseError(format!(
                     "Multiple keys specified: already have key, found '{}'",

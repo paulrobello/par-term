@@ -433,3 +433,88 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod pt034_tests {
+    use super::*;
+
+    /// Minimal capturing logger so the warning path is observable without a
+    /// logging backend installed by the app.
+    struct CapturingLogger(std::sync::Mutex<Vec<String>>);
+    impl log::Log for CapturingLogger {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(format!("{} {}", record.level(), record.args()));
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    static CAPTURE: std::sync::OnceLock<&'static CapturingLogger> = std::sync::OnceLock::new();
+
+    fn captured_warnings() -> std::sync::MutexGuard<'static, Vec<String>> {
+        let logger = CAPTURE.get_or_init(|| {
+            let boxed: &'static CapturingLogger =
+                Box::leak(Box::new(CapturingLogger(Default::default())));
+            let _ = log::set_logger(boxed as &'static dyn log::Log);
+            log::set_max_level(log::LevelFilter::Warn);
+            boxed
+        });
+        logger.0.lock().unwrap()
+    }
+
+    /// PT-034: an unparsable binding is reported, naming both the key string
+    /// and the action, instead of vanishing at load.
+    #[test]
+    fn pt034_unparsable_binding_is_warned_with_key_and_action() {
+        // Install the capturing logger before `from_config` runs, so the
+        // warning it emits is actually captured.
+        {
+            let mut capture = captured_warnings();
+            capture.clear();
+        }
+
+        let bindings = vec![KeyBinding {
+            key: "C-a".to_string(),
+            action: "copy".to_string(),
+        }];
+        let registry = KeybindingRegistry::from_config(&bindings);
+        assert_eq!(registry.len(), 0, "the bad binding must not register");
+
+        let warning = {
+            let capture = captured_warnings();
+            capture
+                .iter()
+                .find(|w| w.contains("C-a") && w.contains("copy"))
+                .cloned()
+        };
+        let warning = warning.expect("a warning naming key 'C-a' and action 'copy'");
+        assert!(
+            warning.contains("Invalid keybinding"),
+            "warning was: {warning}"
+        );
+    }
+
+    /// PT-034: an unknown modifier word diagnoses the modifier, not a
+    /// misleading "Multiple keys specified".
+    #[test]
+    fn pt034_unknown_modifier_word_is_named() {
+        let err = parser::parse_key_combo("windows+a").unwrap_err();
+        assert!(err.to_string().contains("modifier"), "error was: {err}");
+
+        let err = parser::parse_key_combo("hyper+a").unwrap_err();
+        assert!(err.to_string().contains("modifier"), "error was: {err}");
+
+        let err = parser::parse_key_combo("+").unwrap_err();
+        assert!(
+            err.to_string().contains("Plus"),
+            "bare '+' error should name the Plus spelling: {err}"
+        );
+    }
+}

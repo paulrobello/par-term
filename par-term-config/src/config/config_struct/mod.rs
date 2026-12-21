@@ -150,6 +150,24 @@ where
     }
 }
 
+/// Custom deserializer for `font_size` (PT-033): a size in points must be
+/// finite and positive, so `.nan`, `.inf` and `0` are load errors naming the
+/// key rather than accepted values.
+pub(crate) fn deserialize_finite_positive_font_size<'de, D>(
+    deserializer: D,
+) -> Result<f32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = f32::deserialize(deserializer)?;
+    if !value.is_finite() || value <= 0.0 {
+        return Err(serde::de::Error::custom(format!(
+            "invalid font_size: {value} (must be finite and > 0)"
+        )));
+    }
+    Ok(value)
+}
+
 /// Configuration for the terminal emulator
 /// Aligned with par-tui-term naming conventions for consistency
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,7 +187,10 @@ pub struct Config {
 
     // --- Font Settings ---
     /// Font size in points
-    #[serde(default = "crate::defaults::font_size")]
+    #[serde(
+        default = "crate::defaults::font_size",
+        deserialize_with = "deserialize_finite_positive_font_size"
+    )]
     pub font_size: f32,
 
     /// Font family name (regular/normal weight)

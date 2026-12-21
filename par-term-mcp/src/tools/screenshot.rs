@@ -56,8 +56,11 @@ pub fn handle_terminal_screenshot(params: &Value) -> Value {
         return super::tool_error(&format!("Failed to write screenshot request: {e}"));
     }
 
-    let timeout = Duration::from_secs(15);
-    let poll_interval = Duration::from_millis(100);
+    // PT-036: the wait is bounded well under one second. The old 15 s wait
+    // stalled agent batches when no app was connected, and the request file
+    // then stayed behind as a stale artifact.
+    let timeout = Duration::from_millis(800);
+    let poll_interval = Duration::from_millis(50);
     let start = Instant::now();
     while start.elapsed() < timeout {
         match try_read_screenshot_response(&response_path) {
@@ -107,7 +110,13 @@ pub fn handle_terminal_screenshot(params: &Value) -> Value {
         std::thread::sleep(poll_interval);
     }
 
-    super::tool_error("Timed out waiting for par-term app screenshot response")
+    // PT-036: remove our request so no stale .screenshot-request.json is
+    // left behind for a later session to misread.
+    let _ = std::fs::remove_file(&request_path);
+    super::tool_error(
+        "Timed out waiting for a par-term app screenshot response (is a par-term \
+         app running with this MCP server attached?)",
+    )
 }
 
 /// Maximum size accepted for a fallback screenshot image file (SEC-018).
@@ -200,4 +209,57 @@ fn validate_fallback_path(path: &Path) -> Result<(), IpcError> {
         }
     }
     Err(IpcError::FallbackPathOutsideRoots { path: canonical })
+}
+
+#[cfg(test)]
+mod pt036_tests {
+    use super::*;
+    use serial_test::{parallel, serial};
+
+    /// PT-036: with no app answering, the tool replies within ~1 s and does
+    /// not leave the request file behind. Env-var paths isolate the run from
+    /// the real `~/.config/par-term` IPC files.
+    #[test]
+    #[serial]
+    fn pt036_timeout_is_bounded_and_request_file_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = dir.path().join("shot-req.json");
+        let resp = dir.path().join("shot-resp.json");
+        // SAFETY: `#[serial]` guarantees no concurrent test reads these keys.
+        unsafe {
+            std::env::set_var(crate::SCREENSHOT_REQUEST_PATH_ENV, &req);
+            std::env::set_var(crate::SCREENSHOT_RESPONSE_PATH_ENV, &resp);
+        }
+
+        let start = std::time::Instant::now();
+        let result = handle_terminal_screenshot(&serde_json::json!({}));
+        let elapsed = start.elapsed();
+
+        // SAFETY: see set_var above.
+        unsafe {
+            std::env::remove_var(crate::SCREENSHOT_REQUEST_PATH_ENV);
+            std::env::remove_var(crate::SCREENSHOT_RESPONSE_PATH_ENV);
+        }
+
+        assert_eq!(result["isError"], true);
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "screenshot wait took {elapsed:?}, expected under 1.5 s"
+        );
+        assert!(
+            !req.exists(),
+            "stale request file left behind after timeout"
+        );
+    }
+
+    /// PT-036 (parallel variant): the fallback path never touches IPC files.
+    #[test]
+    #[parallel]
+    fn pt036_fallback_path_ignores_ipc_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = dir.path().join("img.png");
+        std::fs::write(&img, b"\x89PNG\r\n\x1a\n").unwrap();
+        let result = image_tool_result_from_file(&img);
+        assert!(result.get("isError").is_none());
+    }
 }

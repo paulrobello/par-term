@@ -961,3 +961,44 @@ fn file_transfer_approval_is_flat_and_defaults_to_uploads() {
         assert_eq!(as_map(&config)["file_transfer_confirmation"], mode);
     }
 }
+
+// ---------------------------------------------------------------------------
+// PT-033: non-finite / non-positive font_size is a load error
+// ---------------------------------------------------------------------------
+
+/// PT-033: `font_size: .nan` must fail to load with an error naming the key,
+/// the same way integer fields reject `.nan`.
+#[test]
+fn pt033_font_size_nan_is_rejected() {
+    let err = par_term_config::yaml::from_str::<Config>("font_size: .nan\n")
+        .expect_err("NaN font_size must not load");
+    let text = err.to_string();
+    assert!(text.contains("font_size"), "error was: {text}");
+}
+
+/// PT-033: `font_size: .inf` must fail to load with an error naming the key.
+#[test]
+fn pt033_font_size_inf_is_rejected() {
+    let err = par_term_config::yaml::from_str::<Config>("font_size: .inf\n")
+        .expect_err("inf font_size must not load");
+    let text = err.to_string();
+    assert!(text.contains("font_size"), "error was: {text}");
+}
+
+/// PT-033: a non-positive font_size must fail to load.
+#[test]
+fn pt033_font_size_zero_is_rejected() {
+    let err = par_term_config::yaml::from_str::<Config>("font_size: 0\n")
+        .expect_err("zero font_size must not load");
+    let text = err.to_string();
+    assert!(text.contains("font_size"), "error was: {text}");
+}
+
+/// PT-033: a normal font_size still loads unchanged.
+#[test]
+fn pt033_font_size_valid_values_still_load() {
+    let c = parse("font_size: 13.0\n");
+    assert_eq!(c.font_size, 13.0);
+    let c = parse(POPULATED_CONFIG);
+    assert_eq!(c.font_size, 15.5);
+}
