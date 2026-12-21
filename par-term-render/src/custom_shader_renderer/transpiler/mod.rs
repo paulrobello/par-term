@@ -10,5 +10,5 @@
 mod glsl_parse;
 mod wgsl_emit;
 
-pub(crate) use wgsl_emit::transpile_glsl_to_wgsl;
-pub(crate) use wgsl_emit::transpile_glsl_to_wgsl_source;
+pub use wgsl_emit::transpile_glsl_to_wgsl;
+pub use wgsl_emit::transpile_glsl_to_wgsl_source;

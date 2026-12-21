@@ -486,7 +486,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {{
 /// - `iCommand`: x=state(0 unknown, 1 running, 2 success, 3 failure), y=exit code, z=event time, w=running flag
 /// - `iFocusedPane`: xy=focused pane bottom-left pixel origin, zw=focused pane size
 /// - `iScroll`: x=scroll offset, y=visible lines, z=scrollback lines, w=normalized depth
-pub(crate) fn transpile_glsl_to_wgsl(glsl_source: &str, shader_path: &Path) -> Result<String> {
+pub fn transpile_glsl_to_wgsl(glsl_source: &str, shader_path: &Path) -> Result<String> {
     transpile_impl(
         glsl_source,
         &shader_path.display().to_string(),
@@ -498,7 +498,7 @@ pub(crate) fn transpile_glsl_to_wgsl(glsl_source: &str, shader_path: &Path) -> R
 /// Transpile a Ghostty/Shadertoy-style GLSL shader to WGSL from source string
 ///
 /// Same as `transpile_glsl_to_wgsl` but takes a source string and name instead of a file path.
-pub(crate) fn transpile_glsl_to_wgsl_source(glsl_source: &str, name: &str) -> Result<String> {
+pub fn transpile_glsl_to_wgsl_source(glsl_source: &str, name: &str) -> Result<String> {
     transpile_impl(
         glsl_source,
         name,

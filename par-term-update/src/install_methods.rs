@@ -140,7 +140,8 @@ pub(crate) fn install_macos_bundle(
 }
 
 /// Extract the release archive into `staged_app`, inside the staging directory.
-fn extract_bundle(staged_app: &std::path::Path, zip_data: &[u8]) -> Result<(), String> {
+/// Public so external test drivers can attack the extraction path directly.
+pub fn extract_bundle(staged_app: &std::path::Path, zip_data: &[u8]) -> Result<(), String> {
     use std::io::Cursor;
     use zip::ZipArchive;
 
