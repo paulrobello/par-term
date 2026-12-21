@@ -1,0 +1,6 @@
+# gen-config metamorphic (02:43Z)
+#1 --gen-config: wrote .../.config/par-mux/config.toml rc=0 md5 fe994c81
+#2 --gen-config (no --force): already exists; pass --force to overwrite  rc=1 (file unchanged)
+#3 --gen-config --force: rc=0, identical content (md5 fe994c81)
+--force alone: '--force requires --gen-config (or --stop to confirm a pane-internal stop)' rc=2
+generated file carries: remain-on-exit = false / exit-action = "remove" / exit-empty = true

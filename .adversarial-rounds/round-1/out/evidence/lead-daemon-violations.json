@@ -1,0 +1,1070 @@
+[
+ [
+  "B",
+  0,
+  [
+   "list-windows lines without @id: b'$0 @0 * n0\\n$0 @1 - 0\\n$0 @4 - 0\\n$1 @2 * 1\\n$2 @3 * 1\\n'"
+  ],
+  [
+   "split-window -t %%0 sleep 300",
+   "new-session -s s0 sleep 300",
+   "new-window -t s0 sleep 300",
+   "new-session -s s0 sleep 300",
+   "rename-window -t @0 n0",
+   "new-workspace -n w0",
+   "rename-window -t @0 n0",
+   "new-workspace -n w0",
+   "new-window -t s0 sleep 300"
+  ]
+ ],
+ [
+  "B",
+  1,
+  [
+   "list-windows lines without @id: b'$0 @0 * n1\\n$0 @2 - 0\\n$1 @1 * 1\\n$2 @3 * 1\\n'"
+  ],
+  [
+   "new-session -s s1 sleep 300",
+   "new-workspace -n w1",
+   "rename-window -t @0 n1",
+   "split-window -t %%0 sleep 300",
+   "split-window -t %%0 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "split-window -t %%0 sleep 300",
+   "rename-window -t @0 n1",
+   "new-window -t s1 sleep 300",
+   "rename-window -t @0 n1",
+   "new-workspace -n w1",
+   "set-environment -t $0 K1 v1",
+   "set-environment -t $0 K1 v1",
+   "rename-window -t @0 n1"
+  ]
+ ],
+ [
+  "B",
+  2,
+  [
+   "list-windows lines without @id: b'$0 @0 * 1\\n$1 @1 * 1\\n'"
+  ],
+  [
+   "rename-window -t @0 n2",
+   "resize-pane -t %0 -x 30 -y 10",
+   "save-layout l2",
+   "resize-pane -t %0 -x 30 -y 10",
+   "new-window -t s2 sleep 300",
+   "new-workspace -n w2",
+   "save-layout l2",
+   "set-environment -t $0 K2 v2",
+   "new-window -t s2 sleep 300",
+   "save-layout l2",
+   "save-layout l2",
+   "set-environment -t $0 K2 v2",
+   "new-window -t s2 sleep 300",
+   "set-environment -t $0 K2 v2",
+   "new-window -t s2 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "set-environment -t $0 K2 v2",
+   "new-workspace -n w2"
+  ]
+ ],
+ [
+  "B",
+  3,
+  [
+   "list-windows lines without @id: b'$0 @0 * 1\\n'"
+  ],
+  [
+   "set-environment -t $0 K3 v3",
+   "new-window -t s3 sleep 300",
+   "rename-window -t @0 n3",
+   "split-window -t %%0 sleep 300",
+   "new-workspace -n w3",
+   "set-environment -t $0 K3 v3",
+   "set-environment -t $0 K3 v3",
+   "resize-pane -t %0 -x 30 -y 10"
+  ]
+ ],
+ [
+  "B",
+  4,
+  [
+   "list-windows lines without @id: b'$0 @0 * n4\\n$1 @1 * s4\\n$1 @5 - 0\\n$1 @6 - 0\\n$2 @2 * 1\\n$3 @3 * 1\\n$4 @4 * 1\\n'"
+  ],
+  [
+   "resize-pane -t %0 -x 30 -y 10",
+   "save-layout l4",
+   "new-workspace -n w4",
+   "split-window -t %%0 sleep 300",
+   "split-window -t %%0 sleep 300",
+   "rename-window -t @0 n4",
+   "split-window -t %%0 sleep 300",
+   "new-session -s s4 sleep 300",
+   "save-layout l4",
+   "save-layout l4",
+   "new-session -s s4 sleep 300",
+   "new-workspace -n w4",
+   "new-workspace -n w4",
+   "new-workspace -n w4",
+   "new-window -t s4 sleep 300",
+   "set-environment -t $0 K4 v4",
+   "save-layout l4",
+   "new-window -t s4 sleep 300",
+   "split-window -t %%0 sleep 300"
+  ]
+ ],
+ [
+  "B",
+  5,
+  [
+   "list-windows lines without @id: b'$0 @0 * n5\\n$0 @1 - 0\\n$0 @2 - 0\\n'"
+  ],
+  [
+   "new-session -s s5 sleep 300",
+   "rename-window -t @0 n5",
+   "split-window -t %%0 sleep 300",
+   "save-layout l5",
+   "set-environment -t $0 K5 v5",
+   "set-environment -t $0 K5 v5",
+   "set-environment -t $0 K5 v5",
+   "resize-pane -t %0 -x 30 -y 10",
+   "new-window -t s5 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "split-window -t %%0 sleep 300",
+   "rename-window -t @0 n5",
+   "save-layout l5",
+   "new-session -s s5 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "new-window -t s5 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "split-window -t %%0 sleep 300",
+   "rename-window -t @0 n5"
+  ]
+ ],
+ [
+  "B",
+  6,
+  [
+   "list-windows lines without @id: b'$0 @0 * n6\\n$1 @1 * s6\\n$1 @2 - 0\\n'"
+  ],
+  [
+   "save-layout l6",
+   "rename-window -t @0 n6",
+   "new-workspace -n w6",
+   "rename-window -t @0 n6",
+   "set-environment -t $0 K6 v6",
+   "new-session -s s6 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "rename-window -t @0 n6",
+   "save-layout l6",
+   "save-layout l6",
+   "save-layout l6",
+   "new-window -t s6 sleep 300",
+   "rename-window -t @0 n6",
+   "set-environment -t $0 K6 v6",
+   "new-session -s s6 sleep 300",
+   "save-layout l6"
+  ]
+ ],
+ [
+  "B",
+  8,
+  [
+   "list-windows lines without @id: b'$0 @0 * 1\\n'"
+  ],
+  [
+   "save-layout l8",
+   "new-workspace -n w8",
+   "new-window -t s8 sleep 300",
+   "split-window -t %%0 sleep 300"
+  ]
+ ],
+ [
+  "B",
+  11,
+  [
+   "list-windows lines without @id: b'$0 @0 * n11\\n$1 @1 * 1\\n$2 @2 * s11\\n$2 @4 - 0\\n$3 @3 * 1\\n'"
+  ],
+  [
+   "new-workspace -n w11",
+   "rename-window -t @0 n11",
+   "rename-window -t @0 n11",
+   "rename-window -t @0 n11",
+   "rename-window -t @0 n11",
+   "save-layout l11",
+   "new-workspace -n w11",
+   "new-session -s s11 sleep 300",
+   "save-layout l11",
+   "new-workspace -n w11",
+   "split-window -t %%0 sleep 300",
+   "new-session -s s11 sleep 300",
+   "split-window -t %%0 sleep 300",
+   "split-window -t %%0 sleep 300",
+   "set-environment -t $0 K11 v11",
+   "new-window -t s11 sleep 300",
+   "save-layout l11"
+  ]
+ ],
+ [
+  "B",
+  12,
+  [
+   "list-windows lines without @id: b'$0 @0 * n12\\n$0 @1 - 0\\n$0 @2 - 0\\n'"
+  ],
+  [
+   "set-environment -t $0 K12 v12",
+   "new-window -t s12 sleep 300",
+   "new-session -s s12 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "new-window -t s12 sleep 300",
+   "new-session -s s12 sleep 300",
+   "new-window -t s12 sleep 300",
+   "rename-window -t @0 n12",
+   "set-environment -t $0 K12 v12",
+   "set-environment -t $0 K12 v12",
+   "rename-window -t @0 n12"
+  ]
+ ],
+ [
+  "B",
+  13,
+  [
+   "list-windows lines without @id: b'$0 @0 * n13\\n$1 @1 * 1\\n$2 @2 * 1\\n$3 @3 * 1\\n'"
+  ],
+  [
+   "resize-pane -t %0 -x 30 -y 10",
+   "rename-window -t @0 n13",
+   "split-window -t %%0 sleep 300",
+   "new-workspace -n w13",
+   "new-window -t s13 sleep 300",
+   "new-workspace -n w13",
+   "resize-pane -t %0 -x 30 -y 10",
+   "split-window -t %%0 sleep 300",
+   "save-layout l13",
+   "split-window -t %%0 sleep 300",
+   "rename-window -t @0 n13",
+   "new-window -t s13 sleep 300",
+   "set-environment -t $0 K13 v13",
+   "rename-window -t @0 n13",
+   "new-workspace -n w13",
+   "new-workspace -n w13",
+   "rename-window -t @0 n13"
+  ]
+ ],
+ [
+  "B",
+  14,
+  [
+   "list-windows lines without @id: b'$0 @0 * s14\\n'"
+  ],
+  [
+   "save-layout l14",
+   "set-environment -t $0 K14 v14",
+   "new-session -s s14 sleep 300"
+  ]
+ ],
+ [
+  "B",
+  15,
+  [
+   "list-windows lines without @id: b'$0 @0 * s15\\n'"
+  ],
+  [
+   "resize-pane -t %0 -x 30 -y 10",
+   "new-window -t s15 sleep 300",
+   "rename-window -t @0 n15",
+   "new-window -t s15 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "split-window -t %%0 sleep 300",
+   "split-window -t %%0 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "set-environment -t $0 K15 v15",
+   "new-window -t s15 sleep 300",
+   "split-window -t %%0 sleep 300",
+   "new-window -t s15 sleep 300",
+   "new-session -s s15 sleep 300"
+  ]
+ ],
+ [
+  "B",
+  16,
+  [
+   "list-windows lines without @id: b'$0 @0 * n16\\n$1 @1 * s16\\n'"
+  ],
+  [
+   "new-window -t s16 sleep 300",
+   "rename-window -t @0 n16",
+   "new-window -t s16 sleep 300",
+   "save-layout l16",
+   "new-workspace -n w16",
+   "resize-pane -t %0 -x 30 -y 10",
+   "new-session -s s16 sleep 300",
+   "rename-window -t @0 n16",
+   "split-window -t %%0 sleep 300",
+   "split-window -t %%0 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "rename-window -t @0 n16",
+   "split-window -t %%0 sleep 300",
+   "new-session -s s16 sleep 300",
+   "new-session -s s16 sleep 300",
+   "rename-window -t @0 n16",
+   "rename-window -t @0 n16"
+  ]
+ ],
+ [
+  "B",
+  17,
+  [
+   "list-windows lines without @id: b'$0 @0 * 1\\n$1 @1 * 1\\n'"
+  ],
+  [
+   "new-workspace -n w17",
+   "new-workspace -n w17"
+  ]
+ ],
+ [
+  "B",
+  18,
+  [
+   "list-windows lines without @id: b'$0 @0 * s18\\n'"
+  ],
+  [
+   "rename-window -t @0 n18",
+   "save-layout l18",
+   "split-window -t %%0 sleep 300",
+   "save-layout l18",
+   "split-window -t %%0 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "new-session -s s18 sleep 300"
+  ]
+ ],
+ [
+  "B",
+  19,
+  [
+   "list-windows lines without @id: b'$0 @0 * n19\\n$1 @1 * s19\\n$1 @2 - 0\\n$2 @3 * 1\\n$3 @4 * 1\\n'"
+  ],
+  [
+   "resize-pane -t %0 -x 30 -y 10",
+   "resize-pane -t %0 -x 30 -y 10",
+   "split-window -t %%0 sleep 300",
+   "set-environment -t $0 K19 v19",
+   "save-layout l19",
+   "save-layout l19",
+   "resize-pane -t %0 -x 30 -y 10",
+   "split-window -t %%0 sleep 300",
+   "new-workspace -n w19",
+   "resize-pane -t %0 -x 30 -y 10",
+   "rename-window -t @0 n19",
+   "new-session -s s19 sleep 300",
+   "new-window -t s19 sleep 300",
+   "new-session -s s19 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10",
+   "rename-window -t @0 n19",
+   "split-window -t %%0 sleep 300",
+   "new-workspace -n w19",
+   "set-environment -t $0 K19 v19",
+   "split-window -t %%0 sleep 300",
+   "new-workspace -n w19",
+   "split-window -t %%0 sleep 300",
+   "new-session -s s19 sleep 300"
+  ]
+ ],
+ [
+  "B",
+  20,
+  [
+   "list-windows lines without @id: b'$0 @0 * n20\\n$0 @2 - 0\\n$0 @3 - 0\\n$0 @4 - 0\\n$0 @5 - 0\\n$1 @1 * 1\\n'"
+  ],
+  [
+   "rename-window -t @0 n20",
+   "new-session -s s20 sleep 300",
+   "save-layout l20",
+   "new-workspace -n w20",
+   "new-session -s s20 sleep 300",
+   "rename-window -t @0 n20",
+   "new-session -s s20 sleep 300",
+   "new-window -t s20 sleep 300",
+   "new-window -t s20 sleep 300",
+   "new-window -t s20 sleep 300",
+   "set-environment -t $0 K20 v20",
+   "new-window -t s20 sleep 300"
+  ]
+ ],
+ [
+  "B",
+  21,
+  [
+   "list-windows lines without @id: b'$0 @0 * n21\\n'"
+  ],
+  [
+   "rename-window -t @0 n21",
+   "set-environment -t $0 K21 v21",
+   "new-workspace -n w21",
+   "resize-pane -t %0 -x 30 -y 10",
+   "rename-window -t @0 n21",
+   "split-window -t %%0 sleep 300",
+   "resize-pane -t %0 -x 30 -y 10"
+  ]
+ ],
+ [
+  "C",
+  0,
+  [
+   "list-windows lines without @id: b'$0 @0 * main\\n$0 @1 - stop0\\n'"
+  ],
+  []
+ ],
+ [
+  "C",
+  1,
+  [
+   "list-windows lines without @id: b'$0 @0 * main\\n$0 @1 - stop1\\n'"
+  ],
+  []
+ ],
+ [
+  "C",
+  2,
+  [
+   "list-windows lines without @id: b'$0 @0 * main\\n$0 @1 - stop2\\n'"
+  ],
+  []
+ ],
+ [
+  "C",
+  3,
+  [
+   "list-windows lines without @id: b'$0 @0 * main\\n$0 @1 - stop3\\n'"
+  ],
+  []
+ ],
+ [
+  "C",
+  4,
+  [
+   "list-windows lines without @id: b'$0 @0 * main\\n$0 @1 - stop4\\n'"
+  ],
+  []
+ ],
+ [
+  "C",
+  5,
+  [
+   "list-windows lines without @id: b'$0 @0 * main\\n$0 @1 - stop5\\n'"
+  ],
+  []
+ ],
+ [
+  "C",
+  6,
+  [
+   "list-windows lines without @id: b'$0 @0 * main\\n$0 @1 - stop6\\n'"
+  ],
+  []
+ ],
+ [
+  "C",
+  7,
+  [
+   "list-windows lines without @id: b'$0 @0 * main\\n$0 @1 - stop7\\n'"
+  ],
+  []
+ ],
+ [
+  "G",
+  0,
+  "events head went backwards across restart",
+  3,
+  0
+ ],
+ [
+  "G",
+  1,
+  "events head went backwards across restart",
+  1,
+  0
+ ],
+ [
+  "G",
+  2,
+  "events head went backwards across restart",
+  1,
+  0
+ ],
+ [
+  "H",
+  "set-option @V@ V",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ V",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ V",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ V",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ V",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ V",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ V",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ V",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ on",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ on",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ on",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ on",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ on",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ on",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ on",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option @V@ on",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option remain-on-exit @V@",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option remain-on-exit @V@",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option remain-on-exit @V@",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option remain-on-exit @V@",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option remain-on-exit @V@",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option remain-on-exit @V@",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option remain-on-exit @V@",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-option remain-on-exit @V@",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "new-workspace -n @V@",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n$1 @1 * 1\\\\n'\"]"
+ ],
+ [
+  "H",
+  "new-workspace -n @V@",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n$1 @1 * 1\\\\n'\"]"
+ ],
+ [
+  "H",
+  "new-workspace -n @V@",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n$1 @1 * 1\\\\n'\"]"
+ ],
+ [
+  "H",
+  "new-workspace -n @V@",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n$1 @1 * 1\\\\n'\"]"
+ ],
+ [
+  "H",
+  "new-workspace -n @V@",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n$1 @1 * 1\\\\n'\"]"
+ ],
+ [
+  "H",
+  "new-workspace -n @V@",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n$1 @1 * 1\\\\n'\"]"
+ ],
+ [
+  "H",
+  "new-workspace -n @V@",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "new-workspace -n @V@",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n$1 @1 * 1\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-workspace -t +0 @V@",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-workspace -t +0 @V@",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-workspace -t +0 @V@",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-workspace -t +0 @V@",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-workspace -t +0 @V@",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-workspace -t +0 @V@",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-workspace -t +0 @V@",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-workspace -t +0 @V@",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-session -t $0 @V@",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-session -t $0 @V@",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-session -t $0 @V@",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-session -t $0 @V@",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-session -t $0 @V@",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-session -t $0 @V@",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-session -t $0 @V@",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-session -t $0 @V@",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-window -t @0 @V@",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-window -t @0 @V@",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-window -t @0 @V@",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * 0\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-window -t @0 @V@",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * -1\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-window -t @0 @V@",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * 1.5\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-window -t @0 @V@",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * 1e999\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-window -t @0 @V@",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * a b\\\\n'\"]"
+ ],
+ [
+  "H",
+  "rename-window -t @0 @V@",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "save-layout @V@",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "save-layout @V@",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "save-layout @V@",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "save-layout @V@",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "save-layout @V@",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "save-layout @V@",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "save-layout @V@",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "save-layout @V@",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-exit-action -t +0 @V@",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-exit-action -t +0 @V@",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-exit-action -t +0 @V@",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-exit-action -t +0 @V@",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-exit-action -t +0 @V@",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-exit-action -t +0 @V@",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-exit-action -t +0 @V@",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "set-exit-action -t +0 @V@",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "select-layout -t @0 @V@",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "select-layout -t @0 @V@",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "select-layout -t @0 @V@",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "select-layout -t @0 @V@",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "select-layout -t @0 @V@",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "select-layout -t @0 @V@",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "select-layout -t @0 @V@",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "select-layout -t @0 @V@",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "upload-begin @V@ 10",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "upload-begin @V@ 10",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "upload-begin @V@ 10",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "upload-begin @V@ 10",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "upload-begin @V@ 10",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "upload-begin @V@ 10",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "upload-begin @V@ 10",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "upload-begin @V@ 10",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "show-notification @V@",
+  "b''",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "show-notification @V@",
+  "b' '",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "show-notification @V@",
+  "b'0'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "show-notification @V@",
+  "b'-1'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "show-notification @V@",
+  "b'1.5'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "show-notification @V@",
+  "b'1e999'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "show-notification @V@",
+  "b'a b'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ],
+ [
+  "H",
+  "show-notification @V@",
+  "b'x\\x01y'",
+  "tree invalid after restart: [\"list-windows lines without @id: b'$0 @0 * main\\\\n'\"]"
+ ]
+]

@@ -1,0 +1,3 @@
+  Evil Claude (claude.com) [evil] cmd=true installed=true
+stderr bytes: 0; exit=0
+DEFECT: built-in override without the documented warning; broken TOML dropped without a message

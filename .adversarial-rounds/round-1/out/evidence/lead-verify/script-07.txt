@@ -1,0 +1,8 @@
+four_true      load: RESULT ok=true op=font-load loaded | shape(abc): FONT-SHAPE glyphs=0 total_advance=0 RESULT ok=true op=font-shape glyphs=0 
+four_otto      load: RESULT ok=true op=font-load loaded | shape(abc): FONT-SHAPE glyphs=0 total_advance=0 RESULT ok=true op=font-shape glyphs=0 
+four_00010000  load: RESULT ok=true op=font-load loaded | shape(abc): FONT-SHAPE glyphs=0 total_advance=0 RESULT ok=true op=font-shape glyphs=0 
+four_xxxx      load: RESULT ok=false op=font-load error=FontData-returned-None | shape(abc): RESULT ok=false op=font-shape error=FontData-returned-None 
+trunc4         load: RESULT ok=true op=font-load loaded | shape(abc): FONT-SHAPE glyphs=0 total_advance=0 RESULT ok=true op=font-shape glyphs=0 
+trunc4640 (first 4640 bytes of DejaVuSansMono): FONT-SHAPE glyphs=3 total_advance=1500 RESULT ok=true op=font-shape glyphs=3 
+full DejaVuSansMono: FONT-SHAPE glyphs=3 total_advance=3699 RESULT ok=true op=font-shape glyphs=3 
+DEFECT REPRODUCED: 4-byte garbage accepted as a font

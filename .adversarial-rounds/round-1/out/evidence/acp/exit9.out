@@ -1,0 +1,29 @@
+ACP harness
+agent: Mut exit9 (mut.exit9)
+cwd: /tmp/mux-test/acp
+par-term mcp-server bin: /tmp/mux-test/acp/bin/par-term
+auto_approve: true
+apply_config_updates: false
+auto_recover: true
+
+== sending prompt ==
+go
+
+[status] Connecting
+[status] Connected
+[prompt-rpc] failed: Prompt failed: RPC error -32003: Agent process exited
+[chat:agent]
+about to die
+
+
+== idle ==
+No events for 8.0s (idle timeout 8.0s).
+[chat:agent]
+about to die
+
+
+== summary ==
+prompts sent: 1
+auto_recovery_attempts: 0
+saw_failed_tool: false
+saw_config_update: false

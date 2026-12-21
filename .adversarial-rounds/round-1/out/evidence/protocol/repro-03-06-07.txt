@@ -1,0 +1,21 @@
+=== repro 03
+$ report-state -t %0 -a claude -s unknown
+exit=1 : par-mux: report-state: invalid state: unknown (working, blocked, question, done, or idle)
+$ hook: pane.report_agent state=unknown
+reply: {"id":11,"result":"ok"} 
+$ list-agents after the hook report:
+(exit=0)
+REPRODUCED: same daemon refuses 'unknown' on report-state and accepts it on the hook path
+exit=0
+=== repro 06
+$ upload-begin ../../../../../../tmp/mux-test/protocol-repro-06/esc 5
+id=1
+$ upload-commit -t %0 1
+commit -> /tmp/mux-test/protocol-repro-06/tmp/par-mux-1000/par-mux-uploads/upload-000001-esc
+$ upload-begin "" 5 -> upload filename must be a UTF-8 bare file name
+/tmp/mux-test/protocol-repro-06/tmp/par-mux-1000/par-mux-uploads/upload-000001-esc
+NOT REPRODUCED
+exit=1
+=== repro 07
+no free slot
+exit=1

@@ -1,0 +1,6 @@
+SIGSTOPped daemon, --cmd list-windows: exit=2 after 10003 ms : par-mux: command prelude failed: no reply block within 9999ms; command not sent
+SIGSTOPped daemon, --stop: exit=1 after 30249 ms : Error: the daemon on /tmp/mux-slots/2/daemon.sock did not exit within 30s (no reply to kill-server)
+REPRODUCED: --stop blocked for the stop budget while --cmd failed at ~10 s
+exit=0
+1
+3

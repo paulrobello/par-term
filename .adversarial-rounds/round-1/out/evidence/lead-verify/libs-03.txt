@@ -1,0 +1,8 @@
+== oracle (ssh -G, if present):
+user agent hostname prod.internal port 22 
+user deploy hostname example.invalid port 2222 
+== target:
+RESULT ok=true op=ssh-config hosts=1
+exit=0
+The driver prints only the entry count (hosts=1). By source (ref/src-ssh/config_parser.rs:66-104 has no "match" arm), that single entry carries HostName example.invalid / User deploy / Port 2222 from the Match block.
+REPRODUCED (count); field leak pinned by source + ssh -G oracle

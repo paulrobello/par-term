@@ -1,0 +1,49 @@
+id	exit	seconds	last-line
+acp-01	0	15	DEFECT: harness still alive at the 15 s outer cut (5x --timeout-seconds 3, 15x --idle-timeout-seconds 1); neither timeout bounded the silent
+acp-02	0	2	DEFECT: prompt RPC failed yet exit code is 0
+acp-03	0	1	DEFECT: protocolVersion 999 accepted silently
+acp-04	0	1	DEFECT: 2 stdout line(s) carry raw ESC (OSC 52 clipboard / OSC 0 title / SGR) from agent text
+acp-05	0	1	DEFECT: unusable --par-term-bin accepted silently, exit 0
+acp-06	0	0	DEFECT: wrong-typed values (string for bool, font_size -1) reported as applied
+acp-07	0	0	DEFECT: built-in override without the documented warning; broken TOML dropped without a message
+acp-08	0	1	DEFECT: pre-existing transcript silently truncated
+acp-09	0	16	DEFECT: stale screenshot request file left behind after timeout
+acp-10	0	0	DEFECT: ids not echoed faithfully (1e+23, -0.0)
+lead-01	0	5	DEFECT: daemon is alive but refuses every control client (version/list-windows/--stop all failed)
+lead-02	0	0	REPRODUCED: socket placed at /tmp/mux-test/lead/trav.sock via 'sub/../../trav' (library path only)
+libs-01	0	0	REPRODUCED: 3-field/bare layout-change yield no event
+libs-02	0	0	REPRODUCED: stack overflow abort at depth 200000 (direct and wire path)
+libs-03	0	0	REPRODUCED (count); field leak pinned by source + ssh -G oracle
+libs-04	0	0	REPRODUCED: both aliases (a=b, c=d, e) dropped
+libs-05	0	0	REPRODUCED: *.example.com and !bad.com returned as hosts
+libs-06	0	0	REPRODUCED: placeholder checksum and trailing garbage accepted
+libs-07	0	0	REPRODUCED: non-finite font_size accepted
+libs-08	0	0	REPRODUCED: binding loaded then silently dropped
+libs-IMP-01	0	0	REPRODUCED: F13+ unsupported
+lifecycle-01	0	2	exit=0
+lifecycle-02	0	4	exit=0
+lifecycle-03	0	1	exit=0
+protocol-01	0	0	REPRODUCED: --stop with no daemon exits 0 after printing an error
+protocol-02	0	1	REPRODUCED: dangling -t accepted by list-* and refused by others
+protocol-03	0	0	REPRODUCED: same daemon refuses 'unknown' on report-state and accepts it on the hook path
+protocol-04	1	1	NOT REPRODUCED
+protocol-05	0	41	REPRODUCED: --stop blocked for the stop budget while --cmd failed at ~10 s
+protocol-06	0	0	REPRODUCED: path-laden names staged, silently renamed at commit; only the empty name is refused
+protocol-07	0	2	REPRODUCED: --restart with no daemon spawned one (argv carries --restart)
+script-01	0	0	DEFECT REPRODUCED: transpiler aborted with stack overflow (exit 134)
+script-02	0	1	DEFECT REPRODUCED: output grows quadratically with nesting depth
+script-03	0	0	DEFECT REPRODUCED: valid entry-point parameter name rejected with misleading error
+script-04	0	0	DEFECT REPRODUCED: internal post-processing error exposed to the user
+script-05	0	0	DEFECT REPRODUCED
+script-06	0	0	exit=1 bytes=1000104
+script-07	0	0	DEFECT REPRODUCED: 4-byte garbage accepted as a font
+script-08	0	0	DEFECT REPRODUCED: raw escape bytes in preview output
+script-09	0	3	DEFECT REPRODUCED: hook failures produced no log line
+script-10	0	2	hook-ran absent although plugin list shows it installed: daemon read /tmp/mux-slots/1/state/par-mux/plugins, CLI wrote /tmp/mux-test/script/
+update-01	0	0	DEFECT: archive modes 0o777/0o666 installed verbatim (umask ignored)
+update-02	0	0	DEFECT: raw ESC ]0;pwn BEL from the zip entry name appears in the error output
+update-03	0	0	DEFECT: Ok("extracted") with 0 files; legit entries silently dropped
+update-04	0	1	DEFECT: 200 MiB written from a 200 KB archive, no cap, no warning
+update-05	0	0	DEFECT: runtime network failure is indistinguishable from a usage error (exit 2); message says 'download' for a --check
+update-06	0	0	DEFECT: network attempted; offline cargo install never sees the 'cargo install par-term' hint
+update-07	0	0	DEFECT: a path outside the manifest dir was hashed and reported Unchanged

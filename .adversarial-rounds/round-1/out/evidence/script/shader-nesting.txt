@@ -1,0 +1,41 @@
+# shader growth curve (wgsl-bytes vs nesting depth), 2026-12-20 19:10 PST
+nest_if_10       RESULT ok=true op=shader-transpile wgsl-bytes=17536 
+
+nest_if_50       RESULT ok=true op=shader-transpile wgsl-bytes=77576 
+
+nest_if_100      RESULT ok=true op=shader-transpile wgsl-bytes=260626 
+
+nest_if_200      RESULT ok=true op=shader-transpile wgsl-bytes=986726 
+
+nest_if_400      RESULT ok=true op=shader-transpile wgsl-bytes=3878926 
+
+nest_if_800      RESULT ok=true op=shader-transpile wgsl-bytes=15423326 
+
+nest_if_1500     RESULT ok=true op=shader-transpile wgsl-bytes=54106026 
+
+nest_if_2300      thread 'main' (69291) has overflowed its stack fatal runtime error: stack overflow, aborting WRAP exit=-6 rss_kb=14960 elapsed_ms=7 
+nest_while_500   
+nest_while_1000  
+nest_while_2000  RESULT ok=true op=shader-transpile wgsl-bytes=112142526 
+WRAP exit=0 rss_kb=565344 elapsed_ms=552 
+flat_if_2000     RESULT ok=true op=shader-transpile wgsl-bytes=152542 
+WRAP exit=0 rss_kb=10336 elapsed_ms=11 
+nest_block_2000  RESULT ok=true op=shader-transpile wgsl-bytes=16046526 
+WRAP exit=0 rss_kb=89696 elapsed_ms=90 
+# paren threshold
+nest_paren_4600  RESULT ok=true op=shader-transpile wgsl-bytes=14526 
+
+nest_paren_4800   thread 'main' (69211) has overflowed its stack fatal runtime error: stack overf
+
+# verbatim transcript of the earlier scratch runs (files since overwritten by later repro runs):
+nest_if_10   exit=0 wgsl-bytes=17536        nest_if_50   exit=0 wgsl-bytes=77576
+nest_if_100  exit=0 wgsl-bytes=260626       nest_if_200  exit=0 wgsl-bytes=986726
+nest_if_400  exit=0 25ms wgsl-bytes=3878926 nest_if_800  exit=0 83ms wgsl-bytes=15423326
+nest_if_1500 exit=0 419ms wgsl-bytes=54106026
+nest_if_2000 WRAP exit=0 rss_kb=486528 elapsed_ms=572 wgsl-bytes=96136526
+nest_if_2200 WRAP exit=0 rss_kb=585856 elapsed_ms=604 wgsl-bytes=116308726
+nest_if_2500 WRAP exit=-6 rss_kb=14992 elapsed_ms=8   thread 'main' has overflowed its stack / fatal runtime error: stack overflow, aborting
+nest_while_500  rss_kb=43648  wgsl-bytes=7046526    nest_while_1000 rss_kb=149120 wgsl-bytes=28078526
+nest_while_2000 rss_kb=565376 wgsl-bytes=112142526 (616 ms)
+flat_if_2000 rss_kb=10336 wgsl-bytes=152542 | nest_block_2000 rss_kb=89698 wgsl-bytes=16046526
+threeparam exit=1 SemanticError("Unknown function 'mainImage'")

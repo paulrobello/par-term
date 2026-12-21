@@ -1,0 +1,9 @@
+# signals battery (corrected run 02:38Z, real par-mux pid, one fresh daemon per signal)
+=== SIGHUP   daemon still alive after 3s (ignored); state not rewritten; socket present
+=== SIGINT   daemon still alive after 3s (ignored)
+=== SIGTERM  daemon exited rc=0 ; state file rewritten ; socket removed ; pane child gone
+=== SIGQUIT  daemon still alive after 3s (ignored)
+=== SIGUSR1  daemon still alive after 3s (ignored)
+=== SIGUSR2  daemon still alive after 3s (ignored)
+=== SIGPIPE  daemon still alive after 3s (ignored)
+# kill -9 of the real daemon pid (02:43Z): rc=137; pane children 'sleep 605'/'sleep 606' gone within 0.2 s (PTY hangup); socket file left behind; next start on the same path handled it

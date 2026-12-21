@@ -1,0 +1,24 @@
+
+Lead-run coverage (unattended passes `out/lead_daemon_tests.py` + manual checks; logs in `out/evidence/lead-daemon-tests*.log`, `lead-daemon-violations*.json`, `lead-leak-counts.json`, `lead-rss-oneshot.txt`, `lead-verify/`). One daemon at a time, scrubbed env, every step bounded.
+
+| Tested | Result | Note |
+|---|---|---|
+| Raw wire: all 76 control commands × 13 wire values (empty line, spaces, NUL, invalid UTF-8, split multibyte, BOM, 1 MiB line, 64×DEL, `a b`, quoted, em-dash, flag emoji) + no trailing newline + one 16 MiB line (`out/sweep-daemon.tsv`, 1,065 rows) | held | every line answered with `%begin…%end` or a styled `%error`; control bytes are escaped in errors (`unexpected argument "\u{7f}"`, `"\0"`, `"\u{3}"`); a 1 MiB line gets `%error` and the connection is then closed (line budget), the 16 MiB line is cut mid-send (BrokenPipe); a command without a trailing newline is never executed (line protocol, expected) |
+| Library client (`adv-driver mux <socket> <cmd> <value>`) × 76 commands × 24 values (1,672 rows) | held | exit codes only 0/1/2; no odd exits |
+| Named daemon starts, CLI `par-mux --no-attach NAME` × 6 hostile names | held | `''`, `..`, `a b`, `x/../../esc` → exit 2 `invalid daemon name … use letters, digits, . _ - or pass --socket for a path`; `/` → exit 1 `/ exists and is not a socket; refusing to remove it`; 4 KB name → exit 1 socket path too long |
+| Named daemon starts, library `adv-driver mux-spawn NAME …` × same names | **defect lead-02** | every name accepted and a daemon started; `sub/../../trav` put the socket outside `$XDG_RUNTIME_DIR` and created an intermediate directory |
+| T1 crash-consistency loop: 22 iterations, 3–8 random tree ops then `kill -9` of the real daemon PID at 0–2 s, restart on the same state dir | held (pass 2) | 22/22 restarts, `list-sessions`/`list-windows -a`/per-window `list-panes` all answer, ids unique, `daemon.state.json` parses; no orphaned pane children. Pass 1 validated sessions/windows only (lead parser bug) |
+| SIGSTOP mid-save: `--stop` issued, daemon SIGSTOPped after 0–250 ms for 1 s, SIGCONT (8 iterations) | held | 8/8: client prints `stopped the daemon`, daemon exits, restart restores both windows incl. the rename made just before the stop |
+| Events ring across restart (3 restarts) | observation | the ring resets on restart (`head` 3 → 0, no events replayed); MUX.md only promises replay within one daemon's lifetime, so not filed |
+| fd / thread / RSS counts: 40 splits, 60 kills, 60 observe connect/close, 20 session create/kill | held | fds 10 → 139 (open panes) → 127 and stay flat; threads 7 → 93 → 85 flat; RSS 8.7 → 15.7 MB (no growth across the churn phases) |
+| 30 MB pane flood (`head -c 30000000 /dev/zero | tr`, 8 s) | held | RSS peak 45.4 MB, daemon still answers `version` in <1 s |
+| Per-command leak: 4 × 3,000 commands on a persistent connection; 6,500 one-shot connections (raw) + 1,500 CLI clients | held | persistent: ≤0.1 kB/command; one-shot: RSS rises to ~16 MB by the 500th connection then stays flat through 6,500 and drops after a state change (allocator retention, not a leak) |
+| RLIMIT_NOFILE=64 (soft+hard), 70 splits | **defect lead-01** | 15 splits ok, then clean `pty error: … dup of fd 63 failed`; afterwards every control client is refused (exit 2) including `--stop` |
+| RLIMIT_NPROC=128 (soft+hard), 70 splits | **defect lead-01** (same symptom) | 22 splits ok, then `failed to start pty-input-writer: Resource temporarily unavailable`, then the same control lockout |
+| RLIMIT_AS=512M, 70 splits | held | all 70 succeed, daemon keeps serving |
+| Restart after each of 96 accepted hostile mutations (set-option, new-workspace, rename-*, save-layout, set-exit-action, select-layout, upload-begin, show-notification × 8 values): `--stop` then restart | held | 96/96 restarts; the "violations" recorded for this section in `lead-daemon-violations.json` are the pass-1 parser false positives, not daemon defects |
+| Model-based invariant fuzz, 3 persistent clients, 2,186 ops, ~100 s | weak pass | no unbalanced/malformed reply, no daemon death; the lead's model did not track ids, so id-reuse/monotonicity was NOT really asserted (see METHOD.md) |
+| Sweep daemon death (daemon vanished after ~1,337 sequential CLI commands in the Phase 0.5 run) | **unreproduced** | 6 replays (5 sequential, 2 parallel with watchdog + log capture) all survived 6,570 commands; no daemon log from the failing run; not filed as a finding |
+| Lead verification of sub-agent findings | done | all 6 High + all 13 Medium repro scripts re-run by the lead: 21/21 exit 0 (`out/evidence/lead-verify/summary.tsv`) |
+
+Not reached by the lead: notification queue/drain semantics; `observe`/`control` streaming clients against a dead pane; two daemons on one state dir; read-only state dir at stop time; `.lock` holder; geometry storms; worktree commands; a corrected invariant fuzz.

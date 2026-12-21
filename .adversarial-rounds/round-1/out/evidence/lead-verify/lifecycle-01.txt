@@ -1,0 +1,12 @@
+== show-options on a fresh daemon (daemon defaults):
+exit-empty=off
+remain-on-exit=off
+$0
+@1
+== list-windows -a one second after the pane's process exited:
+$0 @0 * t
+== list-panes -a:
+%0
+OBSERVED: exited pane removed outright (window exitwin gone); remain-on-exit=off by default
+DOC: ref/MUX.md:138 'Exited panes are held, not closed.' ... 'A daemon running with pane auto-remove (remain-on-exit = false) never holds panes'
+exit=0

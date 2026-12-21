@@ -1,0 +1,5 @@
+[status] Connecting
+[status] Connected
+[prompt-rpc] completed
+stderr bytes: 0; harness exit=0 (agent answered protocolVersion 999)
+DEFECT: protocolVersion 999 accepted silently

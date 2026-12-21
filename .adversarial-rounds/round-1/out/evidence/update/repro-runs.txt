@@ -1,0 +1,56 @@
+### run update-01.sh
+driver exit=0 out=RESULT ok=true op=update-extract extracted|
+modes: 777 rwxall;666 worldw;600 zero;755 setuid;777 link; (umask 022)
+DEFECT: archive modes 0o777/0o666 installed verbatim (umask ignored)
+script exit=0
+### run update-02.sh
+driver exit=0
+output (escaped): 
+OK: no control bytes in error
+script exit=1
+### run update-03.sh
+driver exit=0 out=RESULT ok=true op=update-extract extracted| files_extracted=0
+DEFECT: Ok("extracted") with 0 files; legit entries silently dropped
+script exit=0
+### run update-04.sh
+zip bytes: 203982
+driver exit=0 74ms out=RESULT ok=true op=update-extract extracted| extracted_bytes=209715200
+DEFECT: 200 MiB written from a 200 KB archive, no cap, no warning
+script exit=0
+### run update-05.sh
+exit=2 out=curl: (6) Could not resolve host: api.github.com|par-mux: release download failed: exit status: 6|
+usage-error exit for comparison: error: invalid value 'bogus' for '--channel <CHANNEL>'
+  [possible values: stable, preview]
+
+For more information, try '--help'.
+2
+DEFECT: runtime network failure is indistinguishable from a usage error (exit 2); message says 'download' for a --check
+script exit=0
+### run update-06.sh
+exit=2 out=curl: (6) Could not resolve host: api.github.com|par-mux: release download failed: exit status: 6|
+DEFECT: network attempted; offline cargo install never sees the 'cargo install par-term' hint
+script exit=0
+### run update-07.sh
+driver exit=0 out=UPDATE-STATUS rel=../../canary.txt status=Unchanged|RESULT ok=true op=update-status status-informational|
+DEFECT: a path outside the manifest dir was hashed and reported Unchanged
+script exit=0
+driver exit=1
+output tail (escaped):  R E S U L T o k = f a l s e  o p = u p d a t e - e x t r a c t e r r o r = F a i l e d t o o p e n z i p : i n v a l i d Z i p a r c h i v e : I n v a l i d C e n t r a l D i r e c t o r y h e a d e r
+OK: no control bytes in error
+run1 exit=1
+driver exit=1
+output tail (escaped):  R E S U L T o k = f a l s e  o p = u p d a t e - e x t r a c t e r r o r = F a i l e d t o o p e n z i p : i n v a l i d Z i p a r c h i v e : I n v a l i d C e n t r a l D i r e c t o r y h e a d e r
+OK: no control bytes in error
+run2 exit=1
+output tail (escaped):  k k k k k k k k k k k k k k k k* k k k k k k : F i l e n a m e t o o l o n g ( o s e r r o r 3 6 )
+DEFECT: raw ESC ]0;pwn BEL from the zip entry name appears in the error output
+run1 exit=0
+output tail (escaped):  k k k k k k k k k k k k k k k k* k k k k k k : F i l e n a m e t o o l o n g ( o s e r r o r 3 6 )
+DEFECT: raw ESC ]0;pwn BEL from the zip entry name appears in the error output
+run2 exit=0
+### rerun update-01: exit=0
+### rerun update-03: exit=0
+### rerun update-04: exit=0
+### rerun update-05: exit=0
+### rerun update-06: exit=0
+### rerun update-07: exit=0

@@ -1,0 +1,12 @@
+# state-file fault battery (02:39Z, corrected run). Daemon: alive, clean WARN, quarantined, list-sessions rc=0 for every case
+truncated    : WARN state ... was unreadable (state encoding failed: EOF while parsing a string at line 1 column 200); quarantined as ...quarantine-<ms>
+corrupt-json : WARN ... (state encoding failed: key must be a string at line 1 column 2); quarantined
+empty-file   : WARN ... (state encoding failed: EOF while parsing a value at line 1 column 0); quarantined
+directory    : WARN ... (state file I/O failed: Is a directory (os error 21)); quarantined
+chmod000     : WARN ... (state file I/O failed: Permission denied (os error 13)); quarantined
+invalid-utf8 : WARN ... (state encoding failed: invalid unicode code point at line 1 column 103); quarantined
+huge-id      : WARN ... (state encoding failed: invalid value: integer `18446744073709551615`, expected u32); quarantined
+neg-id       : WARN ... (state encoding failed: invalid value: integer `-5`, expected u32); quarantined
+newline+ESC name: restored; list-sessions prints '+0: main: $0: ab[31mRED' (control bytes stripped, no raw ESC/newline on the reply)
+bad-cwd      : restored; pane spawned (log: PTY_SPAWN ... sleep 601) despite saved cwd /nonexistent/dir/xyz
+lastgood fallback (02:41Z): corrupt state + valid .lastgood -> WARN quarantined; INFO restoring the last-good snapshot after the quarantine; list-sessions '+0: main: $0: lg', panes %0 %1

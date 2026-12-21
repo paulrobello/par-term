@@ -1,0 +1,194 @@
+== slip-dotdot: exit=0 2ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 644 f ./ok.txt ->  ; 755 d . ->  ; files=2
+   escapes: none
+   extra: {'/tmp/mux-test/update/x/escape1.txt': False, '/tmp/mux-test/update/escape1.txt': False, '/tmp/mux-test/update/abs.txt': False, '/tmp/mux-test/update/escape3.txt': False, '/tmp/mux-test/update/escape2.txt': False, '/tmp/mux-test/update/x/escape2.txt': False}
+== slip-abs-inside: exit=0 2ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 644 f ./a/b.txt ->  ; 644 f ./absdir/x.txt ->  ; 644 f ./dbl.txt ->  ; 644 f ./dot.txt ->  ; 755 d . ->  ; 755 d ./a ->  ; 755 d ./absdir ->  ; files=7
+   escapes: none
+== backslash: exit=0 2ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 755 d . ->  ; files=1
+   escapes: none
+   extra: []
+== modes: exit=0 2ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 600 f ./nomode ->  ; 644 f ./noexec ->  ; 666 f ./worldw ->  ; 755 d . ->  ; 755 f ./exec ->  ; 755 f ./setgid ->  ; 755 f ./setuid ->  ; 777 f ./rwxall ->  ; 777 f ./sticky ->  ; files=9
+   escapes: none
+   extra: {'setuid': '0o100755', 'setgid': '0o100755', 'sticky': '0o100777', 'worldw': '0o100666', 'noexec': '0o100644', 'nomode': '0o100600', 'exec': '0o100755', 'rwxall': '0o100777'}
+== symlink: exit=0 1ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 755 d . ->  ; 755 d ./dir ->  ; 777 f ./dir/link2 ->  ; 777 f ./link1 ->  ; files=4
+   escapes: none
+   extra: {'link1': ('file', '0o100777', b'/tmp/mux-test/update/canary/target'), 'dir/link2': ('file', '0o100777', b'../../../../tmp/mux-test/update/canary/t')}
+== dir-then-file: exit=1 2ms
+   out: RESULT ok=false op=update-extract error=Failed to create file /tmp/mux-test/update/x/dir-then-file/staged/dup: Is a directory (os error 21)
+   tree: 755 d . ->  ; 755 d ./dup ->  ; files=2
+   escapes: none
+== file-then-dir: exit=1 2ms
+   out: RESULT ok=false op=update-extract error=Failed to create directory: File exists (os error 17)
+   tree: 644 f ./dup ->  ; 755 d . ->  ; files=2
+   escapes: none
+== file-then-child: exit=1 2ms
+   out: RESULT ok=false op=update-extract error=Failed to create directory: File exists (os error 17)
+   tree: 644 f ./f ->  ; 755 d . ->  ; files=2
+   escapes: none
+== overwrite: exit=1 2ms
+   out: RESULT ok=false op=update-extract error=Failed to create directory: File exists (os error 17)
+   tree: 644 f ./pre/garbage ->  ; 644 f ./pre/keep ->  ; 755 d . ->  ; 755 d ./pre ->  ; files=4
+   escapes: none
+   extra: {'pre/keep': 'NEW', 'garbage_left': True, 'after': False}
+== 10k: exit=0 206ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 644 f ./d0/f0 ->  ; 644 f ./d0/f10 ->  ; 644 f ./d0/f100 ->  ; 644 f ./d0/f1000 ->  ; 644 f ./d0/f1010 ->  ; 644 f ./d0/f1020 ->  ; 644 f ./d0/f1030 ->  ; 644 f ./d0/f1040 ->  ; 644 f ./d0/f1050 ->  ; 644 f ./d0/f1060 ->  ; 644 f ./d0/f1070 ->  ; 644 f ./d0/f1080 ->  ; files=10011
+   escapes: none
+== truncated-cd: exit=1 2ms
+   out: RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Could not find EOCD
+   tree: 755 d . ->  ; files=1
+   escapes: none
+== 0-entries: exit=1 2ms
+   out: RESULT ok=false op=update-extract error=Could not find .app bundle in zip archive
+   tree: 755 d . ->  ; files=1
+   escapes: none
+== empty-file: exit=1 2ms
+   out: RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Could not find EOCD
+   tree: 755 d . ->  ; files=1
+   escapes: none
+Traceback (most recent call last):
+  File "/tmp/mux-test/update/zipbattery.py", line 60, in <module>
+    i=raw.find(b"PK\x03\x04"); struct.pack_into("<II",raw,i+18,0xFFFFFFFF); struct.pack_into("<II",raw,i+22,0xFFFFFFFF)
+                               ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+struct.error: pack_into expected 2 items for packing (got 1)
+== lying-size-FFFF: exit=1 2ms
+   out: RESULT ok=false op=update-extract error=Failed to write file: Invalid checksum
+   tree: 644 f ./setuid ->  ; 755 d . ->  ; files=2
+   escapes: none
+   extra: {'setuid': 901}
+== not-a-zip: exit=1 1ms
+   out: RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Could not find EOCD
+   tree: 755 d . ->  ; files=1
+   escapes: none
+Traceback (most recent call last):
+  File "/tmp/mux-test/update/zipbattery2.py", line 41, in <module>
+    zi_names=[(P+"nl\nline.txt",b"x",0o644),(P+"esc\x1b]0;pwn\x07.txt",b"x",0o644),(P+"bad\udcff\udcfeutf8.txt",b"x",0o644),(P+"k"*4000,b"x",0o644),(P+"nul\x00in.txt",b"x",0o644),(P+"flag\U0001F3F4\u200d\u2620.txt",b"x",0o644)]
+               ^
+NameError: name 'P' is not defined
+  File "/tmp/mux-test/update/zipbattery2.py", line 52
+    i=raw.find(b"PK\x03\x04"); raw[i+6]|=1; j=raw.find(b"PK\x01\x02"); raw[j+8]|=1
+    ^
+IndentationError: expected an indented block after 'if' statement on line 51
+names: builder refused: UnicodeEncodeError 'utf-8' codec can't encode characters in position 16-17: surrogates not allowed
+bomb zip size 209715340
+== bomb: exit=127 0ms out=timeout: failed to run command ‘/usr/bin/time’: No such file or directory
+   size: none
+== encrypted-flag: exit=1 1ms
+   out: RESULT ok=false op=update-extract error=Failed to read zip entry: unsupported Zip archive: Password required to decrypt file
+   tree: 755 d . ->  ; files=1
+   escapes: none
+== prefix-from-skipped: exit=0 1ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 755 d . ->  ; files=1
+   escapes: none
+== dotapp-component: exit=0 1ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 644 f ./x ->  ; 755 d . ->  ; files=2
+   escapes: none
+== staged-is-file: exit=0 1ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 644 f ./ok.txt ->  ; 755 d . ->  ; files=2
+   escapes: none
+== relstaged exit 0 RESULT ok=true op=update-extract extracted written: True
+== nested-zip: exit=0 1ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 644 f ./inner.zip ->  ; 644 f ./ok.txt ->  ; 755 d . ->  ; files=3
+   escapes: none
+nomode ext_attr 0o600 create_system 3
+== mode-000: exit=0 1ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 600 f ./zero ->  ; 644 f ./ok.txt ->  ; 755 d . ->  ; files=3
+   escapes: none
+   extra: 0o100600
+== bomb200MB: exit=0 197ms maxrss_children=204MB cpu=0.07s out=RESULT ok=true op=update-extract extracted size=209715200
+== create_system0: exit=0 2ms
+   out: RESULT ok=true op=update-extract extracted
+   tree: 600 f ./nomode ->  ; 666 f ./worldw ->  ; 755 d . ->  ; 755 f ./setgid ->  ; 755 f ./setuid ->  ; 775 f ./exec ->  ; 775 f ./noexec ->  ; 777 f ./rwxall ->  ; 777 f ./sticky ->  ; files=9
+   escapes: none
+   extra: {'exec': '0o775', 'noexec': '0o775'}
+== names: exit 1 | raw out bytes: b'RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Invalid Central Directory header\n'
+   tree: b'755 d .\n'
+== names2 (no ESC in long name): exit 1 | raw out bytes: b'RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Invalid Central Directory header\n'
+   tree: b'755 d .\n'
+name-nl builder: TypeError a bytes-like object is required, not 'str'
+name-esc builder: TypeError a bytes-like object is required, not 'str'
+name-badutf8 builder: TypeError a bytes-like object is required, not 'str'
+name-nul builder: TypeError a bytes-like object is required, not 'str'
+name-crlf builder: TypeError a bytes-like object is required, not 'str'
+name-utf8-flag-clear builder: TypeError a bytes-like object is required, not 'str'
+Traceback (most recent call last):
+  File "/tmp/mux-test/update/zb5.py", line 53, in <module>
+    mk1([((P+"k"*250+"\x1b]0;pwn\x07"+"k"*250).encode(),b"x",0o644),(P+"ok.txt",b"ok",0o644)],f"{T}/z_long.zip"); runraw("name-long-esc",f"{T}/z_long.zip")
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/mux-test/update/zb5.py", line 42, in mk1
+    for ph,nm in reps: raw=raw.replace(ph,nm)
+                           ~~~~~~~~~~~^^^^^^^
+TypeError: a bytes-like object is required, not 'str'
+name-nl builder: TypeError can't concat str to bytes
+name-esc builder: TypeError can't concat str to bytes
+name-badutf8 builder: TypeError can't concat str to bytes
+name-nul builder: TypeError can't concat str to bytes
+name-crlf builder: TypeError can't concat str to bytes
+name-utf8-flag-clear builder: TypeError can't concat str to bytes
+Traceback (most recent call last):
+  File "/tmp/mux-test/update/zb5.py", line 53, in <module>
+    mk1([((P+"k"*250+"\x1b]0;pwn\x07"+"k"*250).encode(),b"x",0o644),(P.encode()+"ok.txt",b"ok",0o644)],f"{T}/z_long.zip"); runraw("name-long-esc",f"{T}/z_long.zip")
+                                                                     ~~~~~~~~~~^~~~~~~~~
+TypeError: can't concat str to bytes
+Traceback (most recent call last):
+  File "/tmp/mux-test/update/zb5.py", line 48, in <module>
+    for case,nm in [("name-nl",(b"par-term.app/"+"nl\nline.txt").encode()),("name-esc",(b"par-term.app/"+"esc\x1b]0;pwn\x07.txt").encode()),("name-badutf8",(b"par-term.app/"+"bad\xff\xfeutf8.txt").encode()),("name-nul",(b"par-term.app/"+"nul\x00in.txt").encode()),("name-crlf",(b"par-term.app/"+"cr\r\n.txt").encode()),("name-utf8-flag-clear",(b"par-term.app/"+"caf\xe9.txt").encode())]:
+                                ~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~
+TypeError: can't concat str to bytes
+name-nl builder: TypeError can't concat str to bytes
+name-esc builder: TypeError can't concat str to bytes
+name-badutf8 builder: TypeError can't concat str to bytes
+name-nul builder: TypeError can't concat str to bytes
+name-crlf builder: TypeError can't concat str to bytes
+name-utf8-flag-clear builder: TypeError can't concat str to bytes
+Traceback (most recent call last):
+  File "/tmp/mux-test/update/zb5.py", line 53, in <module>
+    mk1([((b"par-term.app/"+b"k"*250+b"\x1b]0;pwn\x07"+b"k"*250),b"x",0o644),(P.encode()+"ok.txt",b"ok",0o644)],f"{T}/z_long.zip"); runraw("name-long-esc",f"{T}/z_long.zip")
+                                                                              ~~~~~~~~~~^~~~~~~~~
+TypeError: can't concat str to bytes
+== name-nl: exit=1 | out=b'RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Unexpected end of zip::format::blocks::ZipCentralEntryBlock\n'
+   tree: b'755 d .\n'
+== name-esc: exit=1 | out=b'RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Unexpected end of zip::format::blocks::ZipCentralEntryBlock\n'
+   tree: b'755 d .\n'
+== name-badutf8: exit=1 | out=b'RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Unexpected end of zip::format::blocks::ZipCentralEntryBlock\n'
+   tree: b'755 d .\n'
+== name-nul: exit=1 | out=b'RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Unexpected end of zip::format::blocks::ZipCentralEntryBlock\n'
+   tree: b'755 d .\n'
+== name-crlf: exit=1 | out=b'RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Unexpected end of zip::format::blocks::ZipCentralEntryBlock\n'
+   tree: b'755 d .\n'
+== name-utf8-flag-clear: exit=1 | out=b'RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Unexpected end of zip::format::blocks::ZipCentralEntryBlock\n'
+   tree: b'755 d .\n'
+== name-long-esc: exit=1 | out=b'RESULT ok=false op=update-extract error=Failed to open zip: invalid Zip archive: Unexpected end of zip::format::blocks::ZipCentralEntryBlock\n'
+   tree: b'755 d .\n'
+bomb2 zip size 203982
+== bomb2-200MB-deflated: exit=0 77ms maxrss_children=17MB cpu=0.08s out=RESULT ok=true op=update-extract extracted size=209715200
+== win-mode-none: exit=0 | out=b'RESULT ok=true op=update-extract extracted\n'
+   tree: b'755 d .\n664 f ./ok.txt\n664 f ./bin\n'
+== name-nl: exit=0 | out=b'RESULT ok=true op=update-extract extracted\n'
+   tree: b'755 d .\n644 f ./ok.txt\n644 f ./nl\nline.txt\n'
+== name-esc: exit=0 | out=b'RESULT ok=true op=update-extract extracted\n'
+   tree: b'755 d .\n644 f ./ok.txt\n644 f ./esc\x1b]0;pwn\x07.txt\n'
+== name-badutf8: exit=0 | out=b'RESULT ok=true op=update-extract extracted\n'
+   tree: b'755 d .\n644 f ./ok.txt\n644 f ./bad\xc2\xa0\xe2\x96\xa0utf8.txt\n'
+== name-nul: exit=0 | out=b'RESULT ok=true op=update-extract extracted\n'
+   tree: b'755 d .\n644 f ./ok.txt\n'
+== name-crlf: exit=0 | out=b'RESULT ok=true op=update-extract extracted\n'
+   tree: b'755 d .\n644 f ./ok.txt\n644 f ./cr\r\n.txt\n'
+== name-utf8-flag-clear: exit=0 | out=b'RESULT ok=true op=update-extract extracted\n'
+   tree: b'755 d .\n644 f ./ok.txt\n644 f ./caf\xce\x98.txt\n'
+== name-long-esc: exit=1 | out=b'RESULT ok=false op=update-extract error=Failed to create file /tmp/mux-test/update/x/name-long-esc/staged/kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\x1b]0;pwn\x07kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk'
+   tree: b'755 d .\n'

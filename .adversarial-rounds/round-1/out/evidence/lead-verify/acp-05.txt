@@ -1,0 +1,4 @@
+par-term mcp-server bin: /nonexistent
+[prompt-rpc] completed
+stderr bytes: 0; harness exit=0 (--par-term-bin /nonexistent)
+DEFECT: unusable --par-term-bin accepted silently, exit 0

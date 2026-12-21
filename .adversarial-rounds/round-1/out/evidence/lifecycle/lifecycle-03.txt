@@ -1,0 +1,7 @@
+# lifecycle-03 evidence (from out/repro/lifecycle-03.sh run 02:44Z)
+$0
+new-window -t t      -> @1 rc=0
+split-window -t $0   -> %2 rc=0
+split-window -t t    -> par-mux: no such pane: t rc=1
+split-window -t @0   -> %3 rc=0
+# also seen 02:33Z: split-window -t lc2 -h -p 40 -> par-mux: no such pane: lc2

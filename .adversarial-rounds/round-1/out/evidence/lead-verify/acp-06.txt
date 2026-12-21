@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","result":{"content":[{"text":"Successfully applied config update (1 key(s): custom_shader_enabled)","type":"text"}]},"id":2}
+{"jsonrpc":"2.0","result":{"content":[{"text":"Successfully applied config update (1 key(s): font_size)","type":"text"}]},"id":3}
+DEFECT: wrong-typed values (string for bool, font_size -1) reported as applied

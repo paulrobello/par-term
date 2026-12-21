@@ -1,0 +1,6 @@
+run 1 exit=1 :: NOT REPRODUCED
+run 2 exit=1 :: NOT REPRODUCED
+run 3 exit=1 :: NOT REPRODUCED
+run 4 exit=1 :: NOT REPRODUCED
+run 5 exit=0 :: REPRODUCED: see the stopA/stopB lines above (one is a raw 'Error: Broken pipe (os error 32)')
+run 6 exit=0 :: REPRODUCED: see the stopA/stopB lines above (one is a raw 'Error: Broken pipe (os error 32)')

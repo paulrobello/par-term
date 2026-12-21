@@ -1,0 +1,10 @@
+harness exit=124 after outer 15s cut (requested --timeout-seconds 3 --idle-timeout-seconds 1); stdout:
+ACP harness
+agent: M (mut.silent)
+cwd: /tmp/mux-test/acp-repro-01
+par-term mcp-server bin: /tmp/mux-test/acp-repro-01/bin/par-term
+auto_approve: true
+apply_config_updates: false
+auto_recover: true
+
+DEFECT: harness still alive at the 15 s outer cut (5x --timeout-seconds 3, 15x --idle-timeout-seconds 1); neither timeout bounded the silent initialize

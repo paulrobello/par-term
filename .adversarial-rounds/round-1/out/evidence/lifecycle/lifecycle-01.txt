@@ -1,0 +1,11 @@
+# lifecycle-01 evidence (from out/repro/lifecycle-01.sh run 02:36Z)
+exit-empty=off
+remain-on-exit=off
+$0
+@1
+$0 @0 * t
+%0
+OBSERVED: exited pane removed outright (window exitwin gone); remain-on-exit=off by default
+
+# earlier manual observation 02:32Z: new-window 'sh -c "echo OUT; exit 3"' -> @1; one second later list-windows -a shows only '@0 lc1  lc1'; capture-pane -t %1 -> par-mux: no such pane: %1 (exit 1)
+# with set-option remain-on-exit on: list-panes shows '%2 dead=1', capture-pane -t %2 -p prints OUTMARK2

@@ -1,0 +1,12 @@
+== preview of plugin ver (raw bytes; ESC = 033):
+0000000   p   l   u   g   i   n       v   e   r       v 033   [   2   J
+0000020 033   [   H 033   ]   5   2   ;   c   ;   C   L   I   P  \a    
+0000040   9   .   9  \n           s   o   u   r   c   e   :       /   t
+ESC lines in preview output: 3
+== --trust install then plugin list (cat -v):
+ver  v^[[2J^[[H^[]52;c;CLIP^G 9.9  1 hooks  from /tmp/mux-test/script/repro-script-08/ver
+== preview of a command with an embedded newline:
+  on session-changed (3000 ms): echo a$
+rm -rf /tmp/x$
+preview only M-bM-^@M-^T re-run with --trust to install into /tmp/mux-test/script/home/.local/state/par-mux/plugins$
+DEFECT REPRODUCED: raw escape bytes in preview output

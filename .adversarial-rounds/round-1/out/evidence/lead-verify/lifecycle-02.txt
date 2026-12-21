@@ -1,0 +1,16 @@
+$0
+@1
+== before --stop (held pane, frozen screen):
+$0 @1 - heldwin
+%0 dead=0
+%1 dead=1
+HELD-SCREEN
+par-mux: stopped the daemon on /tmp/mux-slots/2/daemon.sock
+== after restart on the same state dir:
+$0 @0 * t
+remain-on-exit=off
+OBSERVED: window heldwin (one held pane) was saved but not restored; remain-on-exit reverted to off
+DOC: ref/MUX.md:138 'A session whose panes have all exited keeps its windows, so it is saved and restored like a live one, and its panes come back as fresh shells.'
+DOC: par-mux --help --restart: 'it restores the tree the stop just saved'
+par-mux: stopped the daemon on /tmp/mux-slots/2/daemon.sock
+exit=0

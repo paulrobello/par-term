@@ -1,0 +1,4 @@
+daemon pid 209760 slot 2
+runs 6570 daemon died: None
+daemon survived the whole tier; still running: True
+released: True

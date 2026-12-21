@@ -1,0 +1,14 @@
+== direct: adv-driver tmux-layout (nesting depth 200000)
+
+thread 'main' (82336) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+exit=134 (134 = 128+SIGABRT)
+== via wire: adv-driver tmux-parse on a 4-field %layout-change carrying the same string
+
+thread 'main' (82359) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+exit=134
+== control: depth 10000 must parse (shows the limit is unbounded recursion, not size)
+RESULT ok=true op=tmux-layout parsed=TmuxLayout { root: HorizontalSplit { width: 1, height
+exit=0
+REPRODUCED: stack overflow abort at depth 200000 (direct and wire path)

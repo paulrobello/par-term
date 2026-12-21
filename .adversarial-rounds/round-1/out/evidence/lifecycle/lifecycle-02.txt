@@ -1,0 +1,15 @@
+# lifecycle-02 evidence (from out/repro/lifecycle-02.sh run 02:36Z)
+$0
+@1
+== before --stop (held pane, frozen screen):
+$0 @1 - heldwin
+%0 dead=0
+%1 dead=1
+HELD-SCREEN
+par-mux: stopped the daemon on /tmp/mux-slots/2/daemon.sock
+== after restart on the same state dir:
+$0 @0 * t
+remain-on-exit=off
+OBSERVED: window heldwin (one held pane) was saved but not restored; remain-on-exit reverted to off
+
+# lead-tree observation 02:33Z: saved daemon.state.json held session 1 'lc2' with windows @3,@4 and @8 'exitw' pane 8 dead=true; after --stop + restart list-windows -a lacked @8

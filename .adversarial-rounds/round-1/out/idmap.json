@@ -1,0 +1,218 @@
+{
+ "PT-001": {
+  "area_id": "libs-02",
+  "repro_script": "out/repro/libs-02.sh"
+ },
+ "PT-002": {
+  "area_id": "acp-01",
+  "repro_script": "out/repro/acp-01.sh"
+ },
+ "PT-003": {
+  "area_id": "acp-02",
+  "repro_script": "out/repro/acp-02.sh"
+ },
+ "PT-004": {
+  "area_id": "acp-04",
+  "repro_script": "out/repro/acp-04.sh"
+ },
+ "PT-005": {
+  "area_id": "script-01",
+  "repro_script": "out/repro/script-01.sh"
+ },
+ "PT-006": {
+  "area_id": "script-08",
+  "repro_script": "out/repro/script-08.sh"
+ },
+ "PT-007": {
+  "area_id": "protocol-01",
+  "repro_script": "out/repro/protocol-01.sh"
+ },
+ "PT-008": {
+  "area_id": "lifecycle-01",
+  "repro_script": "out/repro/lifecycle-01.sh"
+ },
+ "PT-009": {
+  "area_id": "lifecycle-02",
+  "repro_script": "out/repro/lifecycle-02.sh"
+ },
+ "PT-010": {
+  "area_id": "libs-03",
+  "repro_script": "out/repro/libs-03.sh"
+ },
+ "PT-011": {
+  "area_id": "acp-03",
+  "repro_script": "out/repro/acp-03.sh"
+ },
+ "PT-012": {
+  "area_id": "acp-05",
+  "repro_script": "out/repro/acp-05.sh"
+ },
+ "PT-013": {
+  "area_id": "acp-06",
+  "repro_script": "out/repro/acp-06.sh"
+ },
+ "PT-014": {
+  "area_id": "acp-07",
+  "repro_script": "out/repro/acp-07.sh"
+ },
+ "PT-015": {
+  "area_id": "update-01",
+  "repro_script": "out/repro/update-01.sh"
+ },
+ "PT-016": {
+  "area_id": "script-02",
+  "repro_script": "out/repro/script-02.sh"
+ },
+ "PT-017": {
+  "area_id": "script-03",
+  "repro_script": "out/repro/script-03.sh"
+ },
+ "PT-018": {
+  "area_id": "script-04",
+  "repro_script": "out/repro/script-04.sh"
+ },
+ "PT-019": {
+  "area_id": "script-07",
+  "repro_script": "out/repro/script-07.sh"
+ },
+ "PT-020": {
+  "area_id": "lead-01",
+  "repro_script": "out/repro/lead-01.sh"
+ },
+ "PT-021": {
+  "area_id": "lead-02",
+  "repro_script": "out/repro/lead-02.sh"
+ },
+ "PT-022": {
+  "area_id": "protocol-02",
+  "repro_script": "out/repro/protocol-02.sh"
+ },
+ "PT-023": {
+  "area_id": "protocol-03",
+  "repro_script": "out/repro/protocol-03.sh"
+ },
+ "PT-024": {
+  "area_id": "protocol-04",
+  "repro_script": "out/repro/protocol-04.sh"
+ },
+ "PT-025": {
+  "area_id": "protocol-05",
+  "repro_script": "out/repro/protocol-05.sh"
+ },
+ "PT-026": {
+  "area_id": "protocol-06",
+  "repro_script": "out/repro/protocol-06.sh"
+ },
+ "PT-027": {
+  "area_id": "protocol-07",
+  "repro_script": "out/repro/protocol-07.sh"
+ },
+ "PT-028": {
+  "area_id": "lifecycle-03",
+  "repro_script": "out/repro/lifecycle-03.sh"
+ },
+ "PT-029": {
+  "area_id": "libs-01",
+  "repro_script": "out/repro/libs-01.sh"
+ },
+ "PT-030": {
+  "area_id": "libs-04",
+  "repro_script": "out/repro/libs-04.sh"
+ },
+ "PT-031": {
+  "area_id": "libs-05",
+  "repro_script": "out/repro/libs-05.sh"
+ },
+ "PT-032": {
+  "area_id": "libs-06",
+  "repro_script": "out/repro/libs-06.sh"
+ },
+ "PT-033": {
+  "area_id": "libs-07",
+  "repro_script": "out/repro/libs-07.sh"
+ },
+ "PT-034": {
+  "area_id": "libs-08",
+  "repro_script": "out/repro/libs-08.sh"
+ },
+ "PT-035": {
+  "area_id": "acp-08",
+  "repro_script": "out/repro/acp-08.sh"
+ },
+ "PT-036": {
+  "area_id": "acp-09",
+  "repro_script": "out/repro/acp-09.sh"
+ },
+ "PT-037": {
+  "area_id": "acp-10",
+  "repro_script": "out/repro/acp-10.sh"
+ },
+ "PT-038": {
+  "area_id": "update-02",
+  "repro_script": "out/repro/update-02.sh"
+ },
+ "PT-039": {
+  "area_id": "update-03",
+  "repro_script": "out/repro/update-03.sh"
+ },
+ "PT-040": {
+  "area_id": "update-04",
+  "repro_script": "out/repro/update-04.sh"
+ },
+ "PT-041": {
+  "area_id": "update-05",
+  "repro_script": "out/repro/update-05.sh"
+ },
+ "PT-042": {
+  "area_id": "update-06",
+  "repro_script": "out/repro/update-06.sh"
+ },
+ "PT-043": {
+  "area_id": "update-07",
+  "repro_script": "out/repro/update-07.sh"
+ },
+ "PT-044": {
+  "area_id": "script-05",
+  "repro_script": "out/repro/script-05.sh"
+ },
+ "PT-045": {
+  "area_id": "script-06",
+  "repro_script": "out/repro/script-06.sh"
+ },
+ "PT-046": {
+  "area_id": "script-09",
+  "repro_script": "out/repro/script-09.sh"
+ },
+ "PT-047": {
+  "area_id": "script-10",
+  "repro_script": "out/repro/script-10.sh"
+ },
+ "IMP-001": {
+  "area_id": "update-IMP-01",
+  "repro_script": null
+ },
+ "IMP-002": {
+  "area_id": "protocol-IMP-01",
+  "repro_script": null
+ },
+ "IMP-003": {
+  "area_id": "libs-IMP-01",
+  "repro_script": "out/repro/libs-IMP-01.sh"
+ },
+ "IMP-004": {
+  "area_id": "update-IMP-02",
+  "repro_script": null
+ },
+ "IMP-005": {
+  "area_id": "update-IMP-03",
+  "repro_script": null
+ },
+ "IMP-006": {
+  "area_id": "script-IMP-01",
+  "repro_script": null
+ },
+ "IMP-007": {
+  "area_id": "script-IMP-02",
+  "repro_script": null
+ }
+}

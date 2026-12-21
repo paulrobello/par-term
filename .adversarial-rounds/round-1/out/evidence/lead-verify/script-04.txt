@@ -1,0 +1,5 @@
+run 1: exit=1 RESULT ok=false op=shader-transpile error=WGSL post-processing failed: @builtin(position) injection target not found in naga output — target pattern not found in naga output.
+Expected pattern: "@fragment\nfn fs_main(@location(0) v_uv: vec2<f32>) -> FragmentOutput {"
+run 2: exit=1 RESULT ok=false op=shader-transpile error=WGSL post-processing failed: @builtin(position) injection target not found in naga output — target pattern not found in naga output.
+Expected pattern: "@fragment\nfn fs_main(@location(0) v_uv: vec2<f32>) -> FragmentOutput {"
+DEFECT REPRODUCED: internal post-processing error exposed to the user

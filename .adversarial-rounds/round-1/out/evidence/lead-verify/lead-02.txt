@@ -1,0 +1,8 @@
+== CLI with the same name:
+cli rc=2 :: error: invalid value 'sub/../../trav' for '[NAME]': invalid daemon name "sub/../../trav": use letters, digits, . _ - or pass --socket for a path
+== library client: adv-driver mux-spawn 'sub/../../trav' version
+lib rc=0 :: MUX-LINE 0.100.4+4013dc05 RESULT ok=true op=mux-spawn lines=1
+list-servers: /tmp/mux-test/lead/run/par-mux-sub/../../trav.sock  /tmp/mux-test/lead/run/par-mux-sub/../../trav.sock  pid=307504 up=0m  sessions=0  0.100.4+4013dc05
+socket outside XDG_RUNTIME_DIR (/tmp/mux-test/lead/trav.sock exists): yes
+intermediate directory created: /tmp/mux-test/lead/run/par-mux-sub
+REPRODUCED: socket placed at /tmp/mux-test/lead/trav.sock via 'sub/../../trav' (library path only)

@@ -1,0 +1,45 @@
+{
+ "baseline": {
+  "FDSize": "64",
+  "VmRSS": "8720 kB",
+  "Threads": "7",
+  "fds": "10"
+ },
+ "after_40_splits": {
+  "FDSize": "256",
+  "VmRSS": "13248 kB",
+  "Threads": "93",
+  "fds": "139"
+ },
+ "after_60_kills": {
+  "FDSize": "256",
+  "VmRSS": "14160 kB",
+  "Threads": "85",
+  "fds": "127"
+ },
+ "after_60_observe": {
+  "FDSize": "256",
+  "VmRSS": "14176 kB",
+  "Threads": "85",
+  "fds": "127"
+ },
+ "after_20_sessions": {
+  "FDSize": "256",
+  "VmRSS": "15696 kB",
+  "Threads": "85",
+  "fds": "127"
+ },
+ "flood_before": {
+  "FDSize": "256",
+  "VmRSS": "15696 kB",
+  "Threads": "85",
+  "fds": "127"
+ },
+ "flood_peak_kb": 45408,
+ "flood_after": {
+  "FDSize": "256",
+  "VmRSS": "45408 kB",
+  "Threads": "85",
+  "fds": "127"
+ }
+}

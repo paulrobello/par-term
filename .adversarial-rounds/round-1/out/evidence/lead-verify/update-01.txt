@@ -1,0 +1,3 @@
+driver exit=0 out=RESULT ok=true op=update-extract extracted|
+modes: 777 rwxall;666 worldw;600 zero;755 setuid;777 link; (umask 022)
+DEFECT: archive modes 0o777/0o666 installed verbatim (umask ignored)

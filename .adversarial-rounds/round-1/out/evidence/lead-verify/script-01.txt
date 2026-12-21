@@ -1,0 +1,12 @@
+== control: nested if depth 1000
+RESULT ok=true op=shader-transpile wgsl-bytes=24075526
+exit=0
+== attack: if_2300 (23052 bytes)
+run 1: exit=134 stack overflow
+run 2: exit=134 stack overflow
+run 3: exit=134 stack overflow
+== attack: paren_4800 (9652 bytes)
+run 1: exit=134 stack overflow
+run 2: exit=134 stack overflow
+run 3: exit=134 stack overflow
+DEFECT REPRODUCED: transpiler aborted with stack overflow (exit 134)

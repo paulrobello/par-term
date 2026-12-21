@@ -1,0 +1,22 @@
+# libs area - differential vs real tmux 3.5a (slot held, server killed via kill-server, slot released)
+# Real control-mode lines (tmux -C -L libsN attach-session -t t), after split-window -h / resize-window -x 100 -y 30 / kill-pane / select-pane -Z:
+TMUX> %window-pane-changed @0 %1
+TMUX> %layout-change @0 8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1} 8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1} *
+TMUX> %layout-change @0 6b8b,100x30,0,0{50x30,0,0,0,49x30,51,0,1} 6b8b,100x30,0,0{50x30,0,0,0,49x30,51,0,1} *
+TMUX> %layout-change @0 a87d,100x30,0,0,0 a87d,100x30,0,0,0 *
+TMUX> %window-pane-changed @0 %0
+TMUX> %window-renamed @0 sleep
+# Checksum round trip: tmux display-message -p -t t '#{window_layout}' -> 8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}
+select-layout own dump -> exit 0
+select-layout 0000,80x24,0,0{40x24,0,0,0,39x24,41,0,1} -> "invalid layout: 0000,80x24,0,0{...}" exit 1
+# Layout acceptance differential (tmux select-layout exit vs adv-driver tmux-layout exit). Note: a 1-pane window rejects any layout naming pane ids it lacks, so
+# the tmux exit=1 rows for multi-pane dumps are expected; the checksum/garbage rows are the ones that matter.
+tmux_exit=1 target_rc=0  0000,80x24,0,0,0   invalid layout: 0000,80x24,0,0,0
+tmux_exit=1 target_rc=0  ffff,80x24,0,0,0   invalid layout: ffff,80x24,0,0,0
+tmux_exit=1 target_rc=0  80x24,0,0,0,extra  invalid layout: 80x24,0,0,0,extra
+tmux_exit=1 target_rc=0  b1e0,80x24,0,0,0   invalid layout: b1e0,80x24,0,0,0   (wrong checksum for this window)
+tmux_exit=0 target_rc=1  main-horizontal   (named layouts are select-layout presets, not dump strings - TmuxLayout::parse is the dump parser; not a finding)
+tmux_exit=0 target_rc=1  tiled
+tmux_exit=0 target_rc=1  even-horizontal
+tmux_exit=1 target_rc=1  main-horizontal:60
+tmux_exit=1 target_rc=1  zzzz,80x24,0,0,0

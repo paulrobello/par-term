@@ -1,0 +1,33 @@
+=== repro 04
+Error: Broken pipe (os error 32)
+stopB exit=1
+par-mux: stopped the daemon on /tmp/mux-slots/3/daemon.sock
+stopA exit=0
+REPRODUCED: see the stopA/stopB lines above (one is a raw 'Error: Broken pipe (os error 32)')
+exit=0
+=== repro 06
+$ upload-begin ../../../../../../tmp/mux-test/protocol-repro-06/esc 5
+id=1
+$ upload-commit -t %0 1
+commit -> /tmp/mux-test/protocol-repro-06/tmp/par-mux-1000/par-mux-uploads/upload-000001-esc
+$ upload-begin "" 5 -> upload filename must be a UTF-8 bare file name
+/tmp/mux-test/protocol-repro-06/tmp/par-mux-1000/par-mux-uploads/upload-000001-esc
+REPRODUCED: path-laden names staged, silently renamed at commit; only the empty name is refused
+exit=0
+=== repro 07
+daemon running before? 0
+$ par-mux --socket S --restart (nothing running) -> exit=0 : par-mux: no daemon running on /tmp/mux-slots/3/daemon.sock|par-mux: no saved state at /tmp/mux-test/protocol-repro-07/home/.local/state/par-mux/daemon.state.json — the fresh daemon will start empty and exit (exit-when-empty)|par-mux: daemon running on /tmp/mux-slots/3/daemon.sock|
+pgrep after: 63523 /var/folders/hp/8m98jncj6jl51k6k5f99lc4w0000gn/T/par-term-adv.XXXXXXXX.i52kq5kd4h/bin/par-mux --socket /tmp/mux-slots/3/daemon.sock --restart
+REPRODUCED: --restart with no daemon spawned one (argv carries --restart)
+exit=0
+=== repro 03
+$ report-state -t %0 -a claude -s unknown
+exit=1 : par-mux: report-state: invalid state: unknown (working, blocked, question, done, or idle)
+$ hook: pane.report_agent state=unknown
+reply: {"id":11,"result":"ok"} 
+$ list-agents after the hook report:
+(exit=0)
+REPRODUCED: same daemon refuses 'unknown' on report-state and accepts it on the hook path
+exit=0
+1
+2

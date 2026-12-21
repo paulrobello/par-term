@@ -1,0 +1,21 @@
+protocol-01	0	0s	REPRODUCED: --stop with no daemon exits 0 after printing an error
+libs-03	0	0s	REPRODUCED (count); field leak pinned by source + ssh -G oracle
+libs-02	0	0s	REPRODUCED: stack overflow abort at depth 200000 (direct and wire path)
+acp-04	0	1s	DEFECT: 2 stdout line(s) carry raw ESC (OSC 52 clipboard / OSC 0 title / SGR) from agent text
+acp-03	0	1s	DEFECT: protocolVersion 999 accepted silently
+acp-06	0	0s	DEFECT: wrong-typed values (string for bool, font_size -1) reported as applied
+acp-07	0	0s	DEFECT: built-in override without the documented warning; broken TOML dropped without a message
+update-01	0	0s	DEFECT: archive modes 0o777/0o666 installed verbatim (umask ignored)
+script-01	0	0s	DEFECT REPRODUCED: transpiler aborted with stack overflow (exit 134)
+lifecycle-01	0	2s	exit=0
+script-08	0	0s	DEFECT REPRODUCED: raw escape bytes in preview output
+acp-02	0	2s	DEFECT: prompt RPC failed yet exit code is 0
+script-03	0	0s	DEFECT REPRODUCED: valid entry-point parameter name rejected with misleading error
+script-07	0	0s	DEFECT REPRODUCED: 4-byte garbage accepted as a font
+acp-05	0	1s	DEFECT: unusable --par-term-bin accepted silently, exit 0
+script-02	0	1s	DEFECT REPRODUCED: output grows quadratically with nesting depth
+lifecycle-02	0	3s	exit=0
+acp-01	0	15s	DEFECT: harness still alive at the 15 s outer cut (5x --timeout-seconds 3, 15x --idle-timeout-seconds 1); neither timeout bounded the silent initialize
+script-04	0	0s	DEFECT REPRODUCED: internal post-processing error exposed to the user
+lead-01	0	0s	lead-run (repro exit 0, 2 runs + manual)
+lead-02	0	0s	lead-run (repro exit 0, 2 runs + manual)

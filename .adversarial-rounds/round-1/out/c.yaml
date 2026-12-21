@@ -1,0 +1,5 @@
+keybindings:
+  - key: Ctrl+A
+    action: x
+  - key: Ctrl+A
+    action: y

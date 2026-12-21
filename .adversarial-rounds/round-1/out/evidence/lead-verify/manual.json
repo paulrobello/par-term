@@ -1,0 +1,1 @@
+{"protocol-04": "lead-verified: yes \u2014 repro exit 0 in 2 of 7 lead runs (timing-dependent race; 0/1 in the sequential run-all pass, then 2/6 on re-run; evidence/lead-verify/protocol-04-reruns.txt)"}

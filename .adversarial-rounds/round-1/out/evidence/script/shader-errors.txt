@@ -1,0 +1,20 @@
+# shader error-path outputs
+param_uv       RESULT ok=false op=shader-transpile error=GLSL parse error in 'adv.glsl'. Errors:   UnknownVariable("uv") 
+
+probe_noparam  RESULT ok=false op=shader-transpile error=GLSL parse error in 'adv.glsl'. Errors:   UnknownVariable("_fc_raw") 
+
+probe_glfrag   RESULT ok=false op=shader-transpile error=WGSL post-processing failed: @builtin(position) injection target not found in naga output — target pattern not found in naga output. Expected pattern: "@fragment\nfn fs_main(@location(0) v_uv: vec2<f32>) -> FragmentO
+
+v450           RESULT ok=false op=shader-transpile error=GLSL parse error in 'adv.glsl'. Errors:   SemanticError("#version must occur first in shader") 
+
+bom            RESULT ok=false op=shader-transpile error=GLSL parse error in 'adv.glsl'. Errors:   PreprocessorError(UnexpectedCharacter)   InvalidToken(Identifier("id"), [Eof]) 
+
+threeparam     
+int_float      RESULT ok=false op=shader-transpile error=Shader validation failed for 'adv.glsl': WithSpan { inner: Function { handle: [15], name: "mainImage", source: LocalVariable { handle: [2], name: "x", source: InitializerType } }, spans: [(Span { start: 7674, end: 7717
+
+arr_huge       RESULT ok=false op=shader-transpile error=Shader validation failed for 'adv.glsl': WithSpan { inner: Layouter(LayoutError { ty: [37], inner: TooLarge }), spans: [(Span { start: 7788, end: 7801 }, "naga::ir::Type [37]")] } 
+
+ident_fn       RESULT ok=true op=shader-transpile wgsl-bytes=14573 
+
+bom            RESULT ok=false op=shader-transpile error=GLSL parse error in 'adv.glsl'. Errors:   PreprocessorError(UnexpectedCharacter)   InvalidToken(Identifier("id"), [Eof]) 
+

@@ -1,0 +1,4 @@
+run 1: exit=0  stderr: par-mux: no daemon running on /tmp/mux-slots/2/daemon.sock
+run 2: exit=0  stderr: par-mux: no daemon running on /tmp/mux-slots/2/daemon.sock
+run 3: exit=0  stderr: par-mux: no daemon running on /tmp/mux-slots/2/daemon.sock
+REPRODUCED: --stop with no daemon exits 0 after printing an error

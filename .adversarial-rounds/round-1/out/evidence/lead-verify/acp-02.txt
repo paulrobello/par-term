@@ -1,0 +1,5 @@
+[prompt-rpc] failed: Prompt failed: RPC error -32003: Agent process exited
+== idle ==
+No events for 2.0s (idle timeout 2.0s).
+harness exit=0 (agent os._exit(9) mid-prompt)
+DEFECT: prompt RPC failed yet exit code is 0

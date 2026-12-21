@@ -1,0 +1,188 @@
+{
+ "campaign": "par-term adversarial campaign round 1",
+ "target": {
+  "par_term": "0.60.1+5314c03f",
+  "core": "0.100.4",
+  "par_mux_stamp": "0.100.4+4013dc05",
+  "binaries": [
+   "bin/par-mux",
+   "bin/adv-driver",
+   "bin/par-term-acp-harness"
+  ]
+ },
+ "round": 1,
+ "as_of_utc": "2026-12-21T03:30:00Z",
+ "as_of_pacific": "2026-12-20 19:30 PST",
+ "time_spent_minutes": 72,
+ "counts": {
+  "defects": 47,
+  "critical": 0,
+  "high": 6,
+  "medium": 15,
+  "low": 26,
+  "improvements": 7,
+  "total_records": 54,
+  "lead_verified_defects": 22,
+  "lead_verified_high_medium": 21
+ },
+ "by_category": {
+  "wrong-behavior": 15,
+  "security": 7,
+  "doc-mismatch": 5,
+  "error-message-ux": 5,
+  "exit-code": 3,
+  "ergonomics": 3,
+  "crash": 2,
+  "data-loss": 2,
+  "protocol": 2,
+  "hang": 1,
+  "performance": 1,
+  "resource-leak": 1
+ },
+ "by_category_and_severity": {
+  "high": {
+   "crash": 2,
+   "hang": 1,
+   "exit-code": 1,
+   "security": 2
+  },
+  "medium": {
+   "exit-code": 1,
+   "doc-mismatch": 1,
+   "data-loss": 1,
+   "wrong-behavior": 6,
+   "protocol": 1,
+   "security": 3,
+   "performance": 1,
+   "error-message-ux": 1
+  },
+  "low": {
+   "wrong-behavior": 9,
+   "doc-mismatch": 4,
+   "error-message-ux": 4,
+   "ergonomics": 3,
+   "data-loss": 1,
+   "protocol": 1,
+   "security": 2,
+   "resource-leak": 1,
+   "exit-code": 1
+  }
+ },
+ "by_component": {
+  "mux-daemon": 8,
+  "mux-client": 7,
+  "acp-harness": 6,
+  "shader-transpile": 6,
+  "update-extract": 4,
+  "mcp-jsonrpc": 3,
+  "update-manifest": 3,
+  "tmux-layout": 2,
+  "ssh-config": 2,
+  "acp-protocol": 1,
+  "fonts-load": 1,
+  "tmux-parser": 1,
+  "ssh-known-hosts": 1,
+  "config-yaml": 1,
+  "keybindings": 1
+ },
+ "confidence": {
+  "confirmed": 51,
+  "likely": 3
+ },
+ "regressions": 0,
+ "confirmed_fixes": 0,
+ "corpus": "none (round 1: Phase 0 no-op)",
+ "artifact": {
+  "id": "01a296a52b3c76b6b0ff68ea9568e9d5",
+  "url": "https://artifacts.pardev.net/a/01a296a52b3c76b6b0ff68ea9568e9d5",
+  "kind": "html",
+  "version": 5,
+  "title": "par-term 0.60.1 adversarial campaign round 1",
+  "report_html_bytes": 974229,
+  "embedded_findings_match_file": true,
+  "sha256": "ff5492f9732302ba74d1fb0993ceaa6655a9f9a018a1aa5c19aa6a4fd0c51703"
+ },
+ "areas": {
+  "protocol": "wave 1",
+  "lifecycle": "wave 1",
+  "libs": "wave 1",
+  "acp": "wave 2",
+  "update": "wave 2",
+  "script": "wave 2",
+  "lead": "sweep, unattended daemon passes, verification"
+ },
+ "areas_not_covered": [
+  "ssh-transport"
+ ],
+ "areas_partially_covered": {
+  "mcp-cmdfile": "only sweep rows; hostile stems/ids with the correct YAML shape not reached",
+  "config-migration": "destination edge cases not reached",
+  "acp-protocol": "16 MB / 50x1 MB frames, --apply-config-updates end-to-end, --screenshot-file PNG validation not reached",
+  "tmux-parser/tmux-layout": "20-command control-mode reply-shape differential vs tmux not reached (layout acceptance differential done)",
+  "config-yaml": "config-load malformed-file/overwrite behaviour and env-vs-file precedence not reached",
+  "fonts-shape": "size-0 path only (driver fixes size params)",
+  "update-signature/update-extract": "accept path and live flow not reachable: no loopback override for the hard-coded release URL; test key does not match the pinned key",
+  "mux-daemon": "notification queue/drain semantics, worktrees, geometry storms, two daemons on one state dir, read-only state dir at stop, .lock holder not reached; sweep mux-cmd tier 75% invalid (daemon death unreproduced); lead's invariant fuzz was weak"
+ },
+ "top_findings": [
+  {
+   "id": "PT-001",
+   "severity": "high",
+   "title": "TmuxLayout::parse has no recursion depth limit: a layout string nested >=20000 deep aborts the process with a stack overflow"
+  },
+  {
+   "id": "PT-002",
+   "severity": "high",
+   "title": "Silent agent (never answers initialize) hangs the harness past --timeout-seconds and --idle-timeout-seconds"
+  },
+  {
+   "id": "PT-003",
+   "severity": "high",
+   "title": "Agent dying mid-prompt (exit 9, SIGKILL, SIGTERM, exit 0) is reported as an RPC error but the harness exits 0 after a pointless idle wait"
+  },
+  {
+   "id": "PT-004",
+   "severity": "high",
+   "title": "Agent message chunks are written RAW to the harness stdout and transcript: OSC 52 clipboard write, OSC 0 title, OSC 8 hyperlink and SGR from the agent reach the operator's terminal unescaped"
+  },
+  {
+   "id": "PT-005",
+   "severity": "high",
+   "title": "GLSL->WGSL transpiler aborts with a stack overflow (SIGABRT, exit 134) on ~2300-deep nested `if` / ~4800-deep nested parentheses"
+  },
+  {
+   "id": "PT-006",
+   "severity": "high",
+   "title": "`par-mux plugin install` preview, `--trust` install and `plugin list` print manifest `version`/`description` raw: OSC 52 clipboard writes, screen clears and SGR reach the user's terminal; a newline in a hook command spoofs the preview layout"
+  }
+ ],
+ "rails_not_honored": [
+  "server cap briefly exceeded: four daemons alive for under five seconds while the lead probed four hostile names through the library's connect_or_spawn in one loop"
+ ],
+ "deliverables": [
+  "report.html",
+  "report.md",
+  "findings.json",
+  "idmap.json",
+  "build_report.py",
+  "coverage.md",
+  "coverage/*.md",
+  "repro/*.sh + run-all.sh",
+  "evidence/",
+  "sweep.tsv",
+  "sweep-daemon.tsv",
+  "sweep-anomalies.md",
+  "sweep.py",
+  "lead_daemon_tests.py",
+  "lead_verify.sh",
+  "fix-confirmation.md",
+  "corpus-results.txt",
+  "VERDICT.md",
+  "HANDOFF.md",
+  "METHOD.md",
+  "summary.json",
+  "ARTIFACT_ID.txt",
+  "ARTIFACT_URL.txt",
+  "DONE"
+ ]
+}

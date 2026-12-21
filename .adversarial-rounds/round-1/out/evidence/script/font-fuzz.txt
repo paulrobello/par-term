@@ -1,0 +1,48 @@
+# font mutation fuzz: 200 byte flips + 60 truncations of DejaVuSansMono.ttf x2 ops
+runs 520 exit histogram {('font-load', 0): 260, ('font-shape', 0): 260}; accepted 520; none >0.5s; none exit 3/134
+# crafted
+craft_adv_max.ttf      FONT-SHAPE glyphs=14 total_advance=338772 RESULT ok=true op=
+rss_kb=8448 
+craft_ilf.ttf          FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8448 
+craft_ng0.ttf          FONT-SHAPE glyphs=14 total_advance=0 RESULT ok=true op=font-
+rss_kb=8448 
+craft_ng1.ttf          FONT-SHAPE glyphs=14 total_advance=6165 RESULT ok=true op=fo
+rss_kb=8448 
+craft_ng65535.ttf      FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8464 
+craft_nhm0.ttf         FONT-SHAPE glyphs=14 total_advance=14336 RESULT ok=true op=f
+rss_kb=8464 
+craft_nhm65535.ttf     FONT-SHAPE glyphs=14 total_advance=14336 RESULT ok=true op=f
+rss_kb=8448 
+craft_nt0.ttf          FONT-SHAPE glyphs=14 total_advance=7000 RESULT ok=true op=fo
+rss_kb=8448 
+craft_nt65535.ttf      FONT-SHAPE glyphs=14 total_advance=7000 RESULT ok=true op=fo
+rss_kb=8448 
+craft_off_cmap.ttf     FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8448 
+craft_off_glyf.ttf     FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8448 
+craft_off_head.ttf     FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8448 
+craft_off_hmtx.ttf     FONT-SHAPE glyphs=14 total_advance=14336 RESULT ok=true op=f
+rss_kb=8464 
+craft_off_loca.ttf     FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8448 
+craft_pad1m.ttf        FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8464 
+craft_pad64m.ttf       FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=135776 
+craft_upm0.ttf         FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8448 
+craft_upm1.ttf         FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8464 
+craft_upm65535.ttf     FONT-SHAPE glyphs=14 total_advance=17262 RESULT ok=true op=f
+rss_kb=8448 
+# tiny
+tiny_0: 
+tiny_1: 
+tiny_2: 
+tiny_3: 
+tiny_4: 
+tiny_5: 

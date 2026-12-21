@@ -1,0 +1,4 @@
+[chat:agent]
+^[]52;c;aGVsbG8=^G^[]0;pwned^G^[[31mRED^[[0m
+
+DEFECT: 2 stdout line(s) carry raw ESC (OSC 52 clipboard / OSC 0 title / SGR) from agent text

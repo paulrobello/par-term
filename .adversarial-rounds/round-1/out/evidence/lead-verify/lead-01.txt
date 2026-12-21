@@ -1,0 +1,8 @@
+DAEMON_PID=95937
+new-session: (0, '$0', '')
+first refused split (15 ok before): rc=1 err=par-mux: pty error: Failed to spawn process: dup of fd 63 failed
+daemon alive: True | version: rc=2 out='' err='par-mux: command prelude failed: server closed the connection; command not sent'
+list-windows -a: rc=2 out='' err='par-mux: command prelude failed: server closed the connection; command not sent'
+--stop: rc=1 err='Error: Broken pipe (os error 32)'
+DEFECT: daemon is alive but refuses every control client (version/list-windows/--stop all failed)
+TEARDOWN-DEADLINE: daemon 95937 still alive; killing MY recorded pid

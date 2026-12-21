@@ -1,0 +1,8 @@
+ACP harness
+agent: Mut silent (mut.silent)
+cwd: /tmp/mux-test/acp
+par-term mcp-server bin: /tmp/mux-test/acp/bin/par-term
+auto_approve: true
+apply_config_updates: false
+auto_recover: true
+

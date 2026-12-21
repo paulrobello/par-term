@@ -1,0 +1,10 @@
+baseline {'VmRSS': '8544 kB', 'Threads': '7', 'fds': '10'}
+after 500 one-shot raw connections: {'VmRSS': '14592 kB', 'Threads': '9', 'fds': '14'}
+after 1500 one-shot raw connections: {'VmRSS': '16448 kB', 'Threads': '9', 'fds': '14'}
+after 3000 one-shot raw connections: {'VmRSS': '15936 kB', 'Threads': '9', 'fds': '14'}
+after 5000 one-shot raw connections: {'VmRSS': '16624 kB', 'Threads': '9', 'fds': '14'}
+after 1500 one-shot CLI clients: {'VmRSS': '15392 kB', 'Threads': '9', 'fds': '14'} before: {'VmRSS': '16624 kB', 'Threads': '9', 'fds': '14'}
+after a state change + 1.5 s: {'VmRSS': '13056 kB', 'Threads': '9', 'fds': '14'}
+released: True
+rss2 exit=0
+03:20:36

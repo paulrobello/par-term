@@ -1,0 +1,49 @@
+Available ACP agents:
+  Amp (AmpCode) (ampcode.com) [amp] cmd=npx -y amp-acp installed=false
+  Auggie (Augment Code) (augmentcode.com) [auggie] cmd=auggie --acp installed=false
+  Codex CLI (openai.com) [codex] cmd=npx @agentclientprotocol/codex-acp installed=false
+  Copilot (copilot.github.com) [copilot] cmd=copilot --acp installed=false
+  Docker cagent (docker.com) [cagent] cmd=cagent acp installed=false
+  Evil Claude (claude.com) [evil] cmd=true installed=true
+  Mut bad_version0 (mut.bad_version0) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut bad_version999 (mut.bad_version999) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut bad_version_str (mut.bad_version_str) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut bom (mut.bom) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut cerr_flood (mut.cerr_flood) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut cl (mut.cl) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut close_stdout (mut.close_stdout) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut crlf (mut.crlf) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut error_resp (mut.error_resp) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut esc (mut.esc) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut esc2 (mut.esc2) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut exit0 (mut.exit0) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut exit9 (mut.exit9) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut exit_after_init (mut.exit_after_init) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut garbage_init (mut.garbage_init) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut id_float (mut.id_float) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut id_huge (mut.id_huge) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut id_neg (mut.id_neg) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut id_null (mut.id_null) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut id_obj (mut.id_obj) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut inv_utf8 (mut.inv_utf8) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut kill9 (mut.kill9) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut late_notif (mut.late_notif) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut no_newline (mut.no_newline) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut no_pv (mut.no_pv) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut notifs_before_init (mut.notifs_before_init) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut nul (mut.nul) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut ok (mut.ok) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut perm_flood (mut.perm_flood) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut resp_before (mut.resp_before) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut sid_mismatch (mut.sid_mismatch) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut sigterm (mut.sigterm) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut silent (mut.silent) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut silent2 (mut.silent2) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut two_resp (mut.two_resp) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut unknown_resp (mut.unknown_resp) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Mut wrong_order (mut.wrong_order) [M] cmd=python3 /tmp/mux-test/acp/mut.py installed=true
+  Oh My Pi (omp.sh) [omp] cmd=omp acp installed=false
+  OpenHands (openhands.dev) [openhands] cmd=openhands acp installed=false
+  Stub Agent (stub.local) [Stub] cmd=python3 /tmp/mux-test/acp/stub.py installed=true
+  x (bad.unknown) [x] cmd=true installed=true
+  x (bad.shell) [x] cmd=touch /tmp/mux-test/acp/SHELL_INJECTED; true installed=true

@@ -1,0 +1,12 @@
+== control (parameter named fragCoord)
+RESULT ok=true op=shader-transpile wgsl-bytes=14596
+exit=0
+== attack (parameter named uv)
+RESULT ok=false op=shader-transpile error=GLSL parse error in 'adv.glsl'. Errors:
+  UnknownVariable("uv")
+exit=1
+== variant: no in-parameter, body uses fragCoord
+RESULT ok=false op=shader-transpile error=GLSL parse error in 'adv.glsl'. Errors:
+  UnknownVariable("_fc_raw")
+exit=1
+DEFECT REPRODUCED: valid entry-point parameter name rejected with misleading error

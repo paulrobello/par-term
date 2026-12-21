@@ -1,0 +1,6 @@
+flat_if_2000: exit=0 rss_kb=10336 elapsed_ms=11 wgsl-bytes=152542
+nest_while_500: exit=0 rss_kb=43648 elapsed_ms=40 wgsl-bytes=7046526
+nest_while_1000: exit=0 rss_kb=149104 elapsed_ms=143 wgsl-bytes=28078526
+nest_while_2000: exit=0 rss_kb=565376 elapsed_ms=613 wgsl-bytes=112142526
+bytes(2000)/bytes(500) = 15 (linear ~4, quadratic ~16)
+DEFECT REPRODUCED: output grows quadratically with nesting depth
