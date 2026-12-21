@@ -43,6 +43,16 @@ New to par-term? The [Getting Started Guide](docs/guides/GETTING_STARTED.md) wal
 
 ## What's New
 
+### 0.61.0
+
+A hardening release: the surfaces hostile input can reach — the shader transpiler, the self-update extractor, the MCP server, the ACP harness, the tmux layout parser — survive it, the agent roster sets a superseded claim apart, and closing the active tab lands the highlight on a visible tab. Core 0.100.5 keeps OSC 8 hyperlinks clickable through par-mux attach and no longer strands the cursor on resize; the bundled par-mux daemon needs restaging after install.
+
+- **Superseded agent claims** — a pane whose agent conversation another pane of the same agent has taken over stays on the roster, marked superseded: no question, blocked or done-unseen badges, skipped by the next-agent shortcut, listed last in the palette. See [MUX.md](docs/features/MUX.md).
+- **Hostile-input hardening** — round 1 of the adversarial campaign: the GLSL transpiler caps shader nesting where naga recursion used to abort, the self-update extractor clamps file permissions and caps zip bombs, the MCP server validates config writes, the ACP harness stops hanging and stops leaking OSC escapes, and the tmux layout parser survives deep nesting.
+- **Visible tab successor** — closing the active tab activates the nearest visible tab instead of a hidden one, whose content used to render while the tab bar highlighted nothing.
+- **Core 0.100.5** — OSC 8 hyperlinks survive par-mux attach and re-seed, resizing no longer strands the cursor away from its text (0.100.4), the daemon's accept loop survives a low descriptor limit, and legacy `%layout-change` short forms are accepted. Restage the bundled daemon with `scripts/build-par-mux.sh` after installing.
+- **Sub-crates** — `par-term-acp` 0.7.3, `par-term-ssh` 0.2.7, `par-term-config` 0.22.2, `par-term-fonts` 0.5.2, `par-term-input` 0.2.4, `par-term-keybindings` 0.3.2, `par-term-mcp` 0.3.4, `par-term-scripting` 0.4.3, `par-term-terminal` 0.12.2, `par-term-tmux` 0.3.6, `par-term-update` 0.6.5, `par-term-mux` 0.7.5, `par-term-render` 0.16.2; root 0.61.0.
+
 ### 0.60.1
 
 A stability release: resizing a window no longer leaves blank strips on a full-screen program, a par-mux pane redraws at its new size after a layout change, and a sign-in URL painted across two rows opens whole. Core 0.100.2 repairs the par-mux daemon after a second adversarial review; the bundled par-mux daemon needs restaging after install.

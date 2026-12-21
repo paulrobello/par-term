@@ -3712,7 +3712,7 @@ dependencies = [
 
 [[package]]
 name = "par-term"
-version = "0.60.1"
+version = "0.61.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3794,7 +3794,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-acp"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "dirs",
  "libc",
@@ -3821,7 +3821,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-config"
-version = "0.22.1"
+version = "0.22.2"
 dependencies = [
  "anyhow",
  "dirs",
@@ -3891,7 +3891,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-fonts"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "fontdb",
@@ -3906,7 +3906,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-input"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "arboard",
  "log",
@@ -3927,7 +3927,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-keybindings"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "log",
  "par-term-config",
@@ -3936,7 +3936,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-mcp"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "base64",
  "dirs",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-mux"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "base64",
  "log",
@@ -3961,7 +3961,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-render"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3986,7 +3986,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-scripting"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "libc",
  "log",
@@ -4027,7 +4027,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-ssh"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "dirs",
  "log",
@@ -4037,7 +4037,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-terminal"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "log",
  "par-term-config",
@@ -4052,7 +4052,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-tmux"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "hostname",
  "jiff",
@@ -4065,7 +4065,7 @@ dependencies = [
 
 [[package]]
 name = "par-term-update"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "anyhow",
  "jiff",

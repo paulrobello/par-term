@@ -1,6 +1,6 @@
 [package]
 name = "par-term-render"
-version = "0.16.1"
+version = "0.16.2"
 edition.workspace = true
 rust-version.workspace = true
 description = "GPU-accelerated rendering engine for par-term terminal emulator"
