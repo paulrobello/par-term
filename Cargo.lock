@@ -634,9 +634,9 @@ dependencies = [
 
 [[package]]
 name = "cipher"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
 dependencies = [
  "crypto-common",
  "inout",
@@ -1302,9 +1302,9 @@ dependencies = [
 
 [[package]]
 name = "fearless_simd"
-version = "1.3.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
 
 [[package]]
 name = "fearless_simd_macros"
@@ -3685,9 +3685,9 @@ dependencies = [
 
 [[package]]
 name = "par-mux"
-version = "0.100.4"
+version = "0.100.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "088168e58997ad496d65ce0932dcbfbe55481d5acdd1777f6ac10cc4cde23181"
+checksum = "83f7c49cac9f3c17ca09b56be9d0eda6c8cf05f7afe212243c5690f56a6cc984"
 dependencies = [
  "base64",
  "crossbeam-channel",
@@ -3842,9 +3842,9 @@ dependencies = [
 
 [[package]]
 name = "par-term-emu-core"
-version = "0.100.4"
+version = "0.100.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "634dd144853fcf0ba257ebd94b81254c4a76c23925d6937b59629348fca2d80c"
+checksum = "4f9d8b3cd615f23e2b2da5f592e62d28130140eebce0cab4b7668d035f520cac"
 dependencies = [
  "base64",
  "bitflags 2.13.2",
@@ -3872,9 +3872,9 @@ dependencies = [
 
 [[package]]
 name = "par-term-emu-core-rust"
-version = "0.100.4"
+version = "0.100.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db8eee0b18111fbe39fcd477cfd2f6207c564f81b092e1b794677931c91c5fff"
+checksum = "e3ba3c4ab5840d5cdbadea244959ac6dfb085d3e0954613adec4f3d9eb2e1bda"
 dependencies = [
  "base64",
  "flate2",
