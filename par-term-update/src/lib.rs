@@ -9,6 +9,7 @@
 //! - `signature`: Detached minisign signature verification for downloaded releases
 
 pub mod binary_ops;
+pub mod error;
 pub mod http;
 pub mod install_methods;
 pub mod manifest;

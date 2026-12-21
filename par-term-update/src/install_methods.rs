@@ -76,6 +76,38 @@ pub(crate) fn detect_installation_from_path(path: &str) -> InstallationType {
 const REQUIRED_CODE_REQUIREMENT: &str =
     "anchor apple generic and certificate leaf[subject.OU] = \"QMLVG482FY\"";
 
+/// Escape control characters and bound the length of a path taken from an
+/// archive entry or manifest, so an attacker-controlled name cannot inject
+/// terminal escape sequences into an error, a log line or a terminal title
+/// (update-02). Non-control text passes through unchanged.
+pub(crate) fn sanitize_for_error(raw: &str) -> String {
+    const MAX_CHARS: usize = 200;
+    let mut out = String::with_capacity(raw.len().min(MAX_CHARS) + 16);
+    let mut chars = raw.chars();
+    for _ in 0..MAX_CHARS {
+        let Some(c) = chars.next() else {
+            break;
+        };
+        match c {
+            '\x1b' => out.push_str("\\x1b"),
+            c if (c as u32) < 0x20 || c == '\x7f' => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    if chars.next().is_some() {
+        out.push_str("…(truncated)");
+    }
+    out
+}
+
+/// Per-entry and total uncompressed-size caps for archive extraction (update-04).
+///
+/// par-term release bundles are a few tens of MB, so a single entry above
+/// 128 MiB or an archive expanding past 1 GiB is a zip bomb, not an update.
+/// The download cap in [`crate::http`] bounds only the compressed bytes.
+const MAX_ENTRY_UNCOMPRESSED_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_TOTAL_UNCOMPRESSED_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Install update for macOS .app bundle.
 ///
 /// The archive is extracted into a **staging directory beside the live bundle**,
@@ -142,7 +174,24 @@ pub(crate) fn install_macos_bundle(
 /// Extract the release archive into `staged_app`, inside the staging directory.
 /// Public so external test drivers can attack the extraction path directly.
 pub fn extract_bundle(staged_app: &std::path::Path, zip_data: &[u8]) -> Result<(), String> {
+    extract_bundle_with_limits(
+        staged_app,
+        zip_data,
+        MAX_ENTRY_UNCOMPRESSED_BYTES,
+        MAX_TOTAL_UNCOMPRESSED_BYTES,
+    )
+}
+
+/// [`extract_bundle`] with explicit uncompressed-size caps, so the test
+/// drivers can exercise the cap logic without a 200 MiB fixture.
+pub fn extract_bundle_with_limits(
+    staged_app: &std::path::Path,
+    zip_data: &[u8],
+    max_entry_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<(), String> {
     use std::io::Cursor;
+    use std::io::{Read, Write};
     use zip::ZipArchive;
 
     let reader = Cursor::new(zip_data);
@@ -151,14 +200,28 @@ pub fn extract_bundle(staged_app: &std::path::Path, zip_data: &[u8]) -> Result<(
     // Find the top-level .app directory name in the archive
     let app_prefix = find_app_prefix(&mut archive)?;
 
+    let mut total_uncompressed: u64 = 0;
+    let mut files_extracted: usize = 0;
+
     for i in 0..archive.len() {
         let mut file = archive
             .by_index(i)
             .map_err(|e| format!("Failed to read zip entry: {}", e))?;
 
+        let entry_name = file
+            .name()
+            .map_err(|e| format!("Failed to read zip entry name: {}", e))?
+            .to_string();
+
         let outpath = match file.enclosed_name() {
             Some(path) => path.to_owned(),
-            None => continue,
+            None => {
+                log::warn!(
+                    "Skipping zip entry with unsafe path: {}",
+                    sanitize_for_error(&entry_name)
+                );
+                continue;
+            }
         };
 
         // Strip the top-level .app directory from the zip path
@@ -199,32 +262,81 @@ pub fn extract_bundle(staged_app: &std::path::Path, zip_data: &[u8]) -> Result<(
                 .map_err(|e| format!("Failed to create directory: {}", e))?;
         }
 
-        // Extract file
-        let mut outfile = std::fs::File::create(&final_path)
-            .map_err(|e| format!("Failed to create file {}: {}", final_path.display(), e))?;
-        std::io::copy(&mut file, &mut outfile)
-            .map_err(|e| format!("Failed to write file: {}", e))?;
+        // Extract file, enforcing the uncompressed-size caps while streaming
+        // (update-04). The declared size is never trusted; the copy is the
+        // authoritative count, so a lying local header cannot bypass the cap.
+        let mut outfile = std::fs::File::create(&final_path).map_err(|e| {
+            format!(
+                "Failed to create file {}: {}",
+                sanitize_for_error(&final_path.display().to_string()),
+                e
+            )
+        })?;
+        let mut entry_bytes: u64 = 0;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = file
+                .read(&mut buf)
+                .map_err(|e| format!("Failed to read zip entry: {}", e))?;
+            if n == 0 {
+                break;
+            }
+            entry_bytes += n as u64;
+            total_uncompressed += n as u64;
+            if entry_bytes > max_entry_bytes {
+                return Err(format!(
+                    "Zip entry '{}' exceeds the per-entry uncompressed cap \
+                     ({} > {} bytes). Update aborted; the current version is untouched.",
+                    sanitize_for_error(&entry_name),
+                    entry_bytes,
+                    max_entry_bytes
+                ));
+            }
+            if total_uncompressed > max_total_bytes {
+                return Err(format!(
+                    "Archive exceeds the total uncompressed cap ({} bytes). \
+                     Update aborted; the current version is untouched.",
+                    max_total_bytes
+                ));
+            }
+            outfile
+                .write_all(&buf[..n])
+                .map_err(|e| format!("Failed to write file: {}", e))?;
+        }
+        files_extracted += 1;
 
-        // Set executable permission on macOS/Linux
+        // Clamp archive permission bits to 0755/0644 semantics (update-01): a
+        // malicious archive can no longer stage setuid/setgid/sticky or
+        // world-writable files, and the exec bits survive only when the
+        // archive entry itself carried them.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             if let Some(mode) = file.unix_mode() {
+                let mode = sanitized_unix_mode(mode);
                 std::fs::set_permissions(&final_path, std::fs::Permissions::from_mode(mode))
                     .map_err(|e| format!("Failed to set permissions: {}", e))?;
             }
         }
     }
 
-    if !staged_app.exists() {
+    if files_extracted == 0 {
         return Err(format!(
-            "The release archive did not produce a bundle at {}. \
+            "The release archive contained no extractable files for bundle {}. \
              Update aborted; the current version is untouched.",
             staged_app.display()
         ));
     }
 
     Ok(())
+}
+
+/// Clamp an archive entry's unix mode to 0755/0644 semantics (update-01): keep
+/// the exec bits only if the archive entry had them, strip setuid/setgid/
+/// sticky and group/other write bits, never below 0644.
+#[cfg(unix)]
+fn sanitized_unix_mode(mode: u32) -> u32 {
+    0o644 | (mode & 0o111)
 }
 
 /// Run the Gatekeeper gates against the **staged** bundle.
@@ -404,25 +516,63 @@ fn sync_parent_dir(path: &std::path::Path) {
 #[cfg(not(unix))]
 fn sync_parent_dir(_path: &std::path::Path) {}
 
-/// Find the top-level .app directory name in the zip archive.
+/// Find the top-level .app directory name in the zip archive, from the first
+/// entry that both mentions `.app/` and survives the zip-slip check. Deriving
+/// the prefix from an entry the extraction loop will later reject silently
+/// drops every legitimate entry (update-03).
 fn find_app_prefix(
     archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
 ) -> Result<String, String> {
     for i in 0..archive.len() {
         let file = archive
             .by_index(i)
-            .map_err(|e| format!("Failed to read zip entry: {}", e))?;
+            .map_err(|e| format!("Failed to read by_index: {}", e))?;
         let name = file
             .name()
             .map_err(|e| format!("Failed to read zip entry name: {}", e))?
             .to_string();
         // Look for paths like "par-term.app/" or "par-term.app/Contents/..."
-        if let Some(app_end) = name.find(".app/") {
-            let prefix = &name[..app_end + 5]; // includes ".app/"
-            return Ok(prefix.to_string());
+        let Some(app_end) = name.find(".app/") else {
+            continue;
+        };
+        if file.enclosed_name().is_none() {
+            log::warn!(
+                "Skipping zip entry with unsafe path while locating the bundle prefix: {}",
+                sanitize_for_error(&name)
+            );
+            continue;
         }
+        let prefix = &name[..app_end + 5]; // includes ".app/"
+        return Ok(prefix.to_string());
     }
     Err("Could not find .app bundle in zip archive".to_string())
+}
+
+/// Refuse self-update for package-managed installations with a message naming
+/// the manager's own upgrade command (update-06). The CLI path must run this
+/// BEFORE its first network request, so an offline Homebrew/cargo user gets
+/// the upgrade command instead of a connection error.
+pub fn refuse_managed_installation(installation: &InstallationType) -> Result<(), String> {
+    match installation {
+        InstallationType::Homebrew => Err(
+            "par-term is installed via Homebrew. Please update with:\n  \
+             brew upgrade --cask par-term"
+                .to_string(),
+        ),
+        InstallationType::CargoInstall => {
+            Err("par-term is installed via cargo. Please update with:\n  \
+             cargo install par-term"
+                .to_string())
+        }
+        InstallationType::MacOSBundle | InstallationType::StandaloneBinary => Ok(()),
+    }
+}
+
+/// [`refuse_managed_installation`] for a given executable path: detect the
+/// install origin and refuse the managed ones, without touching the network.
+/// A CLI maps this to its pre-flight step, ahead of any HTTP request.
+pub fn install_origin_preflight_for(exe_path: &str) -> Result<(), String> {
+    refuse_managed_installation(&detect_installation_from_path(exe_path))
 }
 
 /// Install update for standalone binary (Linux/Windows).
@@ -642,5 +792,240 @@ mod tests {
             InstallationType::StandaloneBinary.description(),
             "standalone binary"
         );
+    }
+
+    // --- adversarial round 1 regressions (update-01..07) ---
+
+    /// Build a zip in memory with optional unix modes per entry.
+    fn build_zip(entries: &[(&str, &[u8], Option<u32>)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data, mode) in entries {
+            let mut opts = zip::write::SimpleFileOptions::default();
+            if let Some(m) = mode {
+                opts = opts.unix_permissions(*m);
+            }
+            zw.start_file(*name, opts).expect("start_file");
+            zw.write_all(data).expect("write entry");
+        }
+        zw.finish().expect("finish").into_inner()
+    }
+
+    fn extract_with_default_caps(staged: &std::path::Path, zip_data: &[u8]) -> Result<(), String> {
+        extract_bundle_with_limits(staged, zip_data, 128 * 1024 * 1024, 1024 * 1024 * 1024)
+    }
+
+    /// update-01: an entry carrying mode 04755 must not stage a setuid file.
+    /// The zip crate masks unix_mode() to 0777 on read, so the crafted mode is
+    /// asserted directly on the clamp.
+    #[test]
+    fn pt015_setuid_bit_stripped() {
+        assert_eq!(sanitized_unix_mode(0o4755), 0o755);
+        assert_eq!(sanitized_unix_mode(0o2755), 0o755);
+        assert_eq!(sanitized_unix_mode(0o1777), 0o755);
+        assert_eq!(sanitized_unix_mode(0o777), 0o755);
+        assert_eq!(sanitized_unix_mode(0o666), 0o644);
+        assert_eq!(sanitized_unix_mode(0o444), 0o644);
+        assert_eq!(sanitized_unix_mode(0), 0o644);
+    }
+
+    /// update-01: archive modes 0777/0666/0444 must extract as 0755/0644/0644,
+    /// never world-writable, never below 0644, whatever the umask is.
+    #[test]
+    fn pt015_world_writable_modes_clamped() {
+        let zip_data = build_zip(&[
+            ("par-term.app/rwxall", b"x", Some(0o777)),
+            ("par-term.app/worldw", b"x", Some(0o666)),
+            ("par-term.app/locked", b"x", Some(0o444)),
+            (
+                "par-term.app/Contents/MacOS/par-term",
+                b"#!/bin/sh\n",
+                Some(0o755),
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let staged = dir.path().join("par-term.app");
+
+        extract_with_default_caps(&staged, &zip_data).expect("extract");
+
+        use std::os::unix::fs::PermissionsExt;
+        let mode_of = |name: &str| {
+            std::fs::metadata(staged.join(name))
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode_of("rwxall"), 0o755, "0777 must clamp to 0755");
+        assert_eq!(mode_of("worldw"), 0o644, "0666 must clamp to 0644");
+        assert_eq!(mode_of("locked"), 0o644, "0444 must clamp to 0644");
+        assert_eq!(
+            mode_of("Contents/MacOS/par-term"),
+            0o755,
+            "exec bit must survive"
+        );
+    }
+
+    /// update-02: a failure naming an entry that carries ANSI escapes must
+    /// never emit raw control bytes, and must be length-bounded.
+    #[test]
+    fn pt038_error_escapes_control_bytes() {
+        let long = "k".repeat(250) + "\x1b]0;pwn\x07" + &"k".repeat(250);
+        let zip_data = build_zip(&[
+            ("par-term.app/ok.txt", b"ok", Some(0o644)),
+            (&format!("par-term.app/{long}"), b"x", Some(0o644)),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let staged = dir.path().join("par-term.app");
+
+        let err = extract_with_default_caps(&staged, &zip_data)
+            .expect_err("a 508-byte component must fail to create on unix");
+
+        assert!(
+            !err.contains('\x1b') && !err.contains('\x07'),
+            "raw control bytes must not reach the error text: {err:?}"
+        );
+        assert!(
+            err.contains("…(truncated)"),
+            "attacker-length names must be bounded: {err:?}"
+        );
+    }
+
+    /// update-02, non-FS check of the helper itself (runs on every OS): control
+    /// bytes escaped, length bounded.
+    #[test]
+    fn pt038_sanitizer_escapes_and_bounds() {
+        let long = "a".repeat(500);
+        let out = sanitize_for_error(&long);
+        assert!(out.chars().count() <= 200 + "…(truncated)".len());
+        assert_eq!(
+            sanitize_for_error("a\x1b[31mb\x07c\x00d"),
+            "a\\x1b[31mb\\x07c\\x00d"
+        );
+        assert_eq!(sanitize_for_error("plain.txt"), "plain.txt");
+    }
+
+    /// update-03: a zip whose first '.app/' entry is a zip-slip name must not
+    /// confuse the prefix — the legitimate entries extract, the rejected entry
+    /// is skipped with a warning, and the result succeeds with real files.
+    #[test]
+    fn pt039_prefix_from_skipped_entry_extracts_legit_files() {
+        let zip_data = build_zip(&[
+            ("../../x.app/y", b"e", Some(0o644)),
+            ("par-term.app/Contents/Info.plist", b"plist", Some(0o644)),
+            ("par-term.app/ok.txt", b"ok", Some(0o644)),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let staged = dir.path().join("par-term.app");
+
+        extract_with_default_caps(&staged, &zip_data).expect("extract");
+
+        assert_eq!(
+            std::fs::read_to_string(staged.join("Contents/Info.plist")).expect("read"),
+            "plist"
+        );
+        assert_eq!(
+            std::fs::read_to_string(staged.join("ok.txt")).expect("read"),
+            "ok"
+        );
+    }
+
+    /// update-03: success must require at least one extracted FILE, not merely
+    /// that the bundle directory exists (a dir-only archive must error).
+    #[test]
+    fn pt039_no_files_extracted_is_error() {
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zw.add_directory(
+            "par-term.app/",
+            zip::write::SimpleFileOptions::default().unix_permissions(0o755),
+        )
+        .expect("add_directory");
+        let zip_data = zw.finish().expect("finish").into_inner();
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let staged = dir.path().join("par-term.app");
+
+        let err = extract_with_default_caps(&staged, &zip_data)
+            .expect_err("an archive producing zero files must not report success");
+        assert!(
+            err.contains("no extractable files"),
+            "wrong refusal text: {err}"
+        );
+    }
+
+    /// update-04: a single entry larger than the per-entry cap is refused
+    /// while streaming — the file on disk never reaches its full size.
+    #[test]
+    fn pt040_per_entry_cap_refused() {
+        let zip_data = build_zip(&[("par-term.app/bomb.bin", &vec![0u8; 16 * 1024], Some(0o644))]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let staged = dir.path().join("par-term.app");
+
+        let err = extract_bundle_with_limits(&staged, &zip_data, 1024, u64::MAX)
+            .expect_err("a 16 KiB entry must trip a 1 KiB per-entry cap");
+        assert!(
+            err.contains("per-entry uncompressed cap"),
+            "wrong refusal text: {err}"
+        );
+    }
+
+    /// update-04: many small entries must trip the TOTAL cap.
+    #[test]
+    fn pt040_total_cap_refused() {
+        let zip_data = build_zip(&[
+            ("par-term.app/a.bin", &vec![0u8; 512], Some(0o644)),
+            ("par-term.app/b.bin", &vec![0u8; 512], Some(0o644)),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let staged = dir.path().join("par-term.app");
+
+        let err = extract_bundle_with_limits(&staged, &zip_data, u64::MAX, 800)
+            .expect_err("two 512-byte entries must trip an 800-byte total cap");
+        assert!(
+            err.contains("total uncompressed cap"),
+            "wrong refusal text: {err}"
+        );
+    }
+
+    /// update-04 control: the same archives extract cleanly under generous
+    /// caps, so the enforcement is the cap and not the extraction itself.
+    #[test]
+    fn pt040_caps_generous_let_normal_bundles_extract() {
+        let zip_data = build_zip(&[
+            ("par-term.app/a.bin", &vec![0u8; 512], Some(0o644)),
+            (
+                "par-term.app/Contents/MacOS/par-term",
+                b"#!/bin/sh\n",
+                Some(0o755),
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let staged = dir.path().join("par-term.app");
+        extract_bundle_with_limits(&staged, &zip_data, 1024 * 1024, 1024 * 1024)
+            .expect("normal bundle under generous caps");
+    }
+
+    /// update-06: the install-origin preflight must refuse Homebrew and cargo
+    /// installs with the manager's own upgrade command, and allow the two
+    /// in-place-updatable origins — before any network activity.
+    #[test]
+    fn pt042_preflight_refuses_managed_origin() {
+        let err = install_origin_preflight_for("/opt/homebrew/bin/par-term")
+            .expect_err("Homebrew installs must be refused");
+        assert!(
+            err.contains("Homebrew") && err.contains("brew upgrade --cask par-term"),
+            "refusal must name the manager and its command: {err}"
+        );
+
+        let err = install_origin_preflight_for("/home/u/.cargo/bin/par-term")
+            .expect_err("cargo installs must be refused");
+        assert!(
+            err.contains("cargo") && err.contains("cargo install par-term"),
+            "refusal must name the manager and its command: {err}"
+        );
+
+        install_origin_preflight_for("/usr/local/bin/par-term").expect("standalone is updatable");
+        install_origin_preflight_for("/Applications/par-term.app/Contents/MacOS/par-term")
+            .expect(".app bundle is updatable");
     }
 }

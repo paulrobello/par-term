@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// Manifest tracking bundled files
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,13 +52,44 @@ pub enum FileType {
     Other,
 }
 
+/// Reject manifest entry paths that escape the install directory (update-07).
+///
+/// `check_file_status` hashes whatever `dir.join(path)` finds, so an entry
+/// carrying `..` components or an absolute path turns the manifest into a
+/// hash oracle over files outside the install directory. The manifest is
+/// generated data, but its file lives where users and other programs can
+/// edit it, so the entries are validated the moment they are parsed.
+fn validate_manifest_entry_path(path: &str) -> Result<(), String> {
+    let p = Path::new(path);
+    let escapes = p.is_absolute()
+        || p.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        });
+    if escapes {
+        return Err(format!(
+            "Manifest entry path {:?} is not a safe relative path; \
+             absolute paths and '..' components are rejected",
+            crate::install_methods::sanitize_for_error(path)
+        ));
+    }
+    Ok(())
+}
+
 impl Manifest {
     /// Load manifest from a directory
     pub fn load(dir: &Path) -> Result<Self, String> {
         let manifest_path = dir.join("manifest.json");
         let content = fs::read_to_string(&manifest_path)
             .map_err(|e| format!("Failed to read manifest: {}", e))?;
-        serde_json::from_str(&content).map_err(|e| format!("Failed to parse manifest: {}", e))
+        let manifest: Manifest = serde_json::from_str(&content)
+            .map_err(|e| format!("Failed to parse manifest: {}", e))?;
+        for f in &manifest.files {
+            validate_manifest_entry_path(&f.path)?;
+        }
+        Ok(manifest)
     }
 
     /// Save manifest to a directory
@@ -342,5 +373,39 @@ mod tests {
             serde_json::to_string(&FileType::Other).unwrap(),
             "\"other\""
         );
+    }
+
+    /// update-07: a manifest entry carrying '..' components must make
+    /// Manifest::load fail instead of letting check_file_status hash a file
+    /// outside the manifest directory.
+    #[test]
+    fn pt043_manifest_rejects_parent_dir_paths() {
+        let dir = TempDir::new().unwrap();
+        let json = r#"{
+            "version": "1",
+            "generated": "x",
+            "files": [{"path": "../../canary.txt", "sha256": "ab12", "type": "shader"}]
+        }"#;
+        fs::write(dir.path().join("manifest.json"), json).unwrap();
+
+        let err = Manifest::load(dir.path()).expect_err("an escaping entry must be rejected");
+        assert!(
+            err.contains("not a safe relative path"),
+            "wrong refusal text: {err}"
+        );
+    }
+
+    /// update-07: absolute entry paths are rejected the same way.
+    #[test]
+    fn pt043_manifest_rejects_absolute_paths() {
+        let dir = TempDir::new().unwrap();
+        let json = r#"{
+            "version": "1",
+            "generated": "x",
+            "files": [{"path": "/etc/passwd", "sha256": "ab12", "type": "shader"}]
+        }"#;
+        fs::write(dir.path().join("manifest.json"), json).unwrap();
+
+        assert!(Manifest::load(dir.path()).is_err());
     }
 }

@@ -99,12 +99,18 @@ pub struct DownloadUrls {
 pub fn get_download_urls(api_url: &str) -> Result<DownloadUrls, String> {
     let candidates = asset_name_candidates()?;
 
-    let body_str = crate::http::get_validated(api_url, Some("application/vnd.github+json"))?
+    let body_str = crate::http::get_validated(api_url, Some("application/vnd.github+json"))
+        .map_err(|e| crate::error::UpdateError::network("metadata fetch", api_url, e).to_string())?
         .into_body()
         .with_config()
         .limit(crate::http::MAX_API_RESPONSE_SIZE)
         .read_to_string()
-        .map_err(|e| format!("Failed to read response body: {}", e))?;
+        .map_err(|e| {
+            format!(
+                "{} The response may have been truncated or the connection dropped.",
+                crate::error::UpdateError::network("metadata fetch", api_url, e.to_string())
+            )
+        })?;
 
     let json: serde_json::Value =
         serde_json::from_str(&body_str).map_err(|e| format!("Failed to parse JSON: {}", e))?;

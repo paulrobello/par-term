@@ -10,7 +10,10 @@ pub use crate::binary_ops::{
     DownloadUrls, cleanup_old_binary, compute_data_hash, get_asset_name, get_binary_download_url,
     get_checksum_asset_name, get_download_urls,
 };
-pub use crate::install_methods::{InstallationType, detect_installation};
+pub use crate::install_methods::{
+    InstallationType, detect_installation, install_origin_preflight_for,
+    refuse_managed_installation,
+};
 
 use crate::binary_ops::{fetch_expected_hash, fetch_signature_text, verify_hash};
 use crate::install_methods::{install_macos_bundle, install_standalone};
@@ -37,24 +40,8 @@ pub struct UpdateResult {
 pub fn perform_update(new_version: &str, old_version: &str) -> Result<UpdateResult, String> {
     let installation = detect_installation()?;
 
-    // Refuse update for managed installations
-    match &installation {
-        InstallationType::Homebrew => {
-            return Err(
-                "par-term is installed via Homebrew. Please update with:\n  \
-                 brew upgrade --cask par-term"
-                    .to_string(),
-            );
-        }
-        InstallationType::CargoInstall => {
-            return Err("par-term is installed via cargo. Please update with:\n  \
-                 cargo install par-term"
-                .to_string());
-        }
-        InstallationType::MacOSBundle | InstallationType::StandaloneBinary => {
-            // These can be updated in-place
-        }
-    }
+    // Refuse managed installations before any network activity (update-06).
+    refuse_managed_installation(&installation)?;
 
     // Refuse before spending bandwidth on a download this build could never
     // accept. `verify_and_install` re-checks the same condition, so this is a

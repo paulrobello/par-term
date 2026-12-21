@@ -361,17 +361,16 @@ pub fn download_file(url: &str) -> Result<Vec<u8>, String> {
 /// - The HTTP request fails (DNS, connection, TLS, or non-2xx response)
 /// - Reading the response body fails or exceeds the size limit
 pub fn download_file_for(url: &str, policy: &HostPolicy) -> Result<Vec<u8>, String> {
-    get_validated_for(url, None, policy)?
+    get_validated_for(url, None, policy)
+        .map_err(|e| crate::error::UpdateError::network("download", url, e).to_string())?
         .into_body()
         .with_config()
         .limit(MAX_DOWNLOAD_SIZE)
         .read_to_vec()
         .map_err(|e| {
             format!(
-                "Failed to read downloaded content from '{}': {}. \
-                 The response may have been truncated or the connection dropped.",
-                redact_url(url),
-                e
+                "{} The response may have been truncated or the connection dropped.",
+                crate::error::UpdateError::network("download", url, e.to_string())
             )
         })
 }
