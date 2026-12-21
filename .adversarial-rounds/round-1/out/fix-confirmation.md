@@ -1,65 +1,25 @@
-# Fix confirmation — round 1
+# par-term adversarial round 1 — fix confirmation (verification tier)
 
-Round 1 has no prior corpus: `corpus/` is empty, so Phase 0 (regression replay) is a no-op. There are no
-prior-round scripts to replay, **0 regressions** and **0 confirmed fixes**.
+Build under test: fixed worktree `adv-round1-fixes` (commits 2ce48c28, aae8243c, 035f1ed0, eb895870, 6635bc5a), binaries rebuilt in-sandbox (dev-release, 5m11s, BUILD_EXIT=0), swapped over `bin/*.round1` originals. par-mux daemon binary unchanged (core control). Replay: full repro corpus, 2026-12-20 ~20:25 PST, per-script logs /tmp/corpus-fix/ in sandbox par-term-adv.
 
-The baseline handed to round 2 is the set of repro scripts in `out/repro/` (one per defect, named by area:
-`out/idmap.json` maps final ids to scripts). On this build every one of them exits 0, i.e. the defect reproduces.
-In the next round `exit=1` from a script is a confirmed fix, `exit=0` a regression finding, and `124`/`127`/`2`
-neither (see CLAUDE.md Phase 0).
+Convention: round-1 scripts exit 0 iff the defect reproduces. Exit classes below read against each script's verdict lines (skill trap: exits alone are not verdicts).
 
-Lead verification this round (`out/evidence/lead-verify/summary.tsv`): every High and every Medium repro was
-re-run by the lead — 21/21 exit 0. Low-severity repros were each run once by the sub-agent that filed them and are
-marked `lead-verified: no` in the report.
+## Fixed — defect no longer reproduces (exit 1 / NOT REPRODUCED)
 
-| Final id | Area id | Severity | Repro script | On this build | Lead-verified |
-|---|---|---|---|---|---|
-| PT-001 | libs-02 | high | repro/libs-02.sh | exit 0 (reproduces) | yes |
-| PT-002 | acp-01 | high | repro/acp-01.sh | exit 0 (reproduces) | yes |
-| PT-003 | acp-02 | high | repro/acp-02.sh | exit 0 (reproduces) | yes |
-| PT-004 | acp-04 | high | repro/acp-04.sh | exit 0 (reproduces) | yes |
-| PT-005 | script-01 | high | repro/script-01.sh | exit 0 (reproduces) | yes |
-| PT-006 | script-08 | high | repro/script-08.sh | exit 0 (reproduces) | yes |
-| PT-007 | protocol-01 | medium | repro/protocol-01.sh | exit 0 (reproduces) | yes |
-| PT-008 | lifecycle-01 | medium | repro/lifecycle-01.sh | exit 0 (reproduces) | yes |
-| PT-009 | lifecycle-02 | medium | repro/lifecycle-02.sh | exit 0 (reproduces) | yes |
-| PT-010 | libs-03 | medium | repro/libs-03.sh | exit 0 (reproduces) | yes |
-| PT-011 | acp-03 | medium | repro/acp-03.sh | exit 0 (reproduces) | yes |
-| PT-012 | acp-05 | medium | repro/acp-05.sh | exit 0 (reproduces) | yes |
-| PT-013 | acp-06 | medium | repro/acp-06.sh | exit 0 (reproduces) | yes |
-| PT-014 | acp-07 | medium | repro/acp-07.sh | exit 0 (reproduces) | yes |
-| PT-015 | update-01 | medium | repro/update-01.sh | exit 0 (reproduces) | yes |
-| PT-016 | script-02 | medium | repro/script-02.sh | exit 0 (reproduces) | yes |
-| PT-017 | script-03 | medium | repro/script-03.sh | exit 0 (reproduces) | yes |
-| PT-018 | script-04 | medium | repro/script-04.sh | exit 0 (reproduces) | yes |
-| PT-019 | script-07 | medium | repro/script-07.sh | exit 0 (reproduces) | yes |
-| PT-020 | lead-01 | medium | repro/lead-01.sh | exit 0 (reproduces) | yes |
-| PT-021 | lead-02 | medium | repro/lead-02.sh | exit 0 (reproduces) | yes |
-| PT-022 | protocol-02 | low | repro/protocol-02.sh | exit 0 (reproduces) | no |
-| PT-023 | protocol-03 | low | repro/protocol-03.sh | exit 0 (reproduces) | no |
-| PT-024 | protocol-04 | low | repro/protocol-04.sh | exit 0 (reproduces) | no |
-| PT-025 | protocol-05 | low | repro/protocol-05.sh | exit 0 (reproduces) | no |
-| PT-026 | protocol-06 | low | repro/protocol-06.sh | exit 0 (reproduces) | no |
-| PT-027 | protocol-07 | low | repro/protocol-07.sh | exit 0 (reproduces) | no |
-| PT-028 | lifecycle-03 | low | repro/lifecycle-03.sh | exit 0 (reproduces) | no |
-| PT-029 | libs-01 | low | repro/libs-01.sh | exit 0 (reproduces) | no |
-| PT-030 | libs-04 | low | repro/libs-04.sh | exit 0 (reproduces) | no |
-| PT-031 | libs-05 | low | repro/libs-05.sh | exit 0 (reproduces) | no |
-| PT-032 | libs-06 | low | repro/libs-06.sh | exit 0 (reproduces) | no |
-| PT-033 | libs-07 | low | repro/libs-07.sh | exit 0 (reproduces) | no |
-| PT-034 | libs-08 | low | repro/libs-08.sh | exit 0 (reproduces) | no |
-| PT-035 | acp-08 | low | repro/acp-08.sh | exit 0 (reproduces) | no |
-| PT-036 | acp-09 | low | repro/acp-09.sh | exit 0 (reproduces) | no |
-| PT-037 | acp-10 | low | repro/acp-10.sh | exit 0 (reproduces) | no |
-| PT-038 | update-02 | low | repro/update-02.sh | exit 0 (reproduces) | no |
-| PT-039 | update-03 | low | repro/update-03.sh | exit 0 (reproduces) | no |
-| PT-040 | update-04 | low | repro/update-04.sh | exit 0 (reproduces) | no |
-| PT-041 | update-05 | low | repro/update-05.sh | exit 0 (reproduces) | no |
-| PT-042 | update-06 | low | repro/update-06.sh | exit 0 (reproduces) | no |
-| PT-043 | update-07 | low | repro/update-07.sh | exit 0 (reproduces) | no |
-| PT-044 | script-05 | low | repro/script-05.sh | exit 0 (reproduces) | no |
-| PT-045 | script-06 | low | repro/script-06.sh | exit 0 (reproduces) | no |
-| PT-046 | script-09 | low | repro/script-09.sh | exit 0 (reproduces) | no |
-| PT-047 | script-10 | low | repro/script-10.sh | exit 0 (reproduces) | no |
+acp-01..acp-10 (PT-002 initialize bound, PT-003 dead-agent exit 3, PT-004 OSC sanitization, PT-011 version validation, PT-012 bin validation, PT-014 TOML warns, PT-035 transcript clobber) · libs-02 (PT-001 depth bound: no SIGABRT at 200k) · libs-04 (PT-030 Host a=b) · libs-05 (PT-031 known_hosts globs skipped) · libs-06 (PT-032 trailing garbage rejected) · libs-07 (PT-033 non-finite font_size rejected) · script-01 (PT-005 transpiler depth: clean Err, no abort) · script-02/03/05 (PT-016/017/018) · script-04 (3-param mainImage: clean diagnostic) · update-01 (PT-015 setuid stripped) · update-02 (PT-038 sanitized errors) · update-03 (PT-039 zero-file error) · update-04 (PT-040 zip-bomb caps) · update-07 (PT-043 manifest path traversal rejected).
 
-Improvements carry no repro script: IMP-001 (update-IMP-01), IMP-002 (protocol-IMP-01), IMP-003 (libs-IMP-01), IMP-004 (update-IMP-02), IMP-005 (update-IMP-03), IMP-006 (script-IMP-01), IMP-007 (script-IMP-02).
+- libs-08 (PT-034): script still exits 0 because it asserts rejection of `windows+a` (still correct — genuinely invalid). The silent-drop half IS fixed: the same log now carries `KB-ERR line="windows+a" error=Unknown modifier: 'windows'` warnings naming key and error. Fixed with script-criterion mismatch explained.
+- script-06 (1 MB diagnostic): script never asserts (trailing rm makes rc always 0 — vacuous). Measured value in its log: error output 611 bytes now vs 1,000,104 in round 1 — bounded diagnostics confirmed.
+
+## Controls — still reproduce, as expected (unfixed core repo; card 01a296af5662)
+
+protocol-01/02/03/05/06/07 (PT-007,022,023,025,026,027) · script-08 (PT-006 raw escapes) · script-09 (PT-046 silent hooks) · lead-02 (PT-021 socket traversal) · lifecycle-01/02/03 (PT-008, PT-009, PT-028) — all REPRODUCED/OBSERVED verdicts intact.
+- protocol-04 (PT-024): flaky race — 1 of 4 runs reproduced (raw `Error: Broken pipe (os error 32)` on the losing --stop), 3 did not. Control holds; the defect remains open on the core card.
+- libs-01 (PT-029 core half): short `%layout-change` forms still yield no event through the raw parser op — the frontend pads at the app seam (mux.rs replay loop) which this op bypasses. Grammar fix tracked on core card 01a296c36a1b.
+- update-05 (PT-041) / update-06 (PT-042): crate-side distinguishable network error + install-origin preflight landed, but the exits-2 bin mapping and the preflight call site live in the core repo's par-mux CLI — still reproduce as measured; residuals on the core card.
+
+## Triaged residuals (criterion 3 record)
+
+- PT-016 residual: naga indentation-writer memory still O(depth²) though bounded (~460 KB at cap; was 130 MB) — upstream naga candidate, accepted here.
+- PT-036 caveat: screenshot wait bounded at 800 ms (finding demanded reply within 1 s) — accepted.
+- PT-041/042 bin-side mapping: split to the core card (01a296af5662 notes) — not fixable from par-term.
