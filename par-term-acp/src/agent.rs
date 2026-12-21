@@ -128,6 +128,10 @@ pub struct Agent {
     safe_paths: SafePaths,
     /// Path to the binary to use for MCP server (par-term executable).
     mcp_server_bin: PathBuf,
+    /// How long to wait for the agent's `initialize` answer before failing
+    /// the connect phase (PT-002). Settable so the harness can bound the
+    /// connect phase with its own `--timeout-seconds` budget.
+    pub initialize_timeout: std::time::Duration,
 }
 
 impl Agent {
@@ -154,6 +158,7 @@ impl Agent {
             auto_approve: Arc::new(AtomicBool::new(false)),
             safe_paths,
             mcp_server_bin,
+            initialize_timeout: std::time::Duration::from_secs(30),
         }
     }
 
@@ -414,7 +419,6 @@ impl Agent {
         let client = Arc::new(rpc_client);
 
         // --- ACP Handshake (with timeout) ---
-        const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
         // 1. Send `initialize` with par-term client info.
         let init_params = InitializeParams {
@@ -428,7 +432,7 @@ impl Agent {
         };
         log::info!("ACP: sending initialize request");
         let init_response = match tokio::time::timeout(
-            HANDSHAKE_TIMEOUT,
+            self.initialize_timeout,
             client.request("initialize", Some(serde_json::to_value(&init_params)?)),
         )
         .await
@@ -441,8 +445,11 @@ impl Agent {
                 return Err(msg.into());
             }
             Err(_) => {
-                let msg =
-                    "Agent handshake timed out (initialize). Is the agent installed?".to_string();
+                let msg = format!(
+                    "Agent initialize timed out after {}s (agent never answered). \
+                     Is the agent installed?",
+                    self.initialize_timeout.as_secs()
+                );
                 self.set_status(AgentStatus::Error(msg.clone()));
                 let _ = child.kill().await;
                 return Err(msg.into());
@@ -450,6 +457,34 @@ impl Agent {
         };
         if let Some(err) = init_response.error {
             let msg = format!("Initialize failed: {err}");
+            self.set_status(AgentStatus::Error(msg.clone()));
+            let _ = child.kill().await;
+            return Err(msg.into());
+        }
+
+        // PT-011: validate the agent's `initialize` answer against the
+        // protocol version the client offered (1). Any other value — wrong
+        // integer, non-integer, or missing — is a negotiation failure.
+        let init_result = init_response.result.unwrap_or(serde_json::Value::Null);
+        let offered = 1u64;
+        let version_err = match init_result.get("protocolVersion") {
+            None => Some(format!(
+                "Protocol version negotiation failed: agent answered no \
+                 protocolVersion (client offered {offered})"
+            )),
+            Some(v) => match v.as_u64() {
+                None => Some(format!(
+                    "Protocol version negotiation failed: agent answered \
+                     non-integer protocolVersion {v} (client offered {offered})"
+                )),
+                Some(n) if n != offered => Some(format!(
+                    "Protocol version negotiation failed: agent answered \
+                     protocolVersion {n}, client offered {offered}"
+                )),
+                Some(_) => None,
+            },
+        };
+        if let Some(msg) = version_err {
             self.set_status(AgentStatus::Error(msg.clone()));
             let _ = child.kill().await;
             return Err(msg.into());
@@ -542,6 +577,21 @@ impl Agent {
         self.client = None;
         self.session_id = None;
         self.set_status(AgentStatus::Disconnected);
+    }
+
+    /// True when the agent child process has already exited (PT-003).
+    ///
+    /// The harness main loop uses this to skip the idle timeout after the
+    /// agent died: a failed prompt RPC with a dead child must end the run
+    /// immediately instead of waiting out the idle window.
+    pub fn child_has_exited(&mut self) -> bool {
+        match self.child.as_mut() {
+            Some(child) => child
+                .try_wait()
+                .map(|status| status.is_some())
+                .unwrap_or(false),
+            None => false,
+        }
     }
 
     /// Send a prompt to the agent's active session.
@@ -669,6 +719,7 @@ impl Drop for Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FsCapabilities;
     use std::collections::HashMap;
     use std::sync::atomic::Ordering;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -825,10 +876,237 @@ mod tests {
             make_test_config(),
             tx,
             make_safe_paths(),
-            std::path::PathBuf::from("par-term"),
+            std::path::Path::new("par-term").to_path_buf(),
         );
-
         let result = agent.respond_permission(1, "allow", false).await;
         assert!(result.is_err());
+    }
+
+    // -------------------------------------------------------------------
+    // PT-002 / PT-003 / PT-011: subprocess regression tests (unix-only;
+    // python3 is required on macOS and Linux CI runners).
+    // -------------------------------------------------------------------
+
+    /// A tiny ACP agent stub. `{MODE}` selects behaviour: `silent` never
+    /// answers initialize; `bad_version999` answers with protocolVersion
+    /// 999; `die_after_session` answers initialize + session/new then
+    /// os._exit(0); `ok` answers everything normally.
+    #[cfg(unix)]
+    const STUB_PY: &str = r#"import json, os, sys
+mode = "{MODE}"; sid = "stub-1"
+def out(o): sys.stdout.write(json.dumps(o)+"\n"); sys.stdout.flush()
+for line in sys.stdin:
+    line = line.strip()
+    if not line: continue
+    req = json.loads(line); rid, m = req.get("id"), req.get("method", "")
+    if m == "initialize":
+        if mode == "silent": continue
+        v = 999 if mode == "bad_version999" else 1
+        out({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion": v, "agentCapabilities":{}}})
+    elif m == "session/new":
+        out({"jsonrpc":"2.0","id":rid,"result":{"sessionId":sid}})
+        if mode == "die_after_session": sys.stdout.flush(); os._exit(0)
+    elif m == "session/prompt":
+        out({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"stub says hi"}}}})
+        out({"jsonrpc":"2.0","id":rid,"result":{"stopReason":"end_turn"}}
+)"#;
+
+    #[cfg(unix)]
+    fn stub_config(mode: &str, script_path: &std::path::Path) -> AgentConfig {
+        let mut run_command = HashMap::new();
+        run_command.insert(
+            "*".to_string(),
+            format!("python3 {}", script_path.display()),
+        );
+        let mut env = HashMap::new();
+        env.insert("STUB_MODE".to_string(), mode.to_string());
+        AgentConfig {
+            identity: "stub.agent".to_string(),
+            name: "Stub".to_string(),
+            short_name: "stub".to_string(),
+            protocol: "acp".to_string(),
+            r#type: "coding".to_string(),
+            active: Some(true),
+            run_command,
+            env,
+            install_command: None,
+            actions: HashMap::new(),
+            connector_installed: false,
+        }
+    }
+
+    /// Return true when `python3 --version` succeeds.
+    #[cfg(unix)]
+    fn python3_available() -> bool {
+        std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+
+    #[cfg(unix)]
+    fn make_stub_script(mode: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = dir.path().join("stub.py");
+        std::fs::write(&script, STUB_PY.replace("{MODE}", mode)).expect("write stub");
+        (dir, script)
+    }
+
+    /// PT-002: an agent that never answers initialize must fail connect
+    /// within the configured initialize_timeout, not hang forever.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn pt002_silent_agent_initialize_times_out() {
+        if !python3_available() {
+            return;
+        }
+        let (script_dir, script) = make_stub_script("silent");
+        let cwd = script_dir.path().to_path_buf();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut agent = Agent::new(
+            stub_config("silent", &script),
+            tx,
+            make_safe_paths(),
+            std::path::Path::new("par-term").to_path_buf(),
+        );
+        agent.initialize_timeout = std::time::Duration::from_millis(600);
+
+        let started = std::time::Instant::now();
+        let result = agent
+            .connect(
+                &cwd.to_string_lossy(),
+                ClientCapabilities {
+                    fs: FsCapabilities {
+                        read_text_file: true,
+                        write_text_file: true,
+                        list_directory: true,
+                        find: true,
+                    },
+                    terminal: false,
+                    config: true,
+                },
+                &[],
+            )
+            .await;
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "connect must be bounded, took {elapsed:?}"
+        );
+        let err = result.expect_err("silent agent must fail connect");
+        assert!(err.to_string().contains("timed out"), "err: {err}");
+        assert!(matches!(agent.status, AgentStatus::Error(_)));
+    }
+
+    /// PT-003: after the agent child dies, child_has_exited() must report
+    /// the death so the harness loop can skip the idle wait.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn pt003_child_has_exited_true_after_agent_death() {
+        if !python3_available() {
+            return;
+        }
+        let (script_dir, script) = make_stub_script("die_after_session");
+        let cwd = script_dir.path().to_path_buf();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let make_agent = |tx: &mpsc::UnboundedSender<AgentMessage>| {
+            Agent::new(
+                stub_config("die_after_session", &script),
+                tx.clone(),
+                make_safe_paths(),
+                std::path::Path::new("par-term").to_path_buf(),
+            )
+        };
+        let mut agent = make_agent(&tx);
+        agent.initialize_timeout = std::time::Duration::from_secs(5);
+
+        // Retry connect a few times: the stub exits right after answering
+        // session/new, so a slow attempt can hit the EOF error instead.
+        let mut connected = false;
+        for _ in 0..3 {
+            if agent
+                .connect(
+                    &cwd.to_string_lossy(),
+                    ClientCapabilities {
+                        fs: FsCapabilities {
+                            read_text_file: true,
+                            write_text_file: true,
+                            list_directory: true,
+                            find: true,
+                        },
+                        terminal: false,
+                        config: true,
+                    },
+                    &[],
+                )
+                .await
+                .is_ok()
+            {
+                connected = true;
+                break;
+            }
+            agent = make_agent(&tx);
+        }
+        assert!(connected, "connect with die_after_session stub failed");
+
+        // Poll for the death to surface in try_wait.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut exited = false;
+        while std::time::Instant::now() < deadline {
+            if agent.child_has_exited() {
+                exited = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(exited, "child_has_exited must become true after death");
+    }
+
+    /// PT-011: an agent answering protocolVersion 999 must be rejected.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn pt011_bad_protocol_version_rejected() {
+        if !python3_available() {
+            return;
+        }
+        let (script_dir, script) = make_stub_script("bad_version999");
+        let cwd = script_dir.path().to_path_buf();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut agent = Agent::new(
+            stub_config("bad_version999", &script),
+            tx,
+            make_safe_paths(),
+            std::path::Path::new("par-term").to_path_buf(),
+        );
+        agent.initialize_timeout = std::time::Duration::from_secs(5);
+
+        let result = agent
+            .connect(
+                &cwd.to_string_lossy(),
+                ClientCapabilities {
+                    fs: FsCapabilities {
+                        read_text_file: true,
+                        write_text_file: true,
+                        list_directory: true,
+                        find: true,
+                    },
+                    terminal: false,
+                    config: true,
+                },
+                &[],
+            )
+            .await;
+        let err = result.expect_err("protocolVersion 999 must be rejected");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("Protocol version negotiation failed"),
+            "err: {msg}"
+        );
+        assert!(msg.contains("999"), "err must name received version: {msg}");
+        assert!(
+            msg.contains("offered 1"),
+            "err must name offered version: {msg}"
+        );
     }
 }

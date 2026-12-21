@@ -88,13 +88,21 @@ struct Args {
     /// Write a copy of harness output to a transcript file
     #[arg(long)]
     transcript_file: Option<PathBuf>,
+
+    /// Append to an existing --transcript-file instead of refusing to
+    /// overwrite a non-empty one
+    #[arg(long)]
+    append_transcript: bool,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
+    // Surface log::warn!/error! records (agent TOML parse failures,
+    // SEC-003 built-in-identity overrides) on stderr (PT-014).
+    par_term_acp::harness::init_stderr_logger();
     if let Some(path) = &args.transcript_file {
-        init_transcript(path)?;
+        init_transcript(path, args.append_transcript)?;
         println!("[transcript] {}", path.display());
     }
     let mut config = Config::load()?;
@@ -131,6 +139,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
     }
     let par_term_bin = resolve_par_term_binary(args.par_term_bin.as_deref())?;
+    // PT-012: fail fast when the path cannot host the MCP server instead of
+    // running a degraded session with no warning.
+    if let Err(msg) = par_term_acp::harness::validate_par_term_bin(&par_term_bin) {
+        eprintln!("Error: {msg}");
+        std::process::exit(1);
+    }
 
     println!("ACP harness");
     println!("agent: {} ({})", agent_config.name, agent_config.identity);
@@ -150,6 +164,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         shaders_dir: Config::shaders_dir(),
     };
     let mut agent = Agent::new(agent_config, tx, safe_paths, par_term_bin);
+    // PT-002: bound the connect phase with the harness's own budget.
+    agent.initialize_timeout = Duration::from_secs(args.timeout_seconds.min(30));
     agent
         .auto_approve
         .store(args.auto_approve, std::sync::atomic::Ordering::Relaxed);
@@ -179,6 +195,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut prompt_count: usize = 0;
     let mut recovery_attempts: u8 = 0;
     let mut event_flags = HarnessEventFlags::default();
+    let mut prompt_rpc_failed: Option<String> = None;
     let wants_shader_activation = is_shader_activation_request(&prompt_text);
     let mut last_event_at = Instant::now();
     let started_at = Instant::now();
@@ -242,6 +259,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     }
                     Err(e) => {
                         println!("[prompt-rpc] failed: {e}");
+                        prompt_rpc_failed = Some(e.to_string());
+                        // PT-003: a failed prompt with a dead agent must
+                        // not wait out the idle timeout. Give the child a
+                        // moment to surface in try_wait, then break.
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        if agent.child_has_exited() {
+                            println!("\n== agent exited ==\nAgent process is gone after prompt failure.");
+                            break;
+                        }
                     }
                 }
             }
@@ -318,6 +344,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("saw_config_update: {}", event_flags.saw_config_update);
 
     drop(prompt_rpc_inflight);
+    // PT-003: a failed prompt RPC must never yield exit code 0. Kill the
+    // agent (Drop does not run across process::exit) and fail with the
+    // distinct code the finding asks for.
+    if let Some(err) = prompt_rpc_failed {
+        agent.disconnect().await;
+        eprintln!("Error: prompt RPC failed: {err}");
+        std::process::exit(3);
+    }
     agent.disconnect().await;
     Ok(())
 }
