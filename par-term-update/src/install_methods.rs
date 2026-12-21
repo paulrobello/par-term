@@ -819,6 +819,7 @@ mod tests {
     /// The zip crate masks unix_mode() to 0777 on read, so the crafted mode is
     /// asserted directly on the clamp.
     #[test]
+    #[cfg(unix)]
     fn pt015_setuid_bit_stripped() {
         assert_eq!(sanitized_unix_mode(0o4755), 0o755);
         assert_eq!(sanitized_unix_mode(0o2755), 0o755);
@@ -832,6 +833,7 @@ mod tests {
     /// update-01: archive modes 0777/0666/0444 must extract as 0755/0644/0644,
     /// never world-writable, never below 0644, whatever the umask is.
     #[test]
+    #[cfg(unix)]
     fn pt015_world_writable_modes_clamped() {
         let zip_data = build_zip(&[
             ("par-term.app/rwxall", b"x", Some(0o777)),
