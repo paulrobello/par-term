@@ -14,7 +14,7 @@ REPO="paulrobello/par-term"
 # The tag selects the release manifest; the immutable commit selects its content.
 # Update both with make bump-installer-ref when a release is published.
 REF="v0.61.0"
-SOURCE_COMMIT="0547a33ededa430510a5cfc56ae78c520cb1801b"
+SOURCE_COMMIT="ed144e155d2167adbcaba0733ba66fbcde33c8bf"
 BASE_URL="https://raw.githubusercontent.com/$REPO/$SOURCE_COMMIT/par-term-integrations/shell_integration"
 MANIFEST_URL="https://github.com/$REPO/releases/download/$REF/shell-integration-SHA256SUMS"
 
