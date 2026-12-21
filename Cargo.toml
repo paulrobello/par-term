@@ -377,6 +377,11 @@ name = "test-grid"
 path = "src/bin/test_grid.rs"
 required-features = ["dev-tools"]
 
+[[bin]]
+name = "adv-driver"
+path = "src/bin/adv-driver.rs"
+required-features = ["dev-tools"]
+
 [profile.release]
 opt-level = 3
 lto = true
