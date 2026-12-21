@@ -106,6 +106,11 @@ impl TmuxPane {
     }
 }
 
+/// Deepest container nesting `TmuxLayout::parse` accepts. tmux itself cannot
+/// nest more than a few dozen levels, so this is generous — but unbounded
+/// recursion here stack-overflows (SIGABRT, uncatchable) on hostile input.
+pub const MAX_LAYOUT_DEPTH: usize = 256;
+
 /// Parsed tmux layout information
 #[derive(Debug, Clone)]
 pub struct TmuxLayout {
@@ -114,7 +119,7 @@ pub struct TmuxLayout {
 }
 
 /// A node in the tmux layout tree
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum LayoutNode {
     /// A leaf pane
     Pane {
@@ -166,33 +171,56 @@ impl TmuxLayout {
     /// - `[...]` = horizontal split (panes stacked)
     /// - Number at end = pane ID
     ///
-    /// The layout string may be prefixed with a checksum like "f865," which we skip.
+    /// The layout string may carry a tmux checksum prefix ("xxxx,", 4 hex
+    /// digits). It is verified against tmux's own `layout_checksum` and a
+    /// mismatch is logged; the layout still parses because the par-mux daemon
+    /// emits `0000` placeholder checksums by design. Unlike tmux, trailing
+    /// content after the last cell rejects the parse, and nesting past
+    /// `MAX_LAYOUT_DEPTH` fails instead of recursing unboundedly.
     pub fn parse(layout_str: &str) -> Option<Self> {
         let layout_str = layout_str.trim();
 
-        // Skip the checksum prefix if present (format: "xxxx,..." where xxxx is hex)
-        let layout_str = if let Some(comma_idx) = layout_str.find(',') {
+        // Split off the checksum prefix if present (format: "xxxx,..." where xxxx is hex)
+        let (stated_checksum, layout_str) = if let Some(comma_idx) = layout_str.find(',') {
             // Check if prefix looks like a checksum (4 hex chars before first comma)
             if comma_idx == 4 && layout_str[..4].chars().all(|c| c.is_ascii_hexdigit()) {
-                &layout_str[5..] // Skip "xxxx,"
+                (Some(&layout_str[..4]), &layout_str[5..]) // Skip "xxxx,"
             } else {
-                layout_str
+                (None, layout_str)
             }
         } else {
-            layout_str
+            (None, layout_str)
         };
 
         if layout_str.is_empty() {
             return None;
         }
 
-        let (node, _) = Self::parse_node(layout_str)?;
+        if let Some(stated) = stated_checksum {
+            let computed = layout_checksum(layout_str);
+            if computed != stated {
+                log::warn!(
+                    "[TMUX] layout checksum mismatch: stated {stated}, computed {computed} — parsing anyway"
+                );
+            }
+        }
+
+        let (node, rest) = Self::parse_node(layout_str, 0)?;
+        if !rest.is_empty() {
+            log::warn!(
+                "[TMUX] layout has unparsed trailing content: {rest:?} — rejecting like tmux"
+            );
+            return None;
+        }
         Some(Self { root: node })
     }
 
     /// Parse a single node from the layout string
     /// Returns the parsed node and the remaining unparsed string
-    fn parse_node(s: &str) -> Option<(LayoutNode, &str)> {
+    fn parse_node(s: &str, depth: usize) -> Option<(LayoutNode, &str)> {
+        if depth > MAX_LAYOUT_DEPTH {
+            return None;
+        }
         // Parse dimensions: WIDTHxHEIGHT,X,Y
         let (width, s) = Self::parse_number(s)?;
         let s = s.strip_prefix('x')?;
@@ -205,7 +233,7 @@ impl TmuxLayout {
         // Check what follows: either a split or a pane ID
         if let Some(rest) = s.strip_prefix('{') {
             // Vertical split (panes side by side)
-            let (children, rest) = Self::parse_children(rest, '}')?;
+            let (children, rest) = Self::parse_children(rest, '}', depth + 1)?;
             Some((
                 LayoutNode::VerticalSplit {
                     width,
@@ -218,7 +246,7 @@ impl TmuxLayout {
             ))
         } else if let Some(rest) = s.strip_prefix('[') {
             // Horizontal split (panes stacked)
-            let (children, rest) = Self::parse_children(rest, ']')?;
+            let (children, rest) = Self::parse_children(rest, ']', depth + 1)?;
             Some((
                 LayoutNode::HorizontalSplit {
                     width,
@@ -252,13 +280,13 @@ impl TmuxLayout {
     }
 
     /// Parse children of a split container
-    fn parse_children(s: &str, end_char: char) -> Option<(Vec<LayoutNode>, &str)> {
+    fn parse_children(s: &str, end_char: char, depth: usize) -> Option<(Vec<LayoutNode>, &str)> {
         let mut children = Vec::new();
         let mut remaining = s;
 
         loop {
             // Parse a child node
-            let (child, rest) = Self::parse_node(remaining)?;
+            let (child, rest) = Self::parse_node(remaining, depth)?;
             children.push(child);
             remaining = rest;
 
@@ -308,6 +336,117 @@ impl TmuxLayout {
     }
 }
 
+/// tmux's `layout_checksum` (layout.c): rotate the 16-bit sum right by one,
+/// then add each byte of the cell string; rendered as 4 lowercase hex digits.
+fn layout_checksum(cells: &str) -> String {
+    let mut csum: u16 = 0;
+    for byte in cells.bytes() {
+        csum = csum.rotate_right(1).wrapping_add(u16::from(byte));
+    }
+    format!("{csum:04x}")
+}
+
+impl Drop for LayoutNode {
+    fn drop(&mut self) {
+        // Flatten children before they drop so the generated drop glue stays
+        // flat: a deep tree unwinds through this loop instead of one drop
+        // recursion frame per nesting level (uncatchable stack overflow).
+        let mut stack: Vec<LayoutNode> = Vec::new();
+        match self {
+            LayoutNode::Pane { .. } => {}
+            LayoutNode::HorizontalSplit { children, .. }
+            | LayoutNode::VerticalSplit { children, .. } => {
+                stack.append(children);
+            }
+        }
+        while let Some(mut node) = stack.pop() {
+            match &mut node {
+                LayoutNode::Pane { .. } => {}
+                LayoutNode::HorizontalSplit { children, .. }
+                | LayoutNode::VerticalSplit { children, .. } => {
+                    stack.append(children);
+                }
+            }
+        }
+    }
+}
+
+/// Debug output stops descending past this depth so a deep (hand-built) tree
+/// cannot overflow the stack through `{:?}` either.
+const DEBUG_MAX_DEPTH: usize = 64;
+
+/// Depth-carrying Debug wrapper so nested children keep counting levels.
+struct DebugCapped<'a>(&'a LayoutNode, usize);
+
+impl std::fmt::Debug for DebugCapped<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        LayoutNode::fmt_capped(self.0, f, self.1)
+    }
+}
+
+impl std::fmt::Debug for LayoutNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Self::fmt_capped(self, f, 0)
+    }
+}
+
+impl LayoutNode {
+    fn fmt_capped(
+        node: &LayoutNode,
+        f: &mut std::fmt::Formatter<'_>,
+        depth: usize,
+    ) -> std::fmt::Result {
+        if depth > DEBUG_MAX_DEPTH {
+            return f.write_str("...");
+        }
+        match node {
+            LayoutNode::Pane {
+                id,
+                width,
+                height,
+                x,
+                y,
+            } => f
+                .debug_struct("Pane")
+                .field("id", id)
+                .field("width", width)
+                .field("height", height)
+                .field("x", x)
+                .field("y", y)
+                .finish(),
+            LayoutNode::HorizontalSplit {
+                width,
+                height,
+                x,
+                y,
+                children,
+            }
+            | LayoutNode::VerticalSplit {
+                width,
+                height,
+                x,
+                y,
+                children,
+            } => {
+                let name = if matches!(node, LayoutNode::HorizontalSplit { .. }) {
+                    "HorizontalSplit"
+                } else {
+                    "VerticalSplit"
+                };
+                let children: Vec<DebugCapped<'_>> =
+                    children.iter().map(|c| DebugCapped(c, depth + 1)).collect();
+                f.debug_struct(name)
+                    .field("width", width)
+                    .field("height", height)
+                    .field("x", x)
+                    .field("y", y)
+                    .field("children", &children)
+                    .finish()
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,15 +476,15 @@ mod tests {
     fn test_parse_vertical_split() {
         // Two panes side by side
         let layout = TmuxLayout::parse("89x24,0,0{44x24,0,0,1,44x24,45,0,2}").unwrap();
-        match layout.root {
+        match &layout.root {
             LayoutNode::VerticalSplit {
                 width,
                 height,
                 children,
                 ..
             } => {
-                assert_eq!(width, 89);
-                assert_eq!(height, 24);
+                assert_eq!(*width, 89);
+                assert_eq!(*height, 24);
                 assert_eq!(children.len(), 2);
 
                 // Check first child
@@ -374,15 +513,15 @@ mod tests {
     fn test_parse_horizontal_split() {
         // Two panes stacked
         let layout = TmuxLayout::parse("89x24,0,0[89x12,0,0,1,89x11,0,13,2]").unwrap();
-        match layout.root {
+        match &layout.root {
             LayoutNode::HorizontalSplit {
                 width,
                 height,
                 children,
                 ..
             } => {
-                assert_eq!(width, 89);
-                assert_eq!(height, 24);
+                assert_eq!(*width, 89);
+                assert_eq!(*height, 24);
                 assert_eq!(children.len(), 2);
             }
             _ => panic!("Expected horizontal split"),
@@ -439,5 +578,65 @@ mod tests {
 
         let ids = layout.pane_ids();
         assert_eq!(ids, vec![1, 2, 3]);
+    }
+
+    /// PT-001: unbounded recursion in TmuxLayout::parse stack-overflowed with
+    /// SIGABRT (uncatchable) on deeply nested layout strings.
+    #[test]
+    fn pt001_deep_layout_returns_none_instead_of_abort() {
+        let n = 200_000;
+        let deep = format!("{}1x1,0,0,1{}", "1x1,0,0[".repeat(n), "]".repeat(n));
+        let started = std::time::Instant::now();
+        assert!(TmuxLayout::parse(&deep).is_none());
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_millis(1000),
+            "must refuse over-deep layout quickly, took {elapsed:?}"
+        );
+    }
+
+    /// PT-001: a tree at a sane depth still parses, and the capped Debug and
+    /// the iterative Drop handle it without deep recursion.
+    #[test]
+    fn pt001_sane_depth_still_parses_and_debug_drop_are_safe() {
+        let n = MAX_LAYOUT_DEPTH - 1;
+        let deep = format!("{}1x1,0,0,1{}", "1x1,0,0[".repeat(n), "]".repeat(n));
+        let layout = TmuxLayout::parse(&deep).unwrap();
+        assert_eq!(layout.pane_ids(), vec![1]);
+        let rendered = format!("{layout:?}");
+        assert!(rendered.contains("HorizontalSplit"));
+        assert!(
+            rendered.contains("..."),
+            "Debug elides past DEBUG_MAX_DEPTH instead of recursing unboundedly: {rendered}"
+        );
+        drop(layout); // exercises the iterative Drop
+    }
+
+    /// PT-032: tmux rejects content after the last cell; so do we now.
+    #[test]
+    fn pt032_trailing_garbage_rejected() {
+        assert!(TmuxLayout::parse("80x24,0,0,0,extra").is_none());
+    }
+
+    /// PT-032: a checksum-carrying dump from real tmux 3.5a (round-1
+    /// evidence) parses, and our port reproduces tmux's checksum algorithm.
+    #[test]
+    fn pt032_real_tmux_checksum_parses() {
+        let layout = TmuxLayout::parse("8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}").unwrap();
+        assert_eq!(layout.pane_ids(), vec![0, 1]);
+        assert_eq!(
+            layout_checksum("80x24,0,0{40x24,0,0,0,39x24,41,0,1}"),
+            "8205"
+        );
+    }
+
+    /// PT-032: wrong checksums must not crash or misparse. The parser warns
+    /// and accepts (rather than rejecting like tmux) because the par-mux
+    /// daemon emits `0000` placeholder checksums by design.
+    #[test]
+    fn pt032_wrong_checksum_accepted_and_logged() {
+        assert!(TmuxLayout::parse("0000,80x24,0,0{40x24,0,0,1,39x24,41,0,2}").is_some());
+        assert!(TmuxLayout::parse("ffff,80x24,0,0,0").is_some());
+        assert!(TmuxLayout::parse("f865,89x24,0,0,1").is_some());
     }
 }

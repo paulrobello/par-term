@@ -4,6 +4,8 @@
 //! notification types. It converts core library notifications to the frontend's
 //! `TmuxNotification` enum and handles pane ID format conversion.
 
+use std::borrow::Cow;
+
 use crate::session::TmuxNotification;
 use crate::types::{TmuxPaneId, TmuxWindowId};
 
@@ -223,6 +225,42 @@ impl ParserBridge {
             .filter_map(Self::convert)
             .collect()
     }
+
+    /// tmux <= 3.0 emits `%layout-change window-id window-layout
+    /// [window-visible-layout]` with no flags field, but the core parser
+    /// requires four fields and silently drops shorter lines (no event, not
+    /// even Unknown — PT-029). Pad the missing trailing fields as empty so
+    /// the line parses; a bare `%layout-change @id` becomes a LayoutChange
+    /// with empty layouts, which the sync layer treats as "keep the current
+    /// layout" (TmuxLayout::parse("") is None).
+    pub fn upgrade_legacy_layout_change(line: &str) -> Cow<'_, str> {
+        if !line.starts_with("%layout-change") {
+            return Cow::Borrowed(line);
+        }
+        // "%layout-changez" is a different notification; only our exact
+        // command name, alone or followed by a space, belongs to us.
+        let args = match line.strip_prefix("%layout-change ") {
+            Some(args) => args,
+            None if line == "%layout-change" => "",
+            None => return Cow::Borrowed(line),
+        };
+        let fields = if args.is_empty() {
+            0
+        } else {
+            args.split(' ').count()
+        };
+        if fields >= 4 {
+            return Cow::Borrowed(line);
+        }
+        if fields <= 2 {
+            log::warn!("[TMUX] %layout-change missing layout fields ({fields} of 4): {line}");
+        } else {
+            log::trace!(
+                "[TMUX] legacy 3-field %layout-change (tmux <= 3.0); flags defaulted to empty"
+            );
+        }
+        Cow::Owned(format!("{line}{}", " ".repeat(4 - fields)))
+    }
 }
 
 /// The zoomed pane a `%layout-change` announces: tmux and par-mux both set
@@ -335,5 +373,62 @@ mod tests {
             ParsedId::Raw(s) => assert_eq!(s, "invalid"),
             _ => panic!("Expected Raw variant"),
         }
+    }
+
+    /// PT-029: the core parser requires a 4-field %layout-change and silently
+    /// dropped the 3-field (tmux <= 3.0) form; the upgrade must turn it into
+    /// an event.
+    #[test]
+    fn pt029_three_field_layout_change_yields_an_event() {
+        use par_term_emu_core_rust::tmux_control::TmuxControlParser;
+        let line = ParserBridge::upgrade_legacy_layout_change(
+            "%layout-change @0 b1e0,80x24,0,0,2 b1e0,80x24,0,0,2",
+        );
+        let mut parser = TmuxControlParser::new(true);
+        let converted = ParserBridge::convert_all(parser.parse(format!("{line}\n").as_bytes()));
+        assert!(
+            matches!(
+                converted.as_slice(),
+                [TmuxNotification::LayoutChange { window_id: 0, .. }]
+            ),
+            "{converted:?}"
+        );
+    }
+
+    /// PT-029: the bare `%layout-change @id` form pads to a LayoutChange with
+    /// empty layouts rather than vanishing.
+    #[test]
+    fn pt029_bare_layout_change_yields_an_empty_layout_event() {
+        use par_term_emu_core_rust::tmux_control::TmuxControlParser;
+        let line = ParserBridge::upgrade_legacy_layout_change("%layout-change @0");
+        let mut parser = TmuxControlParser::new(true);
+        let converted = ParserBridge::convert_all(parser.parse(format!("{line}\n").as_bytes()));
+        assert!(
+            matches!(
+                converted.as_slice(),
+                [TmuxNotification::LayoutChange {
+                    window_id: 0,
+                    layout,
+                    ..
+                }] if layout.is_empty()
+            ),
+            "{converted:?}"
+        );
+    }
+
+    /// PT-029: 4-field lines pass through untouched and still parse, and a
+    /// different notification sharing the prefix is left alone.
+    #[test]
+    fn pt029_four_field_and_other_prefixes_pass_through() {
+        let four = "%layout-change @0 b1e0,80x24,0,0,2 b1e0,80x24,0,0,2 0";
+        assert_eq!(
+            ParserBridge::upgrade_legacy_layout_change(four),
+            Cow::Borrowed(four)
+        );
+        let other = "%layout-changez @0";
+        assert_eq!(
+            ParserBridge::upgrade_legacy_layout_change(other),
+            Cow::Borrowed(other)
+        );
     }
 }

@@ -511,7 +511,15 @@ impl WindowState {
                             let mut parser =
                                 par_term_emu_core_rust::tmux_control::TmuxControlParser::new(true);
                             for event in replay.events {
-                                let line = format!("{}\n", event.line);
+                                // Short `%layout-change` forms (PT-029): the core
+                                // parser wants 4 fields, so pad legacy lines
+                                // before they hit it — see
+                                // ParserBridge::upgrade_legacy_layout_change.
+                                let padded =
+                                    par_term_tmux::ParserBridge::upgrade_legacy_layout_change(
+                                        &event.line,
+                                    );
+                                let line = format!("{}\n", padded);
                                 self.tmux_state
                                     .mux_replay_pending
                                     .extend(parser.parse(line.as_bytes()));
